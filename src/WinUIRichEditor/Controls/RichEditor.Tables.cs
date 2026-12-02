@@ -97,8 +97,9 @@ public partial class RichEditor
     // Ordered-list numbering, shared by the top-level block map (EnsureBlockLayout) and the cell walk.
     // Counting is PER ListLevel (HTML nested-<ol> semantics): a deeper sublist starts at 1, returning to
     // a shallower level continues that level's own count, and re-entering a deeper level restarts (its
-    // counter is dropped on the way up). Bullet items keep the surrounding numbering context alive — a
-    // bulleted sublist does not reset its parent's numbers — and ANY non-list block breaks it.
+    // counter is dropped on the way up). A bulleted sublist does not reset its parent's numbers, but a
+    // bullet at the SAME level starts that level over — HTML writes the two as separate lists, and the
+    // upstream counts so (its #104); it used to keep counting (1. • 2.). ANY non-list block breaks it.
     //
     // `counters` is created on demand: most block lists hold no list paragraph at all, and the walks that
     // do not draw markers (measure, hit-test, caret) should not allocate for numbering they never read.
@@ -109,7 +110,11 @@ public partial class RichEditor
             counters ??= new List<int>();
             int lvl = Math.Clamp(lp.ListLevel, 0, 16);
             if (counters.Count > lvl + 1) counters.RemoveRange(lvl + 1, counters.Count - lvl - 1);
-            if (lp.ListType != ListKind.Ordered) return 0;
+            if (lp.ListType != ListKind.Ordered)
+            {
+                if (counters.Count > lvl) counters[lvl] = 0;
+                return 0;
+            }
             while (counters.Count <= lvl) counters.Add(0);
             int start = counters[lvl];
             counters[lvl] += HardLineCount(lp);
