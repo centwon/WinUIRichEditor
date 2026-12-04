@@ -31,7 +31,7 @@ WinUI 3 + Win2D 리치텍스트 에디터. `AvaloniaRichEditor`의 WinUI 포트�
   `ToggleQuote`·서식 복사 가드)은 이 레포가 이미 맞았다. 빈 목록 항목 기호는 `CanvasRenderTarget`에 `DrawDocument`로 그려 재 보니
   이 레포도 틀렸다 — 최상위·셀 모두 24pt 항목에서 24px 위(`ListMarkerEmptyItemRenderTests` 4건, 수정 빼면 4건 빨강). 상류처럼 글자
   하나 넣은 복제로 기준선을 잼. 열거형 숫자 값 차이(`RichEditorShortcutId`·`RichEditorIcon`)는 이미 게시라 1.x에선 그대로.
-- `Release14AuditTests` 3건, 수정 빼면 3건 빨강. 테스트 **1,200**. 버전 1.4.0·PublicAPI 이관(+5)·CHANGELOG [1.4.0]·README 상태 갱신.
+- `Release14AuditTests` 3건, 수정 빼면 3건 빨강. 테스트 **1,204**. 버전 1.4.0·PublicAPI 이관(+5)·CHANGELOG [1.4.0]·README 상태 갱신.
   남은 것: PR 병합 → 태그 push(이제 테스트를 통과해야 게시) → 패키지 페이지 확인.
 
 ### 상류 #104·#105 대조 — 목록 번호 (2026-12-02, 미릴리스, 브랜치 `fix/list-numbering-104`)
