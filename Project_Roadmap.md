@@ -22,6 +22,13 @@ WinUI 3 + Win2D 리치텍스트 에디터. `AvaloniaRichEditor`의 WinUI 포트�
 | AOT | self-contained 게시 성공(2026-09-29): 네이티브 exe **15.2MB**, 게시 **74.7MB**(pdb 제외), CoreCLR·관리 dll 없음 |
 | 공개 표면 | **670**줄 — `PublicAPI.Shipped.txt`로 추적, 1.3.0은 추가 + **개명 하나**(`TextForeground`→`DefaultForeground`, SemVer 예외로 CHANGELOG에 기록), Unshipped 비어 있음 |
 
+### 상류 #104·#105 대조 — 목록 번호 (2026-12-02, 미릴리스, 브랜치 `fix/list-numbering-104`)
+- 상류는 카운터 하나로 세던 것을 수준별로 고쳤다(상류 PR #106). 포트는 이미 수준별이었고, #105(기호 기준선)도 이미 맞음.
+- 상류와 달랐던 2건을 맞춤: ① 같은 수준의 글머리표가 앞뒤 번호를 이어 줌(`1.` · `•` · `2.`) → 그 수준을 새로 셈(`1.`),
+  HTML에선 두 목록이라 왕복하면 어차피 1부터였다. 하위 글머리표는 여전히 바깥 번호를 끊지 않음. ② RTF가 셀 안 번호 항목을 전부 `1.`로 씀.
+  렌더(`OrderedStartFor`)와 RTF(`NextOrdered`)가 같은 규칙, 수준 상한 16(상류도 16으로 맞춤).
+- `ListNumberingTests` 4건, 반증: 수정 빼면 2건 빨강(나머지 2건은 원래 맞던 동작의 고정). 테스트 1184 그린.
+
 ### 상류 #92 대조 (2026-11-18, 미릴리스) — 포트 PR #84·#85·#86·#89, 테스트 1180(main, 11-23)
 상류 centwon/AvaloniaRichEditor#92(표·직렬화 정합성)를 들여왔다. #84가 코드만 옮겼고(새 테스트 0), 재현 테스트는 #85
 (`EditingAndTableImprovementsTests` 8개, #84 이전 소스로 되돌려 8개 모두 빨강). #86: 셀 안 TSV가 열을 덧붙이던 것을 상류처럼

@@ -1426,9 +1426,7 @@ internal sealed class RtfWriter
 
     public string Build(FlowDocument doc)
     {
-        // Per-ListLevel ordered counters, mirroring the editor's rendering (RichEditor.EnsureBlockLayout):
-        // nested ordered lists number 1,2,… per level instead of continuing the parent's count; bullets
-        // keep the context alive, non-list blocks reset it.
+        // Per-ListLevel ordered counters, mirroring the editor's rendering (RichEditor.OrderedStartFor).
         var ordCounters = new List<int>();
         // Pictures are written as hex — 2 chars per byte — and dominate the output. Sized up front, the body
         // is one allocation of that payload instead of a chain of doubling re-allocations (measured
@@ -1437,21 +1435,7 @@ internal sealed class RtfWriter
         foreach (var bytes in BlockWalk.PictureBytes(doc.Blocks)) hexChars += bytes.Length * 2L + 128;
         _body.EnsureCapacity((int)Math.Min(hexChars, int.MaxValue / 2));
         foreach (var block in doc.Blocks)
-        {
-            int ordered = 0;
-            if (block is Paragraph { IsListItem: true } p)
-            {
-                int lvl = Math.Clamp(p.ListLevel, 0, 16);
-                if (ordCounters.Count > lvl + 1) ordCounters.RemoveRange(lvl + 1, ordCounters.Count - lvl - 1);
-                if (p.ListType == ListKind.Ordered)
-                {
-                    while (ordCounters.Count <= lvl) ordCounters.Add(0);
-                    ordered = ++ordCounters[lvl];
-                }
-            }
-            else ordCounters.Clear();
-            WriteBlock(block, ordered);
-        }
+            WriteBlock(block, NextOrdered(block, ordCounters));
 
         var sb = new StringBuilder();
         // \uc1: each \uN Unicode escape is followed by exactly one fallback character (the '?' WriteEscaped
@@ -1485,6 +1469,19 @@ internal sealed class RtfWriter
             }
             dest[at] = '}';
         });
+    }
+
+    // The number an ordered item writes (0 for anything else), advancing `counters` — the rule of
+    // RichEditor.OrderedStartFor: an ordered item steps its level and starts the deeper ones over, a bullet
+    // starts its level and the deeper ones over, a block that is not a list item starts the list over.
+    private static int NextOrdered(Block block, List<int> counters)
+    {
+        if (block is not Paragraph { IsListItem: true } p) { counters.Clear(); return 0; }
+        int lvl = Math.Clamp(p.ListLevel, 0, 16);
+        if (counters.Count > lvl + 1) counters.RemoveRange(lvl + 1, counters.Count - lvl - 1);
+        while (counters.Count <= lvl) counters.Add(0);
+        if (p.ListType != ListKind.Ordered) { counters[lvl] = 0; return 0; }
+        return ++counters[lvl];
     }
 
     private void WriteBlock(Block block, int ordered)
@@ -1839,8 +1836,10 @@ internal sealed class RtfWriter
             first = false;
         }
 
+        var ordCounters = new List<int>(); // a cell counts on its own, as the render does
         foreach (var blk in cell.Blocks)
         {
+            int ordered = NextOrdered(blk, ordCounters);
             if (blk is Paragraph cpara)
             {
                 if (!first) _body.Append(@"\par ");
@@ -1851,7 +1850,7 @@ internal sealed class RtfWriter
                 // paragraph at the top level exported correctly. These are paragraph properties in scope
                 // until the next \par or \pard, so stating them here is all that was missing.
                 WriteParagraphPropsBody(cpara); // ends with its own delimiter space
-                if (cpara.ListType != ListKind.None) WriteListMarker(cpara, 1);
+                if (cpara.ListType != ListKind.None) WriteListMarker(cpara, ordered);
                 foreach (var inline in cpara.Inlines)
                 {
                     if (inline is InlineTable it)
