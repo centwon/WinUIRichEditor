@@ -28,7 +28,9 @@ WinUI 3 + Win2D 리치텍스트 에디터. `AvaloniaRichEditor`의 WinUI 포트�
   글자 소실, 글자+그림 셀 병합에서 다음 셀 글자가 그림 앞으로(첫 수정은 `EnhancementTests.MergeCells_PreservesNonParagraphBlocks`가
   막음 → "블록이 딸려온 뒤의 셀은 그 뒤 문단"으로), `DocumentChanged` 처리기에서 `IsDocumentEmpty`가 옛 값. 그 밖: `CsWinRT1032` 경고
   (라이브러리 경고 0), `publish.yml`에 테스트 게이트. 상류만의 결함(읽기 전용 깜박임, 셀 안 빈 목록 기호, `AllowRichPaste`·
-  `ToggleQuote`·서식 복사 가드)은 이 레포가 이미 맞았다. 셀 안 빈 목록 항목 기호는 Win2D라 헤드리스로 재지 못함 — 실기 확인 거리.
+  `ToggleQuote`·서식 복사 가드)은 이 레포가 이미 맞았다. 빈 목록 항목 기호는 `CanvasRenderTarget`에 `DrawDocument`로 그려 재 보니
+  이 레포도 틀렸다 — 최상위·셀 모두 24pt 항목에서 24px 위(`ListMarkerEmptyItemRenderTests` 4건, 수정 빼면 4건 빨강). 상류처럼 글자
+  하나 넣은 복제로 기준선을 잼. 열거형 숫자 값 차이(`RichEditorShortcutId`·`RichEditorIcon`)는 이미 게시라 1.x에선 그대로.
 - `Release14AuditTests` 3건, 수정 빼면 3건 빨강. 테스트 **1,200**. 버전 1.4.0·PublicAPI 이관(+5)·CHANGELOG [1.4.0]·README 상태 갱신.
   남은 것: PR 병합 → 태그 push(이제 테스트를 통과해야 게시) → 패키지 페이지 확인.
 

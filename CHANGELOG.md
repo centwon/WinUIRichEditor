@@ -35,7 +35,9 @@ and follows [Semantic Versioning](https://semver.org/).
 - `DocumentChanged` 처리기에서 읽은 `IsDocumentEmpty`가 바뀌기 전 문서의 값이었다(이벤트 뒤에 갱신). 이벤트 전에 갱신한다.
 - 인라인 표 안 그림을 도는 코드의 컬렉션 식이 `CsWinRT1032`(AOT) 경고를 냈다 — 배열로 바꿔 경고 0.
 - 게시 워크플로(`publish.yml`)가 테스트 없이 태그만으로 nuget.org에 올렸다. 테스트가 통과해야 pack·push에 닿는다.
-- 테스트: `Release14AuditTests`. `EnhancementTests.MergeCells_PreservesNonParagraphBlocks`(두 셀: 글자는 한 줄, 표는 따라옴)는 그대로 통과.
+- 빈 목록 항목의 글머리표·번호가 글자를 치면 설 자리보다 줄 하나만큼 위에 그려졌다(24pt 항목에서 24px, 번호는 위가 잘림) —
+  최상위와 표 셀 안 모두. 빈 레이아웃엔 그 런의 글꼴 줄이 없어서다. 글자 하나를 넣은 복제로 기준선을 잰다(상류와 같게).
+- 테스트: `Release14AuditTests`, `ListMarkerEmptyItemRenderTests`(오프스크린 Win2D 렌더, 최상위·셀 × 글머리표·번호). `EnhancementTests.MergeCells_PreservesNonParagraphBlocks`(두 셀: 글자는 한 줄, 표는 따라옴)는 그대로 통과.
 
 ### 추가 — `RichEditor.IsDocumentEmpty` (상류 centwon/AvaloniaRichEditor#97과 같은 이름·정의, 2026-12-03)
 

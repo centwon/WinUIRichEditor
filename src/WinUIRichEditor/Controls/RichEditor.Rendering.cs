@@ -326,6 +326,21 @@ public partial class RichEditor
     // LineSpacingBaseline, so at 200% the bullet floated well above the text it labels.
     private void DrawListMarkers(CanvasDrawingSession ds, Paragraph p, CanvasTextLayout layout, string fullText, double px, double oy, ref int orderedIndex)
     {
+        if (fullText.Length == 0)
+        {
+            // An empty item: on the baseline the first typed character will have. The empty layout is built in the
+            // default size, so its line put a 24 pt item's marker a whole line above where the text goes (upstream
+            // 1.4.0 audit) — measure a copy holding one character in the empty run's format instead.
+            var probe = (Paragraph)p.Clone();
+            if (probe.Inlines.FirstOrDefault() is Run pr) pr.Text = "X";
+            else probe.Inlines.Add(new Run { Text = "X", Parent = probe });
+            using var probeLayout = CreateLayout(probe, layout.RequestedSize.Width, forMeasure: true);
+            var probeLines = LineMetricsOf(probeLayout, 1);
+            int num = p.ListType == ListKind.Ordered ? ++orderedIndex : 0;
+            DrawOneMarker(ds, p, num, px, oy, probeLines.Length > 0 ? probeLines[0].Baseline : double.NaN);
+            return;
+        }
+
         var lines = LineMetricsOf(layout, fullText.Length);
 
         int segStart = 0;
