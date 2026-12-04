@@ -6,6 +6,25 @@ and follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-05
+
+> 상류 AvaloniaRichEditor 1.4.0과 같은 판이다. 두 1.x 컨트롤이 다르게 하던 선택·편집 규칙, 표 셀 안 TSV 붙여넣기,
+> 셀 병합, 목록 번호를 한 규칙으로 맞췄고, 상류가 1.3 뒤에 더한 호스트용 링크 API와 `IsDocumentEmpty`를 같은 이름으로 넣었다.
+> 상류의 리뷰·파일별 전수조사(11-01)와 게시 전 외부 감사(12-05)를 대조했다 — 수정마다 수정 없이 실패하는 테스트가 있다.
+
+**공개 API**: 추가만이다(`PublicAPI.Shipped.txt` +5줄 — `GetHyperlinkAt`·`TrySetHyperlinkAt`·`HasSelection`·`IsDocumentEmpty`).
+1.3으로 쓴 코드는 그대로 컴파일된다.
+
+### ⚠ 올릴 때 확인할 것 (동작 변경)
+
+- **링크는 그냥 클릭으로 열린다**(편집 중에도). 끌어서 선택하면 열지 않는다.
+- **그림·표 옆 Backspace/Delete는 첫 누름에 그것을 선택**하고 두 번째에 지운다.
+- **섞인 선택의 목록 토글은 모두 켠다** — 전부 그 종류일 때만 끈다(표 밖은 캐럿 문단이 정했다).
+- **표·그림·구분선 넣기는 선택을 지우지 않고** 그 뒤에 넣는다. 셀 블록 잘라내기는 걸친 행·열·표째 지운다.
+- **같은 수준 글머리표는 그 수준 번호를 새로 센다**(`1.` · `•` · `1.`).
+- **표 셀 안 TSV 붙여넣기**: 셀 블록은 시작점(넘치면 행을 더함), 병합 셀은 값 하나, 채운 셀은 서식을 지킨다.
+
+
 ### 고침 — 1.4.0 전 감사 (상류와 같게, 2026-12-05)
 
 두 1.x 컨트롤을 함께 본 외부 검토에서 나온 것. 주장마다 먼저 재현했고, 수정마다 수정 없이 실패하는 테스트가 있다.
@@ -2694,6 +2713,7 @@ tests 43/43 (9 new).
 - The original's arrow-key "block caret" (selecting an adjacent image/table as an intermediate caret stop,
   `_caretBlock`) isn't ported — images/tables are selected by click and traversed by arrow keys instead.
 
-[Unreleased]: https://github.com/centwon/WinUIRichEditor/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/centwon/WinUIRichEditor/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/centwon/WinUIRichEditor/compare/v1.3.0...v1.4.0
 [0.8.1]: https://github.com/centwon/WinUIRichEditor/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/centwon/WinUIRichEditor/releases/tag/v0.8.0

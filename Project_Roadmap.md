@@ -22,6 +22,16 @@ WinUI 3 + Win2D 리치텍스트 에디터. `AvaloniaRichEditor`의 WinUI 포트�
 | AOT | self-contained 게시 성공(2026-09-29): 네이티브 exe **15.2MB**, 게시 **74.7MB**(pdb 제외), CoreCLR·관리 dll 없음 |
 | 공개 표면 | **670**줄 — `PublicAPI.Shipped.txt`로 추적, 1.3.0은 추가 + **개명 하나**(`TextForeground`→`DefaultForeground`, SemVer 예외로 CHANGELOG에 기록), Unshipped 비어 있음 |
 
+### 1.4.0 게시 준비 — 외부 감사 대조 (2026-12-05, 브랜치 `fix/1.4-audit`)
+
+- 두 레포를 함께 본 외부 감사(안티그래비티)의 주장을 재현으로 가림. 이 레포에서 재현: 셀→표 뒤 선택에 TSV를 붙이면 셀의 고르지 않은
+  글자 소실, 글자+그림 셀 병합에서 다음 셀 글자가 그림 앞으로(첫 수정은 `EnhancementTests.MergeCells_PreservesNonParagraphBlocks`가
+  막음 → "블록이 딸려온 뒤의 셀은 그 뒤 문단"으로), `DocumentChanged` 처리기에서 `IsDocumentEmpty`가 옛 값. 그 밖: `CsWinRT1032` 경고
+  (라이브러리 경고 0), `publish.yml`에 테스트 게이트. 상류만의 결함(읽기 전용 깜박임, 셀 안 빈 목록 기호, `AllowRichPaste`·
+  `ToggleQuote`·서식 복사 가드)은 이 레포가 이미 맞았다. 셀 안 빈 목록 항목 기호는 Win2D라 헤드리스로 재지 못함 — 실기 확인 거리.
+- `Release14AuditTests` 3건, 수정 빼면 3건 빨강. 테스트 **1,200**. 버전 1.4.0·PublicAPI 이관(+5)·CHANGELOG [1.4.0]·README 상태 갱신.
+  남은 것: PR 병합 → 태그 push(이제 테스트를 통과해야 게시) → 패키지 페이지 확인.
+
 ### 상류 #104·#105 대조 — 목록 번호 (2026-12-02, 미릴리스, 브랜치 `fix/list-numbering-104`)
 - 상류는 카운터 하나로 세던 것을 수준별로 고쳤다(상류 PR #106). 포트는 이미 수준별이었고, #105(기호 기준선)도 이미 맞음.
 - 상류와 달랐던 2건을 맞춤: ① 같은 수준의 글머리표가 앞뒤 번호를 이어 줌(`1.` · `•` · `2.`) → 그 수준을 새로 셈(`1.`),
