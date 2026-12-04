@@ -1,6 +1,1 @@
 ﻿#nullable enable
-WinUIRichEditor.Controls.RichEditor.GetHyperlinkAt(Windows.Foundation.Point point) -> string?
-WinUIRichEditor.Controls.RichEditor.HasSelection.get -> bool
-WinUIRichEditor.Controls.RichEditor.TrySetHyperlinkAt(Windows.Foundation.Point point, string? url) -> bool
-WinUIRichEditor.Controls.RichEditor.IsDocumentEmpty.get -> bool
-static readonly WinUIRichEditor.Controls.RichEditor.IsDocumentEmptyProperty -> Microsoft.UI.Xaml.DependencyProperty!

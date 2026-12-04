@@ -6,6 +6,39 @@ and follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-05
+
+> 상류 AvaloniaRichEditor 1.4.0과 같은 판이다. 두 1.x 컨트롤이 다르게 하던 선택·편집 규칙, 표 셀 안 TSV 붙여넣기,
+> 셀 병합, 목록 번호를 한 규칙으로 맞췄고, 상류가 1.3 뒤에 더한 호스트용 링크 API와 `IsDocumentEmpty`를 같은 이름으로 넣었다.
+> 상류의 리뷰·파일별 전수조사(11-01)와 게시 전 외부 감사(12-05)를 대조했다 — 수정마다 수정 없이 실패하는 테스트가 있다.
+
+**공개 API**: 추가만이다(`PublicAPI.Shipped.txt` +5줄 — `GetHyperlinkAt`·`TrySetHyperlinkAt`·`HasSelection`·`IsDocumentEmpty`).
+1.3으로 쓴 코드는 그대로 컴파일된다.
+
+### ⚠ 올릴 때 확인할 것 (동작 변경)
+
+- **링크는 그냥 클릭으로 열린다**(편집 중에도). 끌어서 선택하면 열지 않는다.
+- **그림·표 옆 Backspace/Delete는 첫 누름에 그것을 선택**하고 두 번째에 지운다.
+- **섞인 선택의 목록 토글은 모두 켠다** — 전부 그 종류일 때만 끈다(표 밖은 캐럿 문단이 정했다).
+- **표·그림·구분선 넣기는 선택을 지우지 않고** 그 뒤에 넣는다. 셀 블록 잘라내기는 걸친 행·열·표째 지운다.
+- **같은 수준 글머리표는 그 수준 번호를 새로 센다**(`1.` · `•` · `1.`).
+- **표 셀 안 TSV 붙여넣기**: 셀 블록은 시작점(넘치면 행을 더함), 병합 셀은 값 하나, 채운 셀은 서식을 지킨다.
+
+
+### 고침 — 1.4.0 전 감사 (상류와 같게, 2026-12-05)
+
+두 1.x 컨트롤을 함께 본 외부 검토에서 나온 것. 주장마다 먼저 재현했고, 수정마다 수정 없이 실패하는 테스트가 있다.
+
+- 표 셀 안에서 표 뒤까지 걸친 선택에 탭으로 나뉜 글자를 붙이면 그 셀의 고르지 않은 글자까지 사라졌다 — 선택을 지운 뒤 캐럿이
+  남은 셀을 통째로 채웠다. 표 앞에서 걸친 선택처럼 지우고 새 표로 넣는다.
+- 글자와 그림이 든 셀을 병합하면 다음 셀 글자가 첫 줄에 이어져 그림보다 앞에 왔다. 그림 뒤 문단으로 들어간다.
+- `DocumentChanged` 처리기에서 읽은 `IsDocumentEmpty`가 바뀌기 전 문서의 값이었다(이벤트 뒤에 갱신). 이벤트 전에 갱신한다.
+- 인라인 표 안 그림을 도는 코드의 컬렉션 식이 `CsWinRT1032`(AOT) 경고를 냈다 — 배열로 바꿔 경고 0.
+- 게시 워크플로(`publish.yml`)가 테스트 없이 태그만으로 nuget.org에 올렸다. 테스트가 통과해야 pack·push에 닿는다.
+- 빈 목록 항목의 글머리표·번호가 글자를 치면 설 자리보다 줄 하나만큼 위에 그려졌다(24pt 항목에서 24px, 번호는 위가 잘림) —
+  최상위와 표 셀 안 모두. 빈 레이아웃엔 그 런의 글꼴 줄이 없어서다. 글자 하나를 넣은 복제로 기준선을 잰다(상류와 같게).
+- 테스트: `Release14AuditTests`, `ListMarkerEmptyItemRenderTests`(오프스크린 Win2D 렌더, 최상위·셀 × 글머리표·번호). `EnhancementTests.MergeCells_PreservesNonParagraphBlocks`(두 셀: 글자는 한 줄, 표는 따라옴)는 그대로 통과.
+
 ### 추가 — `RichEditor.IsDocumentEmpty` (상류 centwon/AvaloniaRichEditor#97과 같은 이름·정의, 2026-12-03)
 
 - 바인딩용 의존성 속성(`IsDocumentEmptyProperty`): 글자 없는 문단만 있으면 true. 표·그림·구분선·인라인 개체는 내용이고 공백도
@@ -2682,6 +2715,7 @@ tests 43/43 (9 new).
 - The original's arrow-key "block caret" (selecting an adjacent image/table as an intermediate caret stop,
   `_caretBlock`) isn't ported — images/tables are selected by click and traversed by arrow keys instead.
 
-[Unreleased]: https://github.com/centwon/WinUIRichEditor/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/centwon/WinUIRichEditor/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/centwon/WinUIRichEditor/compare/v1.3.0...v1.4.0
 [0.8.1]: https://github.com/centwon/WinUIRichEditor/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/centwon/WinUIRichEditor/releases/tag/v0.8.0

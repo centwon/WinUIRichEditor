@@ -668,3 +668,8 @@ static readonly WinUIRichEditor.Controls.RichEditor.ViewModeProperty -> Microsof
 WinUIRichEditor.Controls.RichEditorViewMode
 WinUIRichEditor.Controls.RichEditorViewMode.Continuous = 0 -> WinUIRichEditor.Controls.RichEditorViewMode
 WinUIRichEditor.Controls.RichEditorViewMode.Page = 1 -> WinUIRichEditor.Controls.RichEditorViewMode
+WinUIRichEditor.Controls.RichEditor.GetHyperlinkAt(Windows.Foundation.Point point) -> string?
+WinUIRichEditor.Controls.RichEditor.HasSelection.get -> bool
+WinUIRichEditor.Controls.RichEditor.TrySetHyperlinkAt(Windows.Foundation.Point point, string? url) -> bool
+WinUIRichEditor.Controls.RichEditor.IsDocumentEmpty.get -> bool
+static readonly WinUIRichEditor.Controls.RichEditor.IsDocumentEmptyProperty -> Microsoft.UI.Xaml.DependencyProperty!

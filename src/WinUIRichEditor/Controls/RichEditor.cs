@@ -300,6 +300,9 @@ public partial class RichEditor : ContentControl
         ed.SyncPageSetupOnDocumentChanged(); // apply the loaded doc's page setup (or adopt current into it)
         ed.RelayoutToViewport();
         ed.MarkTextChanged();      // wholesale content swap flushes as TextChanged
+        // Before DocumentChanged, so its handlers read the new document's value — as upstream. It was set after the
+        // event, in RaiseStatusChanged (1.4.0 audit).
+        ed.UpdateIsDocumentEmpty();
         ed.RaiseDocumentChanged();
         ed.RaiseStatusChanged();
     }

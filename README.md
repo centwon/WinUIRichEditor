@@ -15,12 +15,10 @@ dotnet add package WinUIRichEditor
 
 **Requirements:** .NET 10 · Windows 10 build 26100+ · **Windows App SDK 2.2.1 or later**.
 
-> **Status: 1.3.0 — the public API follows SemVer and is tracked in `PublicAPI.Shipped.txt`,** so it cannot change
-> unnoticed. 1.3 adds API (page margins, table row/column commands, the shortcut table, `ViewMode`,
-> `NotifyDocumentChanged`) with **one documented exception: `TextForeground` was renamed `DefaultForeground`**
-> (a rename only, released in 1.x on purpose). Behaviours that changed: a bare `RichEditor` always reflows — set
-> `ViewMode = RichEditorViewMode.Page` for pages (`RichEditorView` does) — pages default to 15 mm margins, and new
-> tables/pictures/dividers sit one line below the text above (`Block.MarginTop` defaults to NaN).
+> **Status: 1.4.0 — the public API follows SemVer and is tracked in `PublicAPI.Shipped.txt`,** so it cannot change
+> unnoticed. 1.4 only adds API (a link API for hosts and `IsDocumentEmpty`, under the upstream control's names) and
+> makes the two 1.x controls behave alike: a link opens on a plain click, Backspace/Delete beside a picture or table
+> selects it first, and toggles on a mixed selection turn the format on.
 > Read the upgrade notes at the top of [`CHANGELOG.md`](https://github.com/centwon/WinUIRichEditor/blob/main/CHANGELOG.md).
 > [`Project_Roadmap.md`](https://github.com/centwon/WinUIRichEditor/blob/main/Project_Roadmap.md) is the engineering log.
 
@@ -152,7 +150,7 @@ page (see `samples/.../ViewDemoPage.xaml`). File pickers need HWND interop (`Ini
 
 ```
 dotnet build WinUIRichEditor.slnx
-dotnet test  tests/WinUIRichEditor.Tests/WinUIRichEditor.Tests.csproj   # 953 tests (see below)
+dotnet test  tests/WinUIRichEditor.Tests/WinUIRichEditor.Tests.csproj   # 1,204 tests (see below)
 dotnet build samples/WinUIRichEditor.Demo/WinUIRichEditor.Demo.csproj
 # run the unpackaged exe directly:
 #   samples/WinUIRichEditor.Demo/bin/Debug/net10.0-windows10.0.26100.0/win-x64/WinUIRichEditor.Demo.exe
