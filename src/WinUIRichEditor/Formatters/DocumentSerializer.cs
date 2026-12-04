@@ -564,7 +564,7 @@ public static class DocumentSerializer
                     foreach (var i in b.Inlines)
                     {
                         if (i?.ImageRef != null) refs.Add(i.ImageRef);
-                        if (i?.Table != null) Walk([i.Table]);
+                        if (i?.Table != null) Walk(new BlockDto?[] { i.Table }); // an array, not [..]: CsWinRT1032 (AOT)
                     }
             }
         }

@@ -35,6 +35,11 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      # 게시 전 게이트: 테스트가 하나라도 실패하면 pack·push 단계에 닿지 않는다(1.4.0 감사 — 태그만으로 바로 게시되던 것).
+      # --no-build를 쓰지 않는 이유는 ci.yml의 Test 단계 주석과 같다.
+      - name: Test
+        run: dotnet test tests/WinUIRichEditor.Tests/WinUIRichEditor.Tests.csproj -c Release
+
       - name: Resolve version
         id: ver
         shell: pwsh

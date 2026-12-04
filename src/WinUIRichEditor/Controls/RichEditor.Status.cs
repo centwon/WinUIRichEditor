@@ -98,6 +98,12 @@ public partial class RichEditor
         private set => SetValue(IsDocumentEmptyProperty, value);
     }
 
+    private void UpdateIsDocumentEmpty()
+    {
+        bool empty = Document == null || IsEmptyContent(Document);
+        if (IsDocumentEmpty != empty) IsDocumentEmpty = empty;
+    }
+
     private void RaiseStatusChanged()
     {
         StatusChanged?.Invoke(this, EventArgs.Empty);
@@ -105,8 +111,7 @@ public partial class RichEditor
         {
             _textChangedPending = false;
             // Before TextChanged, so its handlers read the new value (the upstream control's IsDocumentEmpty, #97).
-            bool empty = Document == null || IsEmptyContent(Document);
-            if (IsDocumentEmpty != empty) IsDocumentEmpty = empty;
+            UpdateIsDocumentEmpty();
             SweepRemovedImages();
             TextChanged?.Invoke(this, EventArgs.Empty);
             NotifyAutomation(Microsoft.UI.Xaml.Automation.Peers.AutomationEvents.TextPatternOnTextChanged);

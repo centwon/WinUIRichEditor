@@ -584,12 +584,14 @@ public partial class RichEditor
         }
         // A selection that reaches into the table from outside it is replaced and the grid goes in as a new table; one
         // inside the table is not deleted — filling replaces the caret cell whole, and deleting first emptied the other
-        // cells a selection across cells touched (as upstream, 2026-12-03).
-        if (HasSelection
+        // cells a selection across cells touched (as upstream, 2026-12-03). Either way across the table's edge: a
+        // selection from a cell to past the table left the caret in the cell once deleted, and filling that cell took
+        // its unselected text too (1.4.0 audit, as upstream).
+        bool acrossTheTable = HasSelection
             && !ReferenceEquals(_selStart.Paragraph is { } sp ? FindCell(sp)?.tb : null,
-                                _selEnd.Paragraph is { } ep ? FindCell(ep)?.tb : null))
-            DeleteSelection();
-        if (_caret.Paragraph is { } cp && FindCell(cp) is { } cellLoc)
+                                _selEnd.Paragraph is { } ep ? FindCell(ep)?.tb : null);
+        if (acrossTheTable) DeleteSelection();
+        if (!acrossTheTable && _caret.Paragraph is { } cp && FindCell(cp) is { } cellLoc)
         {
             FillTableCellsFromTsv(cellLoc.tb, cellLoc.r, cellLoc.c, lines);
             return;

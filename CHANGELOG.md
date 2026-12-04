@@ -6,6 +6,18 @@ and follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### 고침 — 1.4.0 전 감사 (상류와 같게, 2026-12-05)
+
+두 1.x 컨트롤을 함께 본 외부 검토에서 나온 것. 주장마다 먼저 재현했고, 수정마다 수정 없이 실패하는 테스트가 있다.
+
+- 표 셀 안에서 표 뒤까지 걸친 선택에 탭으로 나뉜 글자를 붙이면 그 셀의 고르지 않은 글자까지 사라졌다 — 선택을 지운 뒤 캐럿이
+  남은 셀을 통째로 채웠다. 표 앞에서 걸친 선택처럼 지우고 새 표로 넣는다.
+- 글자와 그림이 든 셀을 병합하면 다음 셀 글자가 첫 줄에 이어져 그림보다 앞에 왔다. 그림 뒤 문단으로 들어간다.
+- `DocumentChanged` 처리기에서 읽은 `IsDocumentEmpty`가 바뀌기 전 문서의 값이었다(이벤트 뒤에 갱신). 이벤트 전에 갱신한다.
+- 인라인 표 안 그림을 도는 코드의 컬렉션 식이 `CsWinRT1032`(AOT) 경고를 냈다 — 배열로 바꿔 경고 0.
+- 게시 워크플로(`publish.yml`)가 테스트 없이 태그만으로 nuget.org에 올렸다. 테스트가 통과해야 pack·push에 닿는다.
+- 테스트: `Release14AuditTests`. `EnhancementTests.MergeCells_PreservesNonParagraphBlocks`(두 셀: 글자는 한 줄, 표는 따라옴)는 그대로 통과.
+
 ### 추가 — `RichEditor.IsDocumentEmpty` (상류 centwon/AvaloniaRichEditor#97과 같은 이름·정의, 2026-12-03)
 
 - 바인딩용 의존성 속성(`IsDocumentEmptyProperty`): 글자 없는 문단만 있으면 true. 표·그림·구분선·인라인 개체는 내용이고 공백도

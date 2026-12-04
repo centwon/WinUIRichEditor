@@ -381,7 +381,10 @@ public class TableBlock : Block
                     var src = Cells[r][c];
                     foreach (var blk in src.Blocks)
                     {
-                        if (blk is Paragraph sp)
+                        // Once a block has come along (a cell of text and a picture), the cells after it go in after
+                        // it, as paragraphs — joined onto the first line, their text went ahead of the picture
+                        // (1.4.0 audit, as upstream).
+                        if (blk is Paragraph sp && anchorCell.Blocks.Count == 1)
                         {
                             if (!ParagraphHasContent(sp)) continue;
                             if (anchorHasContent)
@@ -394,6 +397,7 @@ public class TableBlock : Block
                         }
                         else
                         {
+                            if (blk is Paragraph moved && !ParagraphHasContent(moved)) continue;
                             blk.Parent = anchorCell;
                             anchorCell.Blocks.Add(blk);
                         }
