@@ -6,7 +6,7 @@ namespace WinUIRichEditor;
 
 /// <summary>
 /// Key-based UI strings for the editor's built-in chrome (context menus, toolbar, dialogs).
-/// Korean and English ship in-box; the language is picked from the OS UI culture at startup.
+/// Korean, English and Spanish ship in-box; the language is picked from the OS UI culture at startup.
 /// Hosts can switch via <see cref="Language"/> or add/override languages with <see cref="Register"/>:
 /// <code>
 /// RichEditorLocalization.Register("ja", new Dictionary&lt;string, string&gt; { ["Copy"] = "コピー", ... });
