@@ -575,16 +575,23 @@ public partial class RichEditor
         int rows = Math.Min(lines.Count, TableBlock.MaxImportCells / Math.Max(1, cols));
         if (rows < lines.Count) lines.RemoveRange(rows, lines.Count - rows);
 
+        // A cell block is where the grid starts, not a bound: rows are added past it as from a caret in a cell (as
+        // upstream and KanuDoc, 2026-12-03 — filling only the block put one value into a one-cell F5 block).
         if (CellBlockSelection() is { } cb)
         {
-            FillTableCellsFromTsv(cb.tb, cb.r0, cb.c0, cb.r1, cb.c1, lines, expandIfNeeded: false);
+            FillTableCellsFromTsv(cb.tb, cb.r0, cb.c0, lines);
             return;
         }
-        if (HasSelection) DeleteSelection();
+        // A selection that reaches into the table from outside it is replaced and the grid goes in as a new table; one
+        // inside the table is not deleted — filling replaces the caret cell whole, and deleting first emptied the other
+        // cells a selection across cells touched (as upstream, 2026-12-03).
+        if (HasSelection
+            && !ReferenceEquals(_selStart.Paragraph is { } sp ? FindCell(sp)?.tb : null,
+                                _selEnd.Paragraph is { } ep ? FindCell(ep)?.tb : null))
+            DeleteSelection();
         if (_caret.Paragraph is { } cp && FindCell(cp) is { } cellLoc)
         {
-            var (ar, ac) = cellLoc.tb.AnchorOf(cellLoc.r, cellLoc.c);
-            FillTableCellsFromTsv(cellLoc.tb, ar, ac, cellLoc.tb.Rows - 1, cellLoc.tb.Columns - 1, lines, expandIfNeeded: true);
+            FillTableCellsFromTsv(cellLoc.tb, cellLoc.r, cellLoc.c, lines);
             return;
         }
         if (_caret.Paragraph is { } caretP && TableNesting.DepthAt(caretP) >= TableNesting.Max)
@@ -603,35 +610,29 @@ public partial class RichEditor
         InsertBlockAtCaret(tb);
     }
 
-    private void FillTableCellsFromTsv(TableBlock tb, int startR, int startC, int maxR, int maxC, List<string> lines, bool expandIfNeeded)
+    // Fills the table from the anchor of (startR, startC), a line per row: rows are added at the bottom within the cell
+    // bound, values past the right edge are dropped. A merged cell takes one value (its anchor), and a value that lands
+    // on a cell covered from above is dropped, so the rest of the line keeps its columns. A filled cell keeps its first
+    // paragraph's format and the format typing there would use; a link is not kept. (As upstream and KanuDoc,
+    // 2026-12-03: a merge took a value per column it spanned, and every format was lost.)
+    private void FillTableCellsFromTsv(TableBlock tb, int startR, int startC, List<string> lines)
     {
-        int needRows = startR + lines.Count;
-        if (expandIfNeeded)
-        {
-            // Rows are added; columns past the table's right edge are dropped (as upstream).
-            needRows = Math.Min(needRows, TableBlock.MaxImportCells / Math.Max(1, tb.Columns));
-            while (tb.Rows < needRows) tb.InsertRow(tb.Rows);
-            maxR = tb.Rows - 1;
-            maxC = tb.Columns - 1;
-        }
-
+        var (r0, c0) = tb.AnchorOf(startR, startC);
+        int maxRows = Math.Max(tb.Rows, TableBlock.MaxImportCells / Math.Max(1, tb.Columns));
         Paragraph? lastPara = null;
-        for (int dr = 0; dr < lines.Count; dr++)
+        int r = r0;
+        for (int li = 0; li < lines.Count && r < maxRows; li++, r++)
         {
-            int r = startR + dr;
-            if (r > maxR || r >= tb.Rows) break;
-            var parts = lines[dr].Split('\t');
-            for (int dc = 0; dc < parts.Length; dc++)
+            while (r >= tb.Rows) tb.InsertRow(tb.Rows);
+            var parts = lines[li].Split('\t');
+            int c = c0;
+            for (int pi = 0; pi < parts.Length && c < tb.Columns; pi++)
             {
-                int c = startC + dc;
-                if (c > maxC || c >= tb.Columns) break;
                 var (ar, ac) = tb.AnchorOf(r, c);
-                if (ar != r || ac != c) continue;
-                var cell = tb.Cells[r][c];
-                cell.Blocks.Clear();
-                var p = new Paragraph { Parent = cell, Inlines = { new Run { Text = parts[dc] } } };
-                cell.Blocks.Add(p);
-                lastPara = p;
+                var (cs, _) = tb.SpanOf(ar, ac);
+                if (ar == r)
+                    lastPara = SetCellTextKeepingFormat(tb.Cells[ar][ac], parts[pi]);
+                c = ac + Math.Max(1, cs);
             }
         }
         if (Document != null) UpdateParents(Document);
@@ -641,6 +642,23 @@ public partial class RichEditor
             _caret = new TextPointer(lastPara, GetParagraphLength(lastPara));
             CollapseSelectionToCaret();
         }
+    }
+
+    private static Paragraph SetCellTextKeepingFormat(TableCell cell, string val)
+    {
+        var firstPara = cell.Blocks.OfType<Paragraph>().FirstOrDefault();
+        var srcRun = firstPara != null ? TypingSource(firstPara, 0).Run : null;
+        var p = firstPara != null ? firstPara.CloneFormat() : new Paragraph();
+        p.Parent = cell;
+        var run = srcRun != null ? (Run)srcRun.Clone() : new Run();
+        if (srcRun == null && HeadingStyle.IsHeading(p.HeadingLevel)) HeadingStyle.ApplyPreset(run, p.HeadingLevel);
+        run.Text = val;
+        run.NavigateUri = null;
+        run.Parent = p;
+        p.Inlines.Add(run);
+        cell.Blocks.Clear();
+        cell.Blocks.Add(p);
+        return p;
     }
 
     // Inserts a block (table/image/divider) at the caret, splitting the caret paragraph so the block

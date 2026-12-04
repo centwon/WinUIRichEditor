@@ -84,12 +84,29 @@ public partial class RichEditor
     // The notification hub. Always fires StatusChanged; additionally flushes a pending TextChanged and,
     // when the caret/selection actually moved, SelectionChanged. Callers reach this off the render stack
     // (input handlers, AfterEdit), so handlers see the already-mutated document.
+    /// <summary>Identifies the <see cref="IsDocumentEmpty"/> dependency property.</summary>
+    public static readonly DependencyProperty IsDocumentEmptyProperty = DependencyProperty.Register(
+        nameof(IsDocumentEmpty), typeof(bool), typeof(RichEditor), new PropertyMetadata(true));
+
+    /// <summary>True when the document holds only paragraphs with no characters. A table, picture, divider or
+    /// inline object is content, and so is whitespace. Updated after every edit (undo and redo included), when the
+    /// <see cref="Document"/> is replaced, and on <see cref="NotifyDocumentChanged"/>; a host that edits the model
+    /// directly calls that to have it re-read. Read-only for the host: bind to it, do not set it.</summary>
+    public bool IsDocumentEmpty
+    {
+        get => (bool)GetValue(IsDocumentEmptyProperty);
+        private set => SetValue(IsDocumentEmptyProperty, value);
+    }
+
     private void RaiseStatusChanged()
     {
         StatusChanged?.Invoke(this, EventArgs.Empty);
         if (_textChangedPending)
         {
             _textChangedPending = false;
+            // Before TextChanged, so its handlers read the new value (the upstream control's IsDocumentEmpty, #97).
+            bool empty = Document == null || IsEmptyContent(Document);
+            if (IsDocumentEmpty != empty) IsDocumentEmpty = empty;
             SweepRemovedImages();
             TextChanged?.Invoke(this, EventArgs.Empty);
             NotifyAutomation(Microsoft.UI.Xaml.Automation.Peers.AutomationEvents.TextPatternOnTextChanged);
