@@ -6,6 +6,20 @@ and follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### 추가 — `RichEditor.IsDocumentEmpty` (상류 centwon/AvaloniaRichEditor#97과 같은 이름·정의, 2026-12-03)
+
+- 바인딩용 의존성 속성(`IsDocumentEmptyProperty`): 글자 없는 문단만 있으면 true. 표·그림·구분선·인라인 개체는 내용이고 공백도
+  내용이다. 편집·실행 취소·다시 실행·`Document` 교체·`NotifyDocumentChanged()` 뒤 `TextChanged`보다 먼저 갱신된다.
+  테스트: `ControlIsDocumentEmptyTests`.
+
+### 바뀜 — 표 셀 안 TSV 붙여넣기를 상류·KanuDoc 규칙으로 (2026-12-03)
+
+- 셀 블록은 붙일 범위가 아니라 시작점이다: 블록 첫 셀부터 채우고 모자라면 행을 더한다(블록 안만 채워 F5 한 칸 블록엔 값 하나만 들어갔다).
+- 병합 셀은 값 하나를 받는다(가로 병합이 걸친 열 수만큼 값을 먹어 다음 값이 밀렸다). 위에서 덮인 칸에 오는 값은 전처럼 버린다.
+- 채운 셀은 첫 문단의 문단 서식과 그 자리 글자 서식을 지킨다. 링크는 지운다(전엔 모든 서식을 잃었다).
+- 표 안에서 고른 글은 지우지 않고 캐럿 셀부터 채운다. 표 밖에서 셀까지 걸친 선택은 전처럼 지우고 새 표로.
+- 테스트: `TsvFillParityTests`.
+
 ### 고침 — 표 병합·셀 안 복사·TSV 붙여넣기·중첩 상한·저장 (상류 centwon/AvaloniaRichEditor#92와 같게, 2026-11-18)
 
 - 셀 병합: 여러 문단인 셀을 합치면 문단·블록이 셀 순서대로 남는다. 병합·분할 뒤 표 체인과 측정을 무효화한다.
