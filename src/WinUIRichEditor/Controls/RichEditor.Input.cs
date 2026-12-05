@@ -2378,9 +2378,13 @@ public partial class RichEditor
         if (len == 0 || onFreshBreakLine)
         {
             double emptyH = EmptyTextHeight(p);
-            double bl = BaselineOfLineAt(layout, offset, len); // empty: line 0; fresh break: the trailing line
+            var (bl, top) = LineAt(layout, offset, len); // empty: line 0; fresh break: the trailing line
+            // The line's TOP comes from the line metrics, not from GetCaretPosition: on a glyph-less line
+            // DirectWrite answers with a Y already pushed down toward the baseline (by ~20px on an H1 under
+            // uniform spacing, 2.5px on body text), so adding the baseline on top of it drew the caret low
+            // and it jumped up as soon as a character was typed (issue #92).
             if (!double.IsNaN(bl))
-                return (pos.X, yTop + bl - emptyH * BaselineFraction, emptyH, yTop, yTop + EmptyLineHeight(p));
+                return (pos.X, top + bl - emptyH * BaselineFraction, emptyH, top, top + EmptyLineHeight(p));
         }
         if (len > 0 && !onFreshBreakLine)
         {
@@ -2428,16 +2432,23 @@ public partial class RichEditor
     // Baseline offset (from the line's top) of the visual line holding `offset`, or NaN if unavailable.
     // rb.Y from a character region is that same line's top, so the two combine into an absolute baseline.
     private static double BaselineOfLineAt(CanvasTextLayout layout, int offset, int textLength)
+        => LineAt(layout, offset, textLength).Baseline;
+
+    // The visual line holding `offset` (offset == textLength: the last line): its baseline from the line's
+    // top, and that top from the layout's top (the heights of the lines above it). NaN when unavailable.
+    private static (double Baseline, double Top) LineAt(CanvasTextLayout layout, int offset, int textLength)
     {
         var lines = LineMetricsOf(layout, textLength);
-        if (lines.Length == 0) return double.NaN;
+        if (lines.Length == 0) return (double.NaN, double.NaN);
         int acc = 0;
+        double top = 0;
         for (int i = 0; i < lines.Length; i++)
         {
             acc += lines[i].CharacterCount;
-            if (offset < acc) return lines[i].Baseline;
+            if (offset < acc || i == lines.Length - 1) return (lines[i].Baseline, top);
+            top += lines[i].Height;
         }
-        return lines.Length > 0 ? lines[^1].Baseline : double.NaN;
+        return (double.NaN, double.NaN);
     }
 
     // Whether the paragraph's last character is a soft line break, so the caret at its end sits on a
