@@ -22,6 +22,12 @@ WinUI 3 + Win2D 리치텍스트 에디터. `AvaloniaRichEditor`의 WinUI 포트�
 | AOT | self-contained 게시 성공(2026-09-29): 네이티브 exe **15.2MB**, 게시 **74.7MB**(pdb 제외), CoreCLR·관리 dll 없음 |
 | 공개 표면 | **670**줄 — `PublicAPI.Shipped.txt`로 추적, 1.3.0은 추가 + **개명 하나**(`TextForeground`→`DefaultForeground`, SemVer 예외로 CHANGELOG에 기록), Unshipped 비어 있음 |
 
+### 목록 켠 뒤 삽입이 문서 밖으로 (2026-12-05, 미릴리스, 브랜치 `fix/inline-table-caret-detached`) — 상류 PR centwon/AvaloniaRichEditor#111 대조
+- 상류 구조 불변식 퍼즈 6시드(473·484·578·1193·1438·1735)의 원인이 포트에도 같은 경로로 있었다: 인라인 표·그림이 선택된 채(끌어 놓은
+  직후·클릭) 목록을 켜면 `SetListType`이 호스트 문단을 `SplitByNewlines` 사본으로 바꾸는데 `_selectedInlineTable`/`_selectedInline`은 버려진
+  호스트를 가리킨 채 — 버려진 호스트의 `Inlines`에도 객체가 남아 `MoveCaretToInsertionPoint`를 통과, 다음 삽입이 문서 밖 문단으로 사라짐.
+- 수정: 분할 뒤 선택의 호스트를 객체의 새 `Parent`로(상류와 같은 4줄). `ControlDragObjectTests` 2건(표·그림), 수정 전 2건 빨강.
+
 ### 이슈 #92 — 빈 문단 캐럿 위치·IME 서식 소실 (2026-12-05, 미릴리스, 브랜치 `fix/issue-92-empty-caret`)
 - 재현: H1 빈 문단 캐럿이 글자 친 뒤보다 19.7px 아래(제보 ~20px), 본문 2.5px, 소프트 줄바꿈 뒤 빈 줄 26pt 27px. 원인 ① 빈 줄에서
   `GetCaretPosition().Y`(줄 위쪽 아님)에 기준선을 더함 → `LineAt`이 줄 메트릭으로 줄 위쪽을 줌 ② 빈 줄 크기가 제목 수준만 봄 →

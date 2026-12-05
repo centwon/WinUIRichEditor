@@ -338,6 +338,46 @@ public class ControlDragObjectTests
         });
     }
 
+    // Upstream fuzz seeds 473/484/578/1193/1438/1735, reduced (2026-12-05): a dropped inline object is left selected, and
+    // turning a list on swaps its host paragraph for a split copy. The selection still named the discarded host — which
+    // still listed the object — so the next insert put the caret "just after the selected object" in a paragraph the
+    // document no longer holds, and what was inserted went there: lost.
+    [Fact]
+    public void TogglingAListUnderADroppedInlineTable_KeepsTheNextInsertInTheDocument()
+    {
+        Hosted(ed =>
+        {
+            Load(ed, P("ab", new InlineTable { Table = Table() }));
+            var host = Para(ed, "ab[t]");
+            Assert.True(Drop(ed, host.Inlines.OfType<InlineTable>().First(), host, 0));
+
+            ed.ToggleBullet();
+            ed.InsertInlineTable(1, 1);
+
+            var caret = (TextPointer)Field(ed, "_caret")!;
+            Assert.Contains(caret.Paragraph!, ed.Document!.Blocks.OfType<Paragraph>());
+            Assert.Equal(2, ed.Document.Blocks.OfType<Paragraph>().SelectMany(p => p.Inlines.OfType<InlineTable>()).Count());
+        });
+    }
+
+    [Fact]
+    public void TogglingAListUnderADroppedInlineImage_KeepsTheNextInsertInTheDocument()
+    {
+        Hosted(ed =>
+        {
+            Load(ed, P("ab", InlineImg()));
+            var host = Para(ed, "ab[i]");
+            Assert.True(Drop(ed, host.Inlines.OfType<InlineImage>().First(), host, 0));
+
+            ed.ToggleBullet();
+            ed.InsertInlineTable(1, 1);
+
+            var caret = (TextPointer)Field(ed, "_caret")!;
+            Assert.Contains(caret.Paragraph!, ed.Document!.Blocks.OfType<Paragraph>());
+            Assert.Single(ed.Document.Blocks.OfType<Paragraph>().SelectMany(p => p.Inlines.OfType<InlineTable>()));
+        });
+    }
+
     // ---- the gesture -------------------------------------------------------------------------------
 
     private static Rect DrawnTableRect(RichEditor ed, TableBlock tb)
