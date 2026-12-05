@@ -6,6 +6,10 @@ and follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-05
+
+> 상류 AvaloniaRichEditor 1.4.1과 같은 판이다. 고침만 있고 공개 API는 1.4.0과 같다.
+
 ### 고침 — 빈 문단의 캐럿과 서식 (이슈 #92)
 
 - 빈 문단에서 캐럿이 글자를 칠 자리보다 아래에 그려지다가 첫 글자에 위로 튀었다 — H1에서 약 20px, 본문에서 2.5px,
@@ -16,6 +20,7 @@ and follows [Semantic Versioning](https://semver.org/).
 - 문단의 글자를 모두 지우면 서식 없는 run으로 채워져, 굵은 26pt 문단에서 IME 조합이 두 번째 갱신부터(확정 포함) 보통 10pt로
   들어갔고, Backspace로 비운 뒤 친 글자도 서식을 잃었다. 지운 첫 run을 빈 채로 남긴다(Word의 문단 기호처럼, 링크는 뗌).
 - 테스트: `ControlCaretEmptyParagraphTests` 13건(JIT·AOT 폴백 두 경로), 수정 빼면 13건 빨강.
+- Reported with the cause and a fix by @JordanQD.
 
 ### 고침 — 목록을 켠 뒤 삽입이 사라짐
 
@@ -2732,7 +2737,8 @@ tests 43/43 (9 new).
 - The original's arrow-key "block caret" (selecting an adjacent image/table as an intermediate caret stop,
   `_caretBlock`) isn't ported — images/tables are selected by click and traversed by arrow keys instead.
 
-[Unreleased]: https://github.com/centwon/WinUIRichEditor/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/centwon/WinUIRichEditor/compare/v1.4.1...HEAD
+[1.4.1]: https://github.com/centwon/WinUIRichEditor/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/centwon/WinUIRichEditor/compare/v1.3.0...v1.4.0
 [0.8.1]: https://github.com/centwon/WinUIRichEditor/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/centwon/WinUIRichEditor/releases/tag/v0.8.0

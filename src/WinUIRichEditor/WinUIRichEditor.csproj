@@ -22,7 +22,7 @@
   <!-- NuGet 패키지 메타데이터. 버전은 태그(release)로 덮어쓸 수 있게 CI에서 -p:Version 전달 가능. -->
   <PropertyGroup Label="Packaging">
     <PackageId>WinUIRichEditor</PackageId>
-    <Version>1.4.0</Version>
+    <Version>1.4.1</Version>
     <Authors>centwon</Authors>
     <Company>centwon</Company>
     <Product>WinUIRichEditor</Product>
@@ -36,7 +36,7 @@
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageTags>winui;winui3;win2d;richtextbox;richtext;rich-text-editor;editor;wysiwyg;flowdocument;rtf;directwrite</PackageTags>
-    <PackageReleaseNotes>Additions only: a link API for hosts (GetHyperlinkAt, TrySetHyperlinkAt, HasSelection) and IsDocumentEmpty, the same names as the upstream AvaloniaRichEditor 1.4.0. BEHAVIOUR now matches upstream: a link opens on a plain click; Backspace/Delete beside a picture or table selects it first; the list toggle on a mixed selection turns the list on; inserting a table or picture keeps the selection; a bullet restarts the numbering of its level; pasting spreadsheet cells into a table starts at the selected cell and keeps cell formats. Full notes: https://github.com/centwon/WinUIRichEditor/blob/main/CHANGELOG.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Fixes only, no API change (the same release as upstream AvaloniaRichEditor 1.4.1): the caret on an empty paragraph sits where the first character will go instead of jumping up when typing starts (issue #92); emptying a paragraph keeps its format, so an IME composition or the next character typed there stays bold and sized; a table, picture or divider inserted just after turning a list on with an inline table or picture selected is no longer lost. Full notes: https://github.com/centwon/WinUIRichEditor/blob/main/CHANGELOG.md</PackageReleaseNotes>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>
