@@ -6,6 +6,17 @@ and follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### 고침 — 빈 문단의 캐럿과 서식 (이슈 #92)
+
+- 빈 문단에서 캐럿이 글자를 칠 자리보다 아래에 그려지다가 첫 글자에 위로 튀었다 — H1에서 약 20px, 본문에서 2.5px,
+  Shift+Enter 직후 빈 줄(26pt)에서 27px. 빈 줄에서는 `GetCaretPosition`의 Y가 줄 위쪽이 아닌데 거기에 기준선을 또 더했다.
+  줄 위쪽을 줄 메트릭에서 잰다(AOT 폴백 경로도 같은 값).
+- 빈 문단에 남은 run이 자기 크기를 가지면(26pt) 줄 높이와 캐럿은 제목/기본 크기로 그려지다가 첫 글자에 커졌다. 빈 줄은 이제
+  거기 칠 글자가 받을 크기(`TypingSource`)를 따른다.
+- 문단의 글자를 모두 지우면 서식 없는 run으로 채워져, 굵은 26pt 문단에서 IME 조합이 두 번째 갱신부터(확정 포함) 보통 10pt로
+  들어갔고, Backspace로 비운 뒤 친 글자도 서식을 잃었다. 지운 첫 run을 빈 채로 남긴다(Word의 문단 기호처럼, 링크는 뗌).
+- 테스트: `ControlCaretEmptyParagraphTests` 13건(JIT·AOT 폴백 두 경로), 수정 빼면 13건 빨강.
+
 ## [1.4.0] - 2026-12-05
 
 > 상류 AvaloniaRichEditor 1.4.0과 같은 판이다. 두 1.x 컨트롤이 다르게 하던 선택·편집 규칙, 표 셀 안 TSV 붙여넣기,

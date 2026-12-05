@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 
 namespace WinUIRichEditor.Documents;
@@ -352,6 +353,17 @@ public class TextRange
             currentLeft += len;
         }
         foreach (var item in toRemove) p.Inlines.Remove(item);
+        // Deleting ALL of a paragraph's text keeps the character format it had (Word's paragraph mark): the
+        // first deleted run stays behind, empty, so the next character typed takes its format. Every caller
+        // used to refill the emptied paragraph with a plain new Run — so an IME composition in a bold 26pt
+        // paragraph, which replaces its composed text on every update, dropped to plain 10pt on the second
+        // keystroke, and Backspacing a bold line to empty then typing wrote plain text (issue #92).
+        if (!p.Inlines.OfType<Run>().Any() && toRemove.OfType<Run>().FirstOrDefault() is { } keep)
+        {
+            keep.Text = "";
+            keep.NavigateUri = null; // the link went with its text
+            p.Inlines.Insert(0, keep);
+        }
         CoalesceRuns(p); // removing a run can leave its former neighbours adjacent with equal formatting
     }
 

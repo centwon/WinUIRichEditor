@@ -529,7 +529,7 @@ public partial class RichEditor : ContentControl
     // LineSpacing/LineHeight so an empty paragraph keeps the same height as its surrounding lines.
     private double EmptyLineHeight(Paragraph p)
     {
-        double pt = p.HeadingLevel is >= 1 and <= 6 ? HeadingFontSize(p.HeadingLevel) : DefaultFontSize;
+        double pt = EmptyLinePt(p);
         double lh = ResolveLineHeight(p, pt, pt);
         return !double.IsNaN(lh) && lh > 0 ? lh : PtToPx(pt) * NaturalLineFactor;
     }
@@ -538,7 +538,15 @@ public partial class RichEditor : ContentControl
     // caret on a blank line must be as tall as a character would be, sitting on the line's baseline —
     // not the full spaced line box, which at 200% draws a caret twice the height of the text.
     private double EmptyTextHeight(Paragraph p)
-        => PtToPx(p.HeadingLevel is >= 1 and <= 6 ? HeadingFontSize(p.HeadingLevel) : DefaultFontSize) * NaturalLineFactor;
+        => PtToPx(EmptyLinePt(p)) * NaturalLineFactor;
+
+    // The size (pt) of a glyph-less line: the size the first character typed there will get, by the typing
+    // rule (TypingSource, via RunFontSizeAt) — so an empty run that carries its own size (a 26pt run left
+    // behind after deleting a heading's text, or one a host builds) sizes the line and the caret the way
+    // the text will, and typing does not make them jump. With no run at all: a heading's preset, else the
+    // default — what TryInsertTextCore gives a new run. This used to read only the heading level, so an
+    // empty 26pt run got a 10pt line that grew on the first keystroke (issue #92).
+    private double EmptyLinePt(Paragraph p) => RunFontSizeAt(p, GetParagraphLength(p));
 
     // ---- text layout (the single source of truth) -------------------------
     // The paragraph's logical text, with each atomic object inline (image, table) collapsed to one
@@ -678,7 +686,7 @@ public partial class RichEditor : ContentControl
         // character will get — a heading's preset (as EmptyLineHeight), else the default.
         // Uniform spacing ignores inline object sizes (DirectWrite), so a proportional paragraph holding
         // an image/table taller than the box keeps content-driven spacing — the line grows to the object.
-        double lh = ResolveLineHeight(p, maxRunPt, p.HeadingLevel is >= 1 and <= 6 ? HeadingFontSize(p.HeadingLevel) : defaultSize);
+        double lh = ResolveLineHeight(p, maxRunPt, maxRunPt > 0 ? maxRunPt : EmptyLinePt(p));
         bool fixedHeight = double.IsNaN(p.LineSpacing) && !double.IsNaN(p.LineHeight);
         if (!double.IsNaN(lh) && lh > 0 && (fixedHeight || maxObjectH <= lh))
         {

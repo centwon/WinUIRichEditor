@@ -22,6 +22,14 @@ WinUI 3 + Win2D 리치텍스트 에디터. `AvaloniaRichEditor`의 WinUI 포트�
 | AOT | self-contained 게시 성공(2026-09-29): 네이티브 exe **15.2MB**, 게시 **74.7MB**(pdb 제외), CoreCLR·관리 dll 없음 |
 | 공개 표면 | **670**줄 — `PublicAPI.Shipped.txt`로 추적, 1.3.0은 추가 + **개명 하나**(`TextForeground`→`DefaultForeground`, SemVer 예외로 CHANGELOG에 기록), Unshipped 비어 있음 |
 
+### 이슈 #92 — 빈 문단 캐럿 위치·IME 서식 소실 (2026-12-05, 미릴리스, 브랜치 `fix/issue-92-empty-caret`)
+- 재현: H1 빈 문단 캐럿이 글자 친 뒤보다 19.7px 아래(제보 ~20px), 본문 2.5px, 소프트 줄바꿈 뒤 빈 줄 26pt 27px. 원인 ① 빈 줄에서
+  `GetCaretPosition().Y`(줄 위쪽 아님)에 기준선을 더함 → `LineAt`이 줄 메트릭으로 줄 위쪽을 줌 ② 빈 줄 크기가 제목 수준만 봄 →
+  `EmptyLinePt` = `RunFontSizeAt`(타이핑 규칙). ③ `TextRange.DeleteInParagraph`가 문단을 비우면 호출자가 서식 없는 run으로 채움 →
+  IME 조합(갱신마다 지우고 다시 넣음)이 굵게·크기를 잃음. 지운 첫 run을 빈 채로 남김.
+- 상류: ③은 같은 코드(`TextRange.cs`의 빈 문단 채움)라 같은 결함일 것 — 대조 필요. ①은 Win2D 고유.
+- 테스트 13건 추가(수정 빼면 13건 빨강), 전체 **1,217** 통과, 퍼즈 2000시드 통과. 실기 확인 완료(2026-12-05, 사용자).
+
 ### 1.4.0 게시 준비 — 외부 감사 대조 (2026-12-05, 브랜치 `fix/1.4-audit`)
 
 - 두 레포를 함께 본 외부 감사(안티그래비티)의 주장을 재현으로 가림. 이 레포에서 재현: 셀→표 뒤 선택에 TSV를 붙이면 셀의 고르지 않은
