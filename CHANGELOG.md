@@ -17,6 +17,12 @@ and follows [Semantic Versioning](https://semver.org/).
   들어갔고, Backspace로 비운 뒤 친 글자도 서식을 잃었다. 지운 첫 run을 빈 채로 남긴다(Word의 문단 기호처럼, 링크는 뗌).
 - 테스트: `ControlCaretEmptyParagraphTests` 13건(JIT·AOT 폴백 두 경로), 수정 빼면 13건 빨강.
 
+### 고침 — 목록을 켠 뒤 삽입이 사라짐
+
+- 인라인 표나 인라인 그림이 선택된 채(클릭했거나 막 끌어 놓은 뒤) 글머리표·번호 목록을 켜면, 문단은 바뀌었는데 선택은 옛 문단을
+  가리켜서 이어 넣은 표·그림·구분선이 문서에 없는 문단으로 들어가 사라졌다. 상류 centwon/AvaloniaRichEditor#111과 같은 결함.
+- 테스트: `ControlDragObjectTests` 2건, 수정 빼면 2건 빨강.
+
 ## [1.4.0] - 2026-12-05
 
 > 상류 AvaloniaRichEditor 1.4.0과 같은 판이다. 두 1.x 컨트롤이 다르게 하던 선택·편집 규칙, 표 셀 안 TSV 붙여넣기,
