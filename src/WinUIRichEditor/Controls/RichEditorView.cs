@@ -136,18 +136,28 @@ public partial class RichEditorView : UserControl
         grid.Children.Add(_statusBar);
         Content = grid;
 
-        Editor.StatusChanged += (_, _) => UpdateStatus();
+        Editor.StatusChanged += (_, _) => { UpdateStatus(); SyncFindBarState(); };
+        // The match counter follows edits too: it kept the count from before a typed or deleted match (upstream #117).
+        Editor.TextChanged += (_, _) => { if (_findBarHost.Visibility == Visibility.Visible) UpdateMatchLabel(); };
         // The page count follows the paper: it stayed at the old paper's count until the caret next moved.
         // (Upstream code review 2026-11-01.)
         foreach (var dp in new[] { RichEditor.PageSizeProperty, RichEditor.PageOrientationProperty,
                                    RichEditor.PageMarginProperty, RichEditor.ViewModeProperty })
             Editor.RegisterPropertyChangedCallback(dp, (_, _) => UpdateStatus());
         Editor.FindRequested += (_, withReplace) => ShowFindBar(withReplace); // Ctrl+F / Ctrl+H
-        Loaded += (_, _) => { RichEditorLocalization.LanguageChanged += OnLanguageChanged; UpdateStatus(); };
+        // Relocalized on load too: a language switched while unloaded (a tab switch) raised nothing here.
+        Loaded += (_, _) => { RichEditorLocalization.LanguageChanged += OnLanguageChanged; UpdateStatus(); RelocalizeFindBar(); };
         Unloaded += (_, _) => RichEditorLocalization.LanguageChanged -= OnLanguageChanged;
     }
 
-    private void OnLanguageChanged(object? sender, EventArgs e) => UpdateStatus();
+    // LanguageChanged is raised on the thread that changed the language: hop to the UI thread first, as the toolbar does
+    // (upstream #117).
+    private void OnLanguageChanged(object? sender, EventArgs e)
+    {
+        if (DispatcherQueue is { } dq && !dq.HasThreadAccess) { dq.TryEnqueue(() => OnLanguageChanged(sender, e)); return; }
+        UpdateStatus();
+        RelocalizeFindBar();
+    }
 
     private void UpdateStatus()
     {

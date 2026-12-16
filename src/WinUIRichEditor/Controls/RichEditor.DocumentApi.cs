@@ -39,9 +39,19 @@ public partial class RichEditor
     /// <summary>Replaces the document with one parsed from HTML, downloading remote (<c>http</c>)
     /// images off the UI thread first so a slow network can't freeze the UI. Await from the UI thread.</summary>
     public async Task LoadHtmlAsync(string? html)
-        => LoadDocument(string.IsNullOrEmpty(html)
+    {
+        // A later load (of any kind) wins: this one's pictures download for up to 5 s, and finishing after a newer
+        // load it replaced that document with an older one (upstream #116).
+        int gen = ++_documentLoadGeneration;
+        var parsed = string.IsNullOrEmpty(html)
             ? new FlowDocument()
-            : await HtmlDocumentFormatter.ParseHtmlAsync(html, AllowLocalFileImages, AllowRemoteImagesOnPaste, allowTempFileImages: false));
+            : await HtmlDocumentFormatter.ParseHtmlAsync(html, AllowLocalFileImages, AllowRemoteImagesOnPaste, allowTempFileImages: false);
+        if (gen != _documentLoadGeneration) return;
+        LoadDocument(parsed);
+    }
+
+    // Bumped by every load: an async load that finishes after a newer one leaves the newer document alone.
+    private int _documentLoadGeneration;
 
     /// <summary>Serializes the document to RTF (Rich Text Format) — readable by Word, WordPad, LibreOffice,
     /// and HWP.</summary>
@@ -97,7 +107,12 @@ public partial class RichEditor
     /// <exception cref="System.Text.Json.JsonException"><paramref name="json"/> is not valid JSON or not a
     /// document of this library (see <see cref="LoadJson"/>). The open document is left alone.</exception>
     public async Task LoadJsonAsync(string json)
-        => LoadDocument(await Task.Run(() => DocumentSerializer.DeserializeDocument(json)));
+    {
+        int gen = ++_documentLoadGeneration;
+        var parsed = await Task.Run(() => DocumentSerializer.DeserializeDocument(json));
+        if (gen != _documentLoadGeneration) return; // a newer load won (see LoadHtmlAsync)
+        LoadDocument(parsed);
+    }
 
     /// <summary>Writes the document to <paramref name="destination"/> as a <c>.flow</c> package
     /// (ZIP: document.json + raw image entries, no base64 overhead) on a background thread. A clone is
@@ -116,12 +131,17 @@ public partial class RichEditor
     /// JSON, or not a document of this library. As with <see cref="LoadJson"/>, such input is reported
     /// rather than read as an empty document; the open document is left alone.</exception>
     public async Task LoadPackageAsync(System.IO.Stream source)
-        => LoadDocument(await Task.Run(() =>
+    {
+        int gen = ++_documentLoadGeneration;
+        var parsed = await Task.Run(() =>
         {
             var (dto, pool) = DocumentPackage.ReadPackage(source);
             DocumentSerializer.EnsureDocumentShape(dto);
             return DocumentSerializer.FromDto(dto, pool);
-        }));
+        });
+        if (gen != _documentLoadGeneration) return; // a newer load won (see LoadHtmlAsync)
+        LoadDocument(parsed);
+    }
 
     /// <summary>Clears the document to a single empty paragraph.</summary>
     public void Clear() => LoadDocument(new FlowDocument());
@@ -219,6 +239,7 @@ public partial class RichEditor
     // would skip the undo reset and leave the previous file's history undoable into the new one.
     internal void LoadDocument(FlowDocument doc)
     {
+        _documentLoadGeneration++; // a synchronous load is newer than any async one still running
         _loadingDocument = true; // no "modified" report for the swap — MarkSaved below clears it (see ReportModified)
         try { Document = doc; }
         finally { _loadingDocument = false; }

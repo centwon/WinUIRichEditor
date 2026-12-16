@@ -62,6 +62,8 @@ public partial class RichEditor
             AcceptsReturn = false,
             Width = 360,
         };
+        // Named for assistive tech: the dialog's only field had no label but its text (upstream #115's InputDialog).
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, RichEditorLocalization.GetString("Hyperlink"));
         var dlg = new ContentDialog
         {
             Title = RichEditorLocalization.GetString("Hyperlink"),
@@ -223,8 +225,33 @@ public partial class RichEditor
         return after;
     }
 
-    /// <summary>Launches the hyperlink at the caret in the system browser, if any.</summary>
-    public Task OpenLinkAtCaretAsync() => OpenUriAsync(CurrentLinkUri());
+    /// <summary>Opens the hyperlink at the caret, if any. Raises <see cref="HyperlinkClicked"/> first; unless the host
+    /// handles it, <c>http</c> and <c>https</c> addresses are launched with the system browser.</summary>
+    public Task OpenLinkAtCaretAsync() => ActivateLinkAsync(CurrentLinkUri());
+
+    /// <summary>Raised when a hyperlink is clicked or opened (a click, the context menu, or
+    /// <see cref="OpenLinkAtCaretAsync"/>), before the editor launches it. Set
+    /// <see cref="HyperlinkClickedEventArgs.Handled"/> to <see langword="true"/> to handle a custom scheme or replace
+    /// the browser launch. With a subscriber, links of any scheme are offered (the host decides); without one, only
+    /// <c>http</c>/<c>https</c> links open.</summary>
+    public event EventHandler<HyperlinkClickedEventArgs>? HyperlinkClicked;
+
+    // Whether a link can be activated at all: one the editor would launch itself, or any link once the host listens.
+    internal bool CanActivateLink(string? url)
+        => !string.IsNullOrEmpty(url) && (IsLaunchableLink(url, out _) || HyperlinkClicked != null);
+
+    // Every gesture that opens a link comes here: the host sees it first, and only an unhandled one is launched.
+    internal Task ActivateLinkAsync(string? url)
+    {
+        if (string.IsNullOrEmpty(url)) return Task.CompletedTask;
+        if (HyperlinkClicked is { } handler)
+        {
+            var args = new HyperlinkClickedEventArgs(url);
+            handler(this, args);
+            if (args.Handled) return Task.CompletedTask;
+        }
+        return OpenUriAsync(url);
+    }
 
     // Test seam: set, the URI goes here instead of the system browser. WHICH gesture launches a link
     // (Ctrl+click when editable, a plain click in a viewer, and neither on a drag) had no automated test

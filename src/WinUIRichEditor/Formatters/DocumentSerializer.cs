@@ -142,13 +142,20 @@ public static class DocumentSerializer
 
     // The major of a SemVer "M.m" version; null for the legacy integer forms "1" and "2", which have no dot.
     // A dotless integer past those is no legacy file: it was read as one, so "3" slipped past the refusal.
+    // A major past int range read as no version at all and slipped past the refusal (upstream #115): an all-digit major
+    // is a number however long, and one too big for any counter is newer than this reader.
     private static int? MajorVersion(string? version)
     {
-        if (version == null) return null;
-        int dot = version.IndexOf('.');
-        if (!int.TryParse(dot > 0 ? version.AsSpan(0, dot) : version.AsSpan(), System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture, out int major)) return null;
-        return dot < 0 && major <= 2 ? null : major;
+        if (string.IsNullOrWhiteSpace(version)) return null;
+        var span = version.AsSpan().Trim();
+        int dot = span.IndexOf('.');
+        var head = dot >= 0 ? span[..dot] : span;
+        if (head.Length == 0) return null;
+        foreach (char c in head) if (c is < '0' or > '9') return null;
+        if (!ulong.TryParse(head, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out ulong major))
+            return int.MaxValue;
+        if (dot < 0 && major <= 2) return null; // the legacy integer versions "1" and "2"
+        return major > int.MaxValue ? int.MaxValue : (int)major;
     }
 
     // Enum.TryParse also takes any number ("7") and comma lists, and the model then held a value no switch handles.
@@ -198,6 +205,9 @@ public static class DocumentSerializer
         // absence stays on the document, and the EDITOR converts it when it receives it (OnDocumentAssigned).
         // Converting here broke the native formats' contract, a document read back exactly as it was saved
         // (DocumentFuzzTests caught it on the first run).
+        // The nesting cap the HTML and RTF readers enforce, here too: a file can nest tables as deep as it likes, and
+        // every layout and walk recurses once per level (upstream #115).
+        TableNesting.Flatten(doc.Blocks, TableNesting.Max);
         return RunNormalizer.Compact(doc);
     }
 
@@ -213,6 +223,9 @@ public static class DocumentSerializer
                 return new BlockDto
                 {
                     Type = "Divider",
+                    // A common field (DOCUMENT_FORMAT §2), written for a divider as for every other block. The model had it
+                    // and the file dropped it, in both editors, until upstream #115.
+                    Indent = Unless(dv.Indent, 0),
                     MarginTop = NanToNull(dv.MarginTop), // see the table branch
                     MarginBottom = Unless(dv.MarginBottom, 0),
                 };
@@ -375,7 +388,12 @@ public static class DocumentSerializer
         switch (d.Type)
         {
             case "Divider":
-                return new DividerBlock { MarginTop = d.MarginTop ?? Block.AutoTopMargin, MarginBottom = d.MarginBottom ?? 0 };
+                return new DividerBlock
+                {
+                    Indent = d.Indent ?? 0,
+                    MarginTop = d.MarginTop ?? Block.AutoTopMargin,
+                    MarginBottom = d.MarginBottom ?? 0
+                };
             case "Image":
                 {
                     var ib = new ImageBlock
@@ -412,6 +430,7 @@ public static class DocumentSerializer
                 if (d.Cells != null)
                     foreach (var rowD in d.Cells)
                     {
+                        if (tb.Cells.Count >= TableBlock.MaxImportCells) break; // rows × columns stays bounded (upstream #115)
                         var row = new List<TableCell>();
                         if (rowD == null) { tb.Cells.Add(row); continue; } // JSON null row
                         foreach (var cd in rowD)

@@ -338,11 +338,11 @@ public partial class RichEditorToolbar
             SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
             SuggestedFileName = "document",
         };
-        picker.FileTypeChoices.Add("JSON document", new List<string> { ".json" });
-        picker.FileTypeChoices.Add("Flow package", new List<string> { ".flow" });
-        picker.FileTypeChoices.Add("HTML document", new List<string> { ".html", ".htm" });
-        picker.FileTypeChoices.Add("RTF document", new List<string> { ".rtf" });
-        picker.FileTypeChoices.Add("PDF document", new List<string> { ".pdf" });
+        picker.FileTypeChoices.Add(Loc("FileFilterJson"), new List<string> { ".json" });
+        picker.FileTypeChoices.Add(Loc("FileFilterFlow"), new List<string> { ".flow" });
+        picker.FileTypeChoices.Add(Loc("FileFilterHtml"), new List<string> { ".html", ".htm" });
+        picker.FileTypeChoices.Add(Loc("FileFilterRtf"), new List<string> { ".rtf" });
+        picker.FileTypeChoices.Add(Loc("FileFilterPdf"), new List<string> { ".pdf" });
         InitWithWindow(picker);
         var file = await picker.PickSaveFileAsync();
         if (file == null) return;

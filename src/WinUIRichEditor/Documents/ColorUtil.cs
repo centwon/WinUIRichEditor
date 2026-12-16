@@ -16,10 +16,14 @@ internal static class ColorUtil
     // Channels accept CSS's two spellings — 0..255 numbers and 0%..100% percentages — because both are
     // legal in the same position and an unparsed colour silently becomes "no colour". Percentages are
     // rare from browsers (they serialize computed styles as integers) and normal in hand-written CSS.
-    private const string Chan = @"([0-9]*\.?[0-9]+%?)";
+    // One number token with no overlapping digit quantifiers (the old [0-9]*\.?[0-9]+ backtracked polynomially across
+    // four channels — 250 digits took seconds), and the whole trimmed value anchored, so an rgb() inside a gradient is
+    // not read as a solid colour (upstream #115).
+    private const string Chan = @"((?:\d+(?:\.\d+)?|\.\d+)%?)";
     private static readonly Regex RgbRx = new(
-        @"rgba?\(\s*" + Chan + @"\s*,\s*" + Chan + @"\s*,\s*" + Chan + @"\s*(?:,\s*" + Chan + @"\s*)?\)",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        @"^rgba?\(\s*" + Chan + @"\s*,\s*" + Chan + @"\s*,\s*" + Chan + @"\s*(?:,\s*" + Chan + @"\s*)?\)$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled,
+        TimeSpan.FromMilliseconds(100));
 
     /// <summary>Parses a CSS/hex color string, or returns <see langword="null"/> when empty/unrecognized.</summary>
     public static Color? Parse(string? value, bool css = false)
@@ -35,7 +39,11 @@ internal static class ColorUtil
             byte b = ClampByte(rgb.Groups[3].Value);
             byte a = 255;
             if (rgb.Groups[4].Success && TryNumber(rgb.Groups[4].Value, out var af, out bool alphaPct))
-                a = (byte)Math.Clamp((int)Math.Round(alphaPct ? af * 2.55 : af * 255), 0, 255);
+            {
+                // Clamped as a double: an (int) cast of a value past int range came out int.MinValue, i.e. 0.
+                double raw = alphaPct ? af * 2.55 : af * 255;
+                a = double.IsNaN(raw) ? (byte)255 : (byte)Math.Clamp(Math.Round(raw), 0.0, 255.0);
+            }
             return Color.FromArgb(a, r, g, b);
         }
 
@@ -73,9 +81,11 @@ internal static class ColorUtil
     // One rgb() channel: "200" is absolute, "78%" is a fraction of 255. TryParse (not Parse) because the
     // regex allows a bare "." and a value far past int range through.
     private static byte ClampByte(string s)
-        => TryNumber(s, out double v, out bool pct)
-            ? (byte)Math.Clamp((int)Math.Round(pct ? v * 2.55 : v), 0, 255)
-            : (byte)0;
+    {
+        if (!TryNumber(s, out double v, out bool pct)) return 0;
+        double raw = pct ? v * 2.55 : v;
+        return double.IsNaN(raw) ? (byte)0 : (byte)Math.Clamp(Math.Round(raw), 0.0, 255.0);
+    }
 
     // Parses a channel/alpha token, reporting whether it carried a '%'.
     private static bool TryNumber(string s, out double value, out bool percent)

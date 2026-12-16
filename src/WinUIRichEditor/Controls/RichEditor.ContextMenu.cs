@@ -84,13 +84,32 @@ public partial class RichEditor
         return ContextMenuKind.Text;
     }
 
+    // The menu (or picker) open now, if any. Its items act on the document and selection as they were when it opened:
+    // a document swap, a switch to read-only or unloading closes it (upstream #116/#117).
+    private FlyoutBase? _openContextMenu;
+
+    private void ShowContextFlyout(FlyoutBase flyout, FlyoutShowOptions options)
+    {
+        CloseOpenContextMenu(); // one menu at a time
+        _openContextMenu = flyout;
+        flyout.Closed += (_, _) => { if (ReferenceEquals(_openContextMenu, flyout)) _openContextMenu = null; };
+        flyout.ShowAt(_canvas, options);
+    }
+
+    private void CloseOpenContextMenu()
+    {
+        var open = _openContextMenu;
+        _openContextMenu = null;
+        open?.Hide();
+    }
+
     private void OnCanvasRightTapped(object sender, RightTappedRoutedEventArgs e)
     {
         _canvas.Focus(Microsoft.UI.Xaml.FocusState.Pointer);
         var pos = e.GetPosition(_canvas);             // view space — where the menu opens
         var menu = BuildContextMenuAt(pos);
         Compact(menu.Items);
-        if (menu.Items.Count > 0) menu.ShowAt(_canvas, pos);
+        if (menu.Items.Count > 0) ShowContextFlyout(menu, new FlyoutShowOptions { Position = pos });
         e.Handled = true;
     }
 
@@ -266,7 +285,7 @@ public partial class RichEditor
         Item(Mi(Loc("Cut"), () => _ = CutAsync(), hasSel, RichEditorIcon.Cut, "Ctrl+X"));
         Item(Mi(Loc("Copy"), () => _ = CopyAsync(), hasSel, RichEditorIcon.Copy, "Ctrl+C"));
         Item(Mi(Loc("Paste"), () => _ = PasteAsync(), true, RichEditorIcon.Paste, "Ctrl+V"));
-        Item(Mi(Loc("Delete"), () => { if (HasSelection) { PushUndo(null); DeleteSelection(); AfterEdit(); } }, hasSel, RichEditorIcon.Delete, "Del"));
+        Item(Mi(Loc("Delete"), DeleteSelection, hasSel, RichEditorIcon.Delete, "Del"));
         Item(Sep());
 
         if (ShowFormattingMenu)
@@ -330,7 +349,7 @@ public partial class RichEditor
         if (!string.IsNullOrEmpty(linkUri))
         {
             // Disabled for a link it would refuse to launch (see IsLaunchableLink) rather than silently doing nothing.
-            Item(Mi(Loc("OpenLink"), () => _ = OpenLinkAtCaretAsync(), IsLaunchableLink(linkUri, out _), RichEditorIcon.OpenLink));
+            Item(Mi(Loc("OpenLink"), () => _ = OpenLinkAtCaretAsync(), CanActivateLink(linkUri), RichEditorIcon.OpenLink));
             Item(Mi(Loc("EditLink"), () => _ = EditHyperlinkAsync(), true, RichEditorIcon.EditLink, RichEditorShortcuts.Display(RichEditorShortcutId.InsertLink)));
             Item(Mi(Loc("RemoveLink"), () => SetHyperlink(null), true, RichEditorIcon.RemoveLink));
         }
@@ -457,7 +476,7 @@ public partial class RichEditor
         root.Children.Add(grid);
         root.Children.Add(label);
         flyout.Content = root;
-        flyout.ShowAt(_canvas, new FlyoutShowOptions { Position = pos });
+        ShowContextFlyout(flyout, new FlyoutShowOptions { Position = pos });
     }
 
     // Per-side margin presets for a block (radio-checked at the current value). Left maps to Block.Indent;
@@ -530,7 +549,7 @@ public partial class RichEditor
     // Concise menu for a right-clicked hyperlink: link actions + copy address, no formatting clutter.
     private void BuildLinkMenu(MenuFlyout menu, string uri)
     {
-        menu.Items.Add(Mi(Loc("OpenLink"), () => _ = OpenLinkAtCaretAsync(), IsLaunchableLink(uri, out _), RichEditorIcon.OpenLink));
+        menu.Items.Add(Mi(Loc("OpenLink"), () => _ = OpenLinkAtCaretAsync(), CanActivateLink(uri), RichEditorIcon.OpenLink));
         if (!IsReadOnly)
         {
             menu.Items.Add(Sep()); // navigation vs. edit
@@ -664,7 +683,7 @@ public partial class RichEditor
         panel.Children.Add(grid);
         panel.Children.Add(none);
         flyout.Content = panel;
-        flyout.ShowAt(_canvas, new FlyoutShowOptions { Position = _ctxMenuPos });
+        ShowContextFlyout(flyout, new FlyoutShowOptions { Position = _ctxMenuPos });
     }
 
     // Menu for a whole inline table selected by its border — the table menu. A viewer's is Copy alone: an object
@@ -723,7 +742,7 @@ public partial class RichEditor
     {
         if (!HasSelection) return;
         PushUndo(null);
-        DeleteSelection();
+        DeleteSelectionCore();
         AfterEdit();
     }
 

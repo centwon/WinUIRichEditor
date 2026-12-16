@@ -174,7 +174,7 @@ public partial class RichEditor
         }
         var copy = CopyAsync();
         PushUndo(null);
-        DeleteSelection();
+        DeleteSelectionCore();
         AfterEdit();
         await copy;
     }
@@ -242,6 +242,8 @@ public partial class RichEditor
         return sb.ToString();
     }
 
+    private int _pasteGeneration; // see Stale() in PasteAsync
+
     /// <summary>Pastes clipboard content at the caret (internal rich → RTF → HTML → image → TSV → plain
     /// text). When <paramref name="plainOnly"/> is <see langword="true"/> (Ctrl+Shift+V) every rich format
     /// is skipped and only the plain text is inserted.</summary>
@@ -251,8 +253,10 @@ public partial class RichEditor
         // Every await below can outlast a change of document or of read-only (a pasted page's pictures download for up to
         // 5 s); the paste then landed in the newly loaded document, or in one that had gone read-only. Checked before each
         // insert's undo step. (Upstream code review, 2026-11-01.)
+        // A newer paste is stale-making too: two pastes whose awaits interleave inserted out of order (upstream #116).
         var pasteInto = Document;
-        bool Stale() => !ReferenceEquals(Document, pasteInto) || IsReadOnly;
+        int pasteGen = ++_pasteGeneration;
+        bool Stale() => !ReferenceEquals(Document, pasteInto) || IsReadOnly || pasteGen != _pasteGeneration;
         DataPackageView view;
         try { view = await RetryWhileClipboardBusyAsync(() => Task.FromResult(Clipboard.GetContent())); }
         catch (Exception ex) { RichEditorDiagnostics.Report(ex); return; }
@@ -271,7 +275,7 @@ public partial class RichEditor
             if (emptied) return; // everything it held is disallowed here: nothing to paste
             if (Stale()) return;
             PushUndo(null);
-            if (HasSelection) DeleteSelection();
+            if (HasSelection) DeleteSelectionCore();
             InsertDocumentAtCaret(snapshot);
             AfterEdit();
             return;
@@ -315,7 +319,7 @@ public partial class RichEditor
                         if (emptiedRtf) return;
                         if (Stale()) return;
                         PushUndo(null);
-                        if (HasSelection) DeleteSelection();
+                        if (HasSelection) DeleteSelectionCore();
                         InsertDocumentAtCaret(chosen);
                         AfterEdit();
                         return;
@@ -343,7 +347,7 @@ public partial class RichEditor
                     if (emptiedHtml) return;
                     if (Stale()) return;
                     PushUndo(null);
-                    if (HasSelection) DeleteSelection();
+                    if (HasSelection) DeleteSelectionCore();
                     InsertDocumentAtCaret(pd);
                     AfterEdit();
                     return;
@@ -368,7 +372,7 @@ public partial class RichEditor
                     // removed image and the text it replaced (the insert must not push its own step).
                     if (Stale()) return;
                     PushUndo(null);
-                    if (HasSelection) DeleteSelection();
+                    if (HasSelection) DeleteSelectionCore();
                     if (meta is { Inline: true } im)
                         InsertInlineImage(bytes, null, im.W, im.H, pushUndo: false);
                     else
@@ -405,7 +409,7 @@ public partial class RichEditor
         if (!text.Contains('\n')) { InsertText(text); return; }
         if (Document == null || IsReadOnly || _caret.Paragraph == null) return;
         PushUndo(null);
-        if (HasSelection) DeleteSelection();
+        if (HasSelection) DeleteSelectionCore();
         if (_caret.Paragraph is not { } p) return;
         var pd = new FlowDocument();
         foreach (var b in PlainLineParagraphs(text, p, _caret.Offset)) pd.Blocks.Add(b);
@@ -506,7 +510,8 @@ public partial class RichEditor
         if (parts.Length != 3
             || !int.TryParse(parts[0], out int inl)
             || !double.TryParse(parts[1], System.Globalization.NumberStyles.Float, inv, out double w)
-            || !double.TryParse(parts[2], System.Globalization.NumberStyles.Float, inv, out double h))
+            || !double.TryParse(parts[2], System.Globalization.NumberStyles.Float, inv, out double h)
+            || !double.IsFinite(w) || !double.IsFinite(h) || w < 0 || h < 0) // another app can write this format too
             return null;
         return (inl == 1, w, h);
     }
@@ -590,7 +595,7 @@ public partial class RichEditor
         bool acrossTheTable = HasSelection
             && !ReferenceEquals(_selStart.Paragraph is { } sp ? FindCell(sp)?.tb : null,
                                 _selEnd.Paragraph is { } ep ? FindCell(ep)?.tb : null);
-        if (acrossTheTable) DeleteSelection();
+        if (acrossTheTable) DeleteSelectionCore();
         if (!acrossTheTable && _caret.Paragraph is { } cp && FindCell(cp) is { } cellLoc)
         {
             FillTableCellsFromTsv(cellLoc.tb, cellLoc.r, cellLoc.c, lines);

@@ -271,7 +271,12 @@ internal sealed class RtfParser
             else if (c == '\\') ReadControl();
             else if (c == '\r' || c == '\n') _i++;
             else if (_st.Dest == Dest.ColorTable && c == ';') { CloseColorEntry(); _i++; }
-            else if (_st.Dest == Dest.Pict) { if (Uri.IsHexDigit(c)) _pictHex.Append(c); _i++; }
+            else if (_st.Dest == Dest.Pict)
+            {
+                // Bounded like every other picture source (upstream #117): the hex is two chars a byte.
+                if (Uri.IsHexDigit(c) && _pictHex.Length <= DocumentPackage.MaxPictureBytes * 2 + 2) _pictHex.Append(c);
+                _i++;
+            }
             else if (_st.Dest == Dest.FontTable) { FontTableChar(c); _i++; }
             else if (_st.Dest == Dest.FieldInst) { _fldInst.Append(c); _i++; }
             // Page chrome collects plain characters too — its text is ordinary text, just bound for the
@@ -397,7 +402,9 @@ internal sealed class RtfParser
                 // Inside a header/footer a \par separates lines of a band this model stores as ONE line —
                 // it must not reach EndParagraph, which would append a paragraph to the DOCUMENT.
                 if (_st.Dest == Dest.PageChrome) { FlushRun(); _chromeText.Append(' '); break; }
-                EndParagraph();
+                // Nor does one inside any other skipped group (a {\*\foo \par} or a picture's): it ended a body
+                // paragraph that was still being written (upstream #117).
+                if (_st.Dest == Dest.Normal) EndParagraph();
                 break;
             case "line": if (_st.Dest == Dest.Normal) _bytes.Add(10); break;
             // A \tab also TERMINATES a list marker's text (see armkb/armkn): that one is structure, so it
@@ -408,8 +415,11 @@ internal sealed class RtfParser
                 break;
             // \pard resets paragraph formatting; alignment/indent/spacing control words follow it.
             case "pard":
+                // Only the body's: a \pard inside a header/footer or skipped group reset the body paragraph being
+                // written (upstream #115).
+                if (_st.Dest != Dest.Normal) break;
                 _skipMarkerText = false; // a marker's text never spans a paragraph reset
-                _para.TextAlignment = TextAlignment.Left; _para.Indent = 0;
+                _para.TextAlignment = TextAlignment.Left; _para.Indent = 0; _para.Background = null;
                 _para.LineSpacing = double.NaN; _para.LineHeight = double.NaN;
                 _slTwips = 0; _slMult = false;
                 _paraBottomBorder = false; // a border is paragraph formatting, so the reset clears it
@@ -427,8 +437,8 @@ internal sealed class RtfParser
 
             // Line spacing: \slN (+\slmult1 = proportional, N/240 lines; \slmult0 = absolute twips,
             // negative meaning "exactly"). The two words arrive in either order, so both re-apply.
-            case "sl": _slTwips = p ?? 0; ApplyLineSpacingWords(); break;
-            case "slmult": _slMult = (p ?? 0) != 0; ApplyLineSpacingWords(); break;
+            case "sl": if (_st.Dest == Dest.Normal) { _slTwips = p ?? 0; ApplyLineSpacingWords(); } break;
+            case "slmult": if (_st.Dest == Dest.Normal) { _slMult = (p ?? 0) != 0; ApplyLineSpacingWords(); } break;
 
             // Structure control words act only in the body. Word puts a nested table's row definition in
             // {\*\nesttableprops \trowd …\cellx…\nestrow} — an ignorable group we skip — and acting on it
@@ -469,7 +479,7 @@ internal sealed class RtfParser
 
             // A table inside a cell: the model nests, and the writer emits these, so they come back as a
             // real nested TableBlock in the parent cell rather than flattened tab/newline text.
-            case "itap": SetItap(p ?? 1); break;
+            case "itap": if (_st.Dest == Dest.Normal) SetItap(p ?? 1); break;
             case "nestcell": if (_st.Dest == Dest.Normal) EndNestedCell(); break;
             case "nestrow": EndNestedRow(); break; // see EndNestedRow: intentionally not destination-gated
             // The fallback copy of a nested table, for readers that can't nest. We flatten instead, so
@@ -482,7 +492,15 @@ internal sealed class RtfParser
             // group CLOSES before the table it describes begins.
             case "arinline": _nextTableInline = true; _inlineTableOpensHost = (p ?? 0) != 0; break;
 
-            case "shptxt": _st.Dest = Dest.Normal; break;
+            // ...but not inside a header/footer, whose text box is not body text (upstream #115).
+            case "shptxt":
+                if (_st.Dest != Dest.PageChrome)
+                {
+                    bool inChrome = false;
+                    foreach (var s in _stack) if (s.Dest == Dest.PageChrome) { inChrome = true; break; }
+                    if (!inChrome) _st.Dest = Dest.Normal;
+                }
+                break;
             case "sp": case "sn": case "sv": _st.Dest = Dest.Skip; break;
 
             // \field {\*\fldinst HYPERLINK "url"}{\fldrslt text}: read the instruction (overriding the
@@ -520,9 +538,20 @@ internal sealed class RtfParser
             // resets paragraph formatting) precedes the definition, so nothing later clears it.
             // The marker words also sit in Word's section-level {\*\pnseclvlN …} groups, which make no list: taken only
             // after a \pn (or level word) has made this paragraph one, they no longer leave a stray marker on body text.
-            case "pn": _para.ListType = ListKind.Bullet; _para.ListMarker = ListMarkerStyle.Default; break;
-            case "pnlvlblt": _para.ListType = ListKind.Bullet; break;
-            case "pnlvlbody": _para.ListType = ListKind.Ordered; break;
+            // A list definition counts only in the body (directly, or in its {\*\pn ...} group): one in a header made
+            // the body paragraph a list (upstream #117).
+            case "pn":
+                if (_st.Dest == Dest.Normal || (_stack.Count > 0 && _stack.Peek().Dest == Dest.Normal))
+                { _para.ListType = ListKind.Bullet; _para.ListMarker = ListMarkerStyle.Default; }
+                break;
+            case "pnlvlblt":
+                if (_st.Dest == Dest.Normal || (_stack.Count > 0 && _stack.Peek().Dest == Dest.Normal))
+                    _para.ListType = ListKind.Bullet;
+                break;
+            case "pnlvlbody":
+                if (_st.Dest == Dest.Normal || (_stack.Count > 0 && _stack.Peek().Dest == Dest.Normal))
+                    _para.ListType = ListKind.Ordered;
+                break;
             case "pndec": if (_para.ListType != ListKind.None) _para.ListMarker = ListMarkerStyle.Default; break;
             case "pnlcltr": if (_para.ListType != ListKind.None) _para.ListMarker = ListMarkerStyle.LowerAlpha; break;
             case "pnucltr": if (_para.ListType != ListKind.None) _para.ListMarker = ListMarkerStyle.UpperAlpha; break;
@@ -591,9 +620,23 @@ internal sealed class RtfParser
             case "green": _ctG = p ?? 0; _ctHasColor = true; break;
             case "blue": _ctB = p ?? 0; _ctHasColor = true; break;
 
-            case "shppict": _st.Dest = Dest.Normal; break;
+            // \*\shppict wraps the modern (PNG/JPEG) pict: un-skipped only when its enclosing group is body content (not
+            // inside \nonshppict or a header/footer), and \pict is read only in the body - a skipped picture landed in
+            // the document (upstream #115).
+            case "shppict":
+                if (_stack.Count == 0 || _stack.Peek().Dest == Dest.Normal) _st.Dest = Dest.Normal;
+                break;
             case "nonshppict": _st.Dest = Dest.Skip; break;
-            case "pict": FlushRun(); _st.Dest = Dest.Pict; _pictHex.Clear(); _pictMime = null; _pictWTwips = _pictHTwips = 0; break;
+            case "pict":
+                if (_st.Dest == Dest.Normal)
+                {
+                    FlushRun();
+                    _st.Dest = Dest.Pict;
+                    _pictHex.Clear();
+                    _pictMime = null;
+                    _pictWTwips = _pictHTwips = 0;
+                }
+                break;
             case "pngblip": _pictMime = "image/png"; break;
             case "jpegblip": _pictMime = "image/jpeg"; break;
             case "arpicinl": _nextPictKind = 1; break; // ours: the next picture is inline (see WritePict)
@@ -1035,6 +1078,8 @@ internal sealed class RtfParser
                                                List<List<CellDef>>? defs)
     {
         if (rowCellx == null || rows.Count == 0) return null;
+        // Rows within the import bounds like columns (TableBlock.ImportRows, upstream #115).
+        if (rows.Count > TableBlock.ImportRows(rows.Count)) rows = rows.GetRange(0, TableBlock.ImportRows(rows.Count));
 
         var union = new HashSet<int>(); // List.Contains per boundary was quadratic in them
         foreach (var rc in rowCellx)
@@ -1151,6 +1196,7 @@ internal sealed class RtfParser
     private static TableBlock? BuildTable(List<List<TableCell>> rows, List<int>? cellx)
     {
         if (rows.Count == 0) return null;
+        if (rows.Count > TableBlock.ImportRows(rows.Count)) rows = rows.GetRange(0, TableBlock.ImportRows(rows.Count)); // upstream #115
         int cols = 0;
         foreach (var r in rows) if (r.Count > cols) cols = r.Count;
         if (cols == 0) return null;
@@ -1319,7 +1365,7 @@ internal sealed class RtfParser
         var hex = _pictHex.ToString();
         _pictHex.Clear();
         int kind = _nextPictKind; _nextPictKind = 0; // taken before any early return, so a dropped picture's marker is not the next one's
-        if (hex.Length < 8) return;
+        if (hex.Length < 8 || hex.Length > DocumentPackage.MaxPictureBytes * 2) return;
         var bytes = HexToBytes(hex);
         if (bytes == null || bytes.Length == 0) return;
 
@@ -1385,15 +1431,24 @@ internal sealed class RtfParser
         int hdr = BitConverter.ToInt32(dib, 0);
         if (hdr != 40 && hdr != 108 && hdr != 124) return null; // BITMAPINFO/V4/V5 header sizes
         int bitCount = BitConverter.ToUInt16(dib, 14);
+        if (bitCount is not (1 or 4 or 8 or 16 or 24 or 32)) return null;
         int compression = BitConverter.ToInt32(dib, 16);
-        int clrUsed = BitConverter.ToInt32(dib, 32);
-        int palette = bitCount <= 8 ? (clrUsed > 0 ? clrUsed : 1 << bitCount) * 4 : 0;
-        int masks = hdr == 40 && compression == 3 ? 12 : 0; // BI_BITFIELDS masks follow a plain header
-        int offset = 14 + hdr + masks + palette;
+        // A palette count past what the bit depth allows overflowed the offset (upstream #116).
+        uint clrUsed = BitConverter.ToUInt32(dib, 32);
+        long palette = 0;
+        if (bitCount <= 8)
+        {
+            long maxColors = 1L << bitCount;
+            if (clrUsed > maxColors) return null;
+            palette = (clrUsed > 0 ? clrUsed : maxColors) * 4L;
+        }
+        long masks = hdr == 40 && compression == 3 ? 12L : 0L; // BI_BITFIELDS masks follow a plain header
+        long offset = 14L + hdr + masks + palette;
+        if (offset < 14 || offset > 14L + dib.Length) return null;
         var bmp = new byte[14 + dib.Length];
         bmp[0] = (byte)'B'; bmp[1] = (byte)'M';
         BitConverter.GetBytes(bmp.Length).CopyTo(bmp, 2);
-        BitConverter.GetBytes(offset).CopyTo(bmp, 10);
+        BitConverter.GetBytes((int)offset).CopyTo(bmp, 10);
         dib.CopyTo(bmp, 14);
         return bmp;
     }
@@ -1842,7 +1897,13 @@ internal sealed class RtfWriter
             int ordered = NextOrdered(blk, ordCounters);
             if (blk is Paragraph cpara)
             {
-                if (!first) _body.Append(@"\par ");
+                if (!first)
+                {
+                    // A second paragraph resets the first's properties: without \pard a list item's hanging indent or a
+                    // shading carried into the next paragraph of the cell (upstream #116).
+                    _body.Append(@"\par \pard\intbl");
+                    if (depth > 1) _body.Append(@"\itap").Append(depth);
+                }
                 first = false;
                 // This paragraph's OWN alignment / indent / line spacing. The cell prelude opens with
                 // `\pard\intbl\itapN` and used to hardcode `\ql`, so every cell paragraph exported as

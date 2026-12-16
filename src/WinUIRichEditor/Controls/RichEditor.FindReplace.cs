@@ -154,21 +154,52 @@ public partial class RichEditor
         // Nothing to replace: no undo step and no "modified" flag (both came from the checkpoint below).
         if (!paras.Exists(p => BuildPlain(p).Contains(query, cmp))) return 0;
         PushUndo(null);
-        _caret = new TextPointer(paras[0], 0);
-        CollapseSelectionToCaret();
-        int count = 0;
-        while (count <= 1_000_000)
+        // A selected object or cell block would stay selected around text that moved under it (upstream #117).
+        ClearObjectSelection();
+        // The model's line break is '\n', as typing normalizes (see ReplaceSelectionText).
+        string normalized = replacement ?? string.Empty;
+        if (normalized.Contains('\r')) normalized = normalized.Replace("\r\n", "\n").Replace('\r', '\n');
+        // One pass per paragraph over its own text. This used to find each match from the document's start again -
+        // rebuilding the paragraph list and every paragraph's text per match - quadratic in the matches (upstream #115).
+        // Only a query holding an object character (U+FFFC) can remove an inline table, whose cell paragraphs then
+        // leave the document: those are skipped.
+        bool canDetach = query.Contains('\uFFFC');
+        Paragraph? lastPara = null;
+        int lastOff = 0, count = 0;
+        foreach (var p in paras)
         {
-            var cur = AllParagraphs();
-            int pi = _caret.Paragraph != null ? cur.IndexOf(_caret.Paragraph) : -1;
-            if (!FindCore(query, matchCase, backwards: false, wrap: false, fromPi: pi, fromOff: _caret.Offset)) break;
-            ReplaceSelectionText(replacement);
-            count++;
+            if (canDetach && !IsInDocument(p)) continue;
+            string plain = BuildPlain(p);
+            int searchFrom = 0, delta = 0;
+            while (count < 1_000_000 && searchFrom <= plain.Length)
+            {
+                int idx = plain.IndexOf(query, searchFrom, cmp);
+                if (idx < 0) break;
+                int at = idx + delta;
+                DeleteLocalText(p, at, query.Length);
+                if (normalized.Length > 0) TryInsertTextCore(p, normalized, at);
+                delta += normalized.Length - query.Length;
+                lastPara = p;
+                lastOff = at + normalized.Length;
+                searchFrom = idx + query.Length;
+                count++;
+            }
         }
+        if (lastPara != null)
+        {
+            UpdateParents(Document);
+            MarkTextChanged();
+            _caret = new TextPointer(lastPara, lastOff);
+        }
+        else _caret = new TextPointer(paras[0], 0);
+        CollapseSelectionToCaret();
         // Replacements can land in any cell of any table, so the caret-ancestor invalidation isn't
         // enough here — drop every cached row height and let the next layout re-measure.
         if (count > 0) _tableRowHeights.Clear();
         RelayoutToViewport();
+        // The caret moved to the last replacement: the IME and the blink follow it (each SelectMatch used to do this).
+        RestartBlink();
+        SyncIme();
         RaiseStatusChanged(); // flush the pending TextChanged/SelectionChanged (FindCore doesn't raise)
         return count;
     }
@@ -227,8 +258,28 @@ public partial class RichEditor
         return false;
     }
 
+    // Whether a paragraph is still reachable from the document (a replacement can remove the inline table holding it).
+    private bool IsInDocument(Paragraph p)
+    {
+        object? node = p;
+        while (node != null)
+        {
+            switch (node)
+            {
+                case FlowDocument d: return ReferenceEquals(d, Document);
+                case Paragraph para: if (para.Parent is TableCell pc && !pc.Blocks.Contains(para)) return false; node = para.Parent; break;
+                case TableCell cell: node = cell.Parent; break;
+                case TableBlock tb: node = tb.Parent; break;
+                case InlineTable it: if (it.Parent is Paragraph host && !host.Inlines.Contains(it)) return false; node = it.Parent; break;
+                default: return false;
+            }
+        }
+        return false;
+    }
+
     private void SelectMatch(Paragraph p, int start, int length)
     {
+        ClearObjectSelection(); // a match is a text selection, not beside a selected object (upstream #117)
         _selStart = new TextPointer(p, start);
         _selEnd = new TextPointer(p, start + length);
         _caret = new TextPointer(p, start + length);
@@ -240,7 +291,7 @@ public partial class RichEditor
 
     private void ReplaceSelectionText(string replacement)
     {
-        DeleteSelection();
+        DeleteSelectionCore();
         // The model's line break is '\n', as typing normalizes: a host's "\r\n" left a raw '\r' in the run.
         // (Upstream second review, 2026-11-01.)
         if (replacement != null && replacement.Contains('\r')) replacement = replacement.Replace("\r\n", "\n").Replace('\r', '\n');

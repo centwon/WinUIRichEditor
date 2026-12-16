@@ -48,7 +48,25 @@ public class TextPointer : IComparable<TextPointer>
         // the document order, and only about the few paragraphs that can matter, so one walk locating those ends it.
         // A paragraph not found keeps index -1, so it sorts before any present one.
         var doc = GetFlowDocument(this.Paragraph);
-        if (doc == null || this.Paragraph == null || other.Paragraph == null) return 0; // cannot compare without document
+        var otherDoc = GetFlowDocument(other.Paragraph);
+        if (doc == null || otherDoc == null || !ReferenceEquals(doc, otherDoc))
+        {
+            // No common document: still a strict order, so a sort or a range given such pointers cannot see a == b
+            // and b < a at once (both used to compare 0 one way and by position the other). Detached sorts before
+            // attached; two documents order by identity (upstream #115).
+            if (doc == null && otherDoc != null) return -1;
+            if (doc != null && otherDoc == null) return 1;
+            if (doc != null && otherDoc != null)
+            {
+                int docCmp = System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(doc)
+                    .CompareTo(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(otherDoc));
+                if (docCmp != 0) return docCmp;
+            }
+            int pCmp = System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this.Paragraph)
+                .CompareTo(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(other.Paragraph));
+            return pCmp != 0 ? pCmp : Offset.CompareTo(other.Offset);
+        }
+        if (this.Paragraph == null || other.Paragraph == null) return 0;
 
         // The editor's block order, from the walk that owns it (BlockWalk). Every block takes one index,
         // tables included — that is the historical numbering these comparisons and undo's caret

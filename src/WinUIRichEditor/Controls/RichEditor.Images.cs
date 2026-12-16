@@ -240,6 +240,7 @@ public partial class RichEditor
             Width = 360,
         };
         box.SelectAll();
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, RichEditorLocalization.GetString("AltText").TrimEnd('…', '.')); // see EditHyperlinkAsync
         var dlg = new Microsoft.UI.Xaml.Controls.ContentDialog
         {
             Title = RichEditorLocalization.GetString("AltText").TrimEnd('…', '.'),
@@ -377,7 +378,7 @@ public partial class RichEditor
         double avail = FindCell(anchor) != null ? ParagraphWrapWidth(anchor) : _layoutWidth - 40;
         double maxW = Math.Max(40, Math.Min(avail, 240));
         if (w > maxW) { h *= maxW / w; w = maxW; }
-        var inl = new InlineImage { Width = w, Height = h };
+        var inl = new InlineImage { Width = w, Height = h, AltText = src.AltText }; // the alt text goes along (upstream #117)
         inl.SetImageData(bytes, src.MimeType ?? ImageMime.Detect(bytes));
 
         container.Remove(src);
@@ -409,7 +410,7 @@ public partial class RichEditor
         double w = src.Width, h = src.Height;
         double maxW = Math.Max(50, _layoutWidth - 40);
         if (w > maxW) { h *= maxW / w; w = maxW; }
-        var blk = new ImageBlock { Width = w, Height = h };
+        var blk = new ImageBlock { Width = w, Height = h, AltText = src.AltText }; // see ConvertImageBlockToInline
         blk.SetImageData(bytes, src.MimeType ?? ImageMime.Detect(bytes));
 
         RemoveInlineCharacter(host, src);

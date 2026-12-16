@@ -19,33 +19,95 @@ internal static class ImageInfo
         if (b[0] == (byte)'G' && b[1] == (byte)'I' && b[2] == (byte)'F' && b.Length >= 10)
             return (LE16(b, 6), LE16(b, 8));
 
-        // BMP: BITMAPINFOHEADER width @18 / height @22 (signed 32-bit LE; height may be negative=top-down).
-        if (b[0] == (byte)'B' && b[1] == (byte)'M' && b.Length >= 26)
+        // BMP: BITMAPCOREHEADER (12 bytes, OS/2: 16-bit LE width @18 / height @20) or BITMAPINFOHEADER and later
+        // (40+ bytes: signed 32-bit LE width @18 / height @22; height may be negative = top-down). Upstream #116.
+        if (b[0] == (byte)'B' && b[1] == (byte)'M' && b.Length >= 22)
         {
-            // Widened before Abs: Math.Abs(int.MinValue) throws, and the image menus read this outside any catch.
-            long w = (int)LE32(b, 18);
-            long h = (int)LE32(b, 22);
-            return (System.Math.Abs(w), System.Math.Abs(h));
+            if (LE32(b, 14) == 12) return (LE16(b, 18), LE16(b, 20));
+            if (b.Length >= 26)
+            {
+                // Widened before Abs: Math.Abs(int.MinValue) throws, and the image menus read this outside any catch.
+                long w = (int)LE32(b, 18);
+                long h = (int)LE32(b, 22);
+                return (System.Math.Abs(w), System.Math.Abs(h));
+            }
         }
 
-        // JPEG: scan for a Start-Of-Frame marker; height @marker+5, width @marker+7 (big-endian).
+        // JPEG: scan for a Start-Of-Frame marker; height @marker+5, width @marker+7 (big-endian). A frame that declares
+        // height 0 (DNL mode) states its true height in a later DNL (0xFFDC) marker, after the scan's entropy-coded data
+        // — which is skipped with its 0xFF00 byte stuffing and RST0..7 markers (upstream #116/#117).
         if (b[0] == 0xFF && b[1] == 0xD8)
         {
             int i = 2;
-            while (i + 9 < b.Length)
+            int dnlWidth = -1;
+            bool inEntropy = false;
+            while (i + 1 < b.Length)
             {
+                if (inEntropy)
+                {
+                    if (b[i] != 0xFF) { i++; continue; }
+                    byte next = b[i + 1];
+                    if (next == 0x00 || next == 0xFF || (next >= 0xD0 && next <= 0xD7)) { i += next == 0xFF ? 1 : 2; continue; }
+                    inEntropy = false; // a real marker ends the scan data
+                }
                 if (b[i] != 0xFF) { i++; continue; }
                 byte marker = b[i + 1];
                 // A marker may be preceded by any number of 0xFF fill bytes, and a few markers carry no length.
                 // Reading either as a segment length skipped past the frame header (upstream round 35).
                 if (marker == 0xFF) { i++; continue; }
-                if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD9)) { i += 2; continue; }
+                if (marker == 0x00 || marker == 0x01 || (marker >= 0xD0 && marker <= 0xD9)) { i += 2; continue; }
+                if (i + 3 >= b.Length) break;
                 // SOF0..SOF15 except DHT(C4)/JPG(C8)/DAC(CC) carry frame dimensions.
-                if (marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC)
-                    return (BE16(b, i + 7), BE16(b, i + 5));
+                if (dnlWidth < 0 && marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC)
+                {
+                    if (i + 9 >= b.Length) break;
+                    int h = BE16(b, i + 5), w = BE16(b, i + 7);
+                    if (h > 0) return (w, h);
+                    dnlWidth = w;
+                }
+                else if (dnlWidth >= 0 && marker == 0xDC && i + 6 <= b.Length)
+                    return (dnlWidth, BE16(b, i + 4));
                 int seg = BE16(b, i + 2);
-                if (seg <= 0) break;
+                if (seg < 2) break;
                 i += 2 + seg;
+                if (marker == 0xDA) inEntropy = true; // SOS: its header is followed by entropy-coded scan data
+            }
+            if (dnlWidth >= 0) return (dnlWidth, 0);
+        }
+
+        // ICO / CUR: 00 00 01 00 (icon) or 00 00 02 00 (cursor). The size is the largest entry's, read from the PNG or
+        // DIB it holds — the directory's own bytes say at most 256 (upstream #116/#117).
+        if (b.Length >= 22 && b[0] == 0 && b[1] == 0 && (b[2] == 1 || b[2] == 2) && b[3] == 0)
+        {
+            int count = LE16(b, 4);
+            if (count > 0)
+            {
+                int available = System.Math.Min(count, (b.Length - 6) / 16);
+                double maxW = 0, maxH = 0;
+                for (int k = 0; k < available; k++)
+                {
+                    int entry = 6 + k * 16;
+                    double ew = b[entry] == 0 ? 256 : b[entry];
+                    double eh = b[entry + 1] == 0 ? 256 : b[entry + 1];
+                    long size = LE32(b, entry + 8);
+                    long off = LE32(b, entry + 12);
+                    if (off >= 6 && size >= 24 && off + size <= b.Length)
+                    {
+                        int io = (int)off;
+                        if (b[io] == 0x89 && b[io + 1] == 0x50 && b[io + 2] == 0x4E && b[io + 3] == 0x47)
+                        {
+                            ew = BE32(b, io + 16);
+                            eh = BE32(b, io + 20);
+                        }
+                        else if (size >= 40 && LE32(b, io) >= 40)
+                        {
+                            ew = System.Math.Abs((long)(int)LE32(b, io + 4));
+                            eh = System.Math.Abs((long)(int)LE32(b, io + 8)) / 2; // an icon's DIB height includes its AND mask
+                        }
+                    }
+                    if (ew * eh > maxW * maxH) { maxW = ew; maxH = eh; }
+                }
+                if (maxW > 0 && maxH > 0) return (maxW, maxH);
             }
         }
 

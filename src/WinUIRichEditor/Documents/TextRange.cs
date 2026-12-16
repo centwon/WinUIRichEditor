@@ -20,6 +20,8 @@ public class TextRange
     /// <summary>Creates a range from two positions (order does not matter; the earlier becomes <see cref="Start"/>).</summary>
     public TextRange(TextPointer position1, TextPointer position2)
     {
+        ArgumentNullException.ThrowIfNull(position1);
+        ArgumentNullException.ThrowIfNull(position2);
         if (position1.CompareTo(position2) <= 0)
         {
             _start = position1;
@@ -327,6 +329,7 @@ public class TextRange
         }
         string fullText = sb.ToString();
 
+        if (startOffset < 0) startOffset = 0;
         if (startOffset >= fullText.Length) return "";
         int len = Math.Min(endOffset - startOffset, fullText.Length - startOffset);
         if (len <= 0) return "";
@@ -369,8 +372,13 @@ public class TextRange
 
     private void MergeParagraphs(Paragraph target, Paragraph source, FlowDocument doc)
     {
+        bool targetHasAnyInline = target.Inlines.Count > 0;
         foreach (var inline in source.Inlines)
         {
+            // An emptied second paragraph keeps a zero-length format run (the first run a delete empties stays, like
+            // Word's paragraph mark). Carried onto a target that already has inlines it became a dead run there, and
+            // took over the target's format once the target was emptied in turn (upstream #115/#117).
+            if (targetHasAnyInline && inline is Run er && string.IsNullOrEmpty(er.Text)) continue;
             inline.Parent = target;
             target.Inlines.Add(inline);
         }
@@ -408,7 +416,8 @@ public class TextRange
         && a.NavigateUri == b.NavigateUri
         && a.Foreground.Equals(b.Foreground)
         && a.Background.Equals(b.Background)
-        && a.TextDecorations == b.TextDecorations;
+        && a.TextDecorations == b.TextDecorations
+        && string.Equals(a.Tag, b.Tag, StringComparison.Ordinal);
 
     private void RemoveParagraphFromDocument(FlowDocument doc, Paragraph p)
     {

@@ -75,6 +75,10 @@ public class TableBlock : Block
     internal const int MaxImportColumns = 1000;
     internal const int MaxImportCells = 250_000;
 
+    // The row count an imported table keeps: rows x columns stays within MaxImportCells even when a file declares
+    // more than that many one-column rows (upstream #115). Rows past it are dropped — hostile input only.
+    internal static int ImportRows(int rows) => System.Math.Min(System.Math.Max(0, rows), MaxImportCells);
+
     // The column count an imported table of `rows` rows keeps: its own, within both bounds. Cells past it are
     // dropped — hostile input only.
     internal static int ImportColumns(int rows, int columns)

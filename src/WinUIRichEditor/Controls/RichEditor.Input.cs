@@ -192,6 +192,15 @@ public partial class RichEditor
     private void ResetInteractionState()
     {
         ClearObjectSelection();
+        _pendingCaretStyles = null;
+        CancelAllInteractiveModes();
+    }
+
+    // Every drag, resize, armed pick and open menu: shared by a document swap (ResetInteractionState) and a switch to
+    // read-only (OnReadOnlyChanged), so the two lists cannot drift apart (upstream #115). A read-only switch used to
+    // leave a resize or drag armed, and its next pointer move edited the viewer's document.
+    private void CancelAllInteractiveModes()
+    {
         _resizingImage = null;
         _resizingInline = null;
         // The table drags too, not only the image ones — every drag belongs to a block of the document being
@@ -212,7 +221,7 @@ public partial class RichEditor
         // document's next selection with the OLD one's format, and a pending caret style would land on the
         // new document's first typed text (upstream's ResetInteractionState drops the latter the same way).
         _painterFmt = null;
-        _pendingCaretStyles = null;
+        CloseOpenContextMenu();
     }
 
     // Every table in the blocks — in cells (covered ones too) and inside inline tables — made consistent. Its own
@@ -358,7 +367,7 @@ public partial class RichEditor
         var press = ChooseTextPress(s.Ctrl, s.Shift, repeat, CanArmTextDragAt(tp));
 
         // Ctrl+click on a hyperlink opens it (Word/browser convention); the caret still moves there.
-        if (press == TextPress.CtrlClick && tp.Paragraph != null)
+        if (press == TextPress.CtrlClick && tp.Paragraph != null && !s.Alt)
         {
             _caret = tp;
             CollapseSelectionToCaret();
@@ -369,7 +378,7 @@ public partial class RichEditor
                 SyncIme();
                 InvalidateCanvas();
                 RaiseStatusChanged();
-                _ = OpenUriAsync(link);
+                _ = ActivateLinkAsync(link);
                 return;
             }
         }
@@ -377,7 +386,9 @@ public partial class RichEditor
         // A PLAIN click on a link opens it — in a viewer and in the editor alike, as upstream does (user decision,
         // 2026-11-01; it was Ctrl+click only while editing). Armed here, launched on release only when no
         // drag-selection happened in between; Ctrl+click is the branch above.
-        if (!s.Shift && !s.Ctrl && LinkRunAtPoint(ptp)?.NavigateUri is { Length: > 0 } roUri)
+        // Alt places the caret inside the link text to edit it, and Shift extends the selection: neither opens it
+        // (upstream #115).
+        if (!s.Shift && !s.Ctrl && !s.Alt && LinkRunAtPoint(ptp)?.NavigateUri is { Length: > 0 } roUri)
             _pressLink = (roUri, new Point(ptp.X, ptp.Y));
 
         _clickCount = repeat ? _clickCount + 1 : 1;
@@ -442,7 +453,7 @@ public partial class RichEditor
         if (_resizingImage != null || _resizingInline != null) { TryResizeImage(SurfacePoint(vpos)); return; }
         if (_dragObject != null) { DragObjectMoved(pt, s.Ctrl); return; }
         if (_dragTextArmed) { DragTextMoved(pt); return; }
-        UpdateHoverCursor(pt, s.Ctrl);
+        UpdateHoverCursor(pt, s.Ctrl, s.Alt || s.Shift);
         if (!_isSelecting) return;
         var tp = GetPositionFromPoint(pt);
         if (tp == null) return;
@@ -501,11 +512,12 @@ public partial class RichEditor
     // ProtectedCursor is set on the editor (this control); it resolves up the tree for the inner canvas.
     private InputSystemCursorShape _cursorShape = InputSystemCursorShape.IBeam;
 
-    private void UpdateHoverCursor(Point pt, bool ctrl)
+    private void UpdateHoverCursor(Point pt, bool ctrl, bool bypassLink = false)
     {
         // Hand cursor over a hyperlink: always in a read-only viewer (plain click opens — browser
         // convention); with Ctrl held when editable (Ctrl+click opens — Word convention).
-        if ((ctrl || IsReadOnly) && LinkAtPoint(pt)) { SetCursorShape(InputSystemCursorShape.Hand); return; }
+        // Not with Alt or Shift held, which a click then does not open (upstream #115).
+        if ((ctrl || IsReadOnly) && !bypassLink && LinkAtPoint(pt)) { SetCursorShape(InputSystemCursorShape.Hand); return; }
         // Same order as the press: a selected picture's handle before a table boundary under it.
         var grip = IsReadOnly ? ResizeGrip.None : SelectedGripAt(pt).grip;
         if (grip != ResizeGrip.None) { SetCursorShape(GripCursor(grip)); return; }
@@ -591,7 +603,7 @@ public partial class RichEditor
             _pressLink = null;
             var rp = ViewToDoc(s.ViewPos);
             if (!HasSelection && Math.Abs(rp.X - pl.pos.X) + Math.Abs(rp.Y - pl.pos.Y) < MultiClickSlop)
-                _ = OpenUriAsync(pl.uri); // the URI captured at press, not a re-read of the caret
+                _ = ActivateLinkAsync(pl.uri); // the URI captured at press, not a re-read of the caret
         }
         RaiseStatusChanged();
     }
@@ -1045,7 +1057,7 @@ public partial class RichEditor
         if (Document == null || IsReadOnly || _caret.Paragraph == null) return;
         if (text.Contains('\r')) text = text.Replace("\r\n", "\n").Replace('\r', '\n');
         PushUndo(typed && text.Length == 1 && !HasSelection && text != "\n" ? "type" : null);
-        if (HasSelection) DeleteSelection();
+        if (HasSelection) DeleteSelectionCore();
         int preCaret = _caret.Offset;
         var para = _caret.Paragraph!;
         TryInsertTextCore(para, text, preCaret);
@@ -1078,7 +1090,20 @@ public partial class RichEditor
         p.Inlines.Insert(at, run);
     }
 
-    private void DeleteSelection()
+    /// <summary>Deletes the current selection - text, a block of table cells (emptying the cells), or a selected
+    /// picture or table - as the Delete key and the context menu's Delete do. One undo step; does nothing when
+    /// nothing is selected or the editor is read-only.</summary>
+    public void DeleteSelection()
+    {
+        if (Document == null || IsReadOnly) return;
+        if (HasBlockSelection) { DeleteSelectedObject(); return; } // takes its own undo step
+        if (!HasSelection) return;
+        PushUndo(null);
+        DeleteSelectionCore();
+        AfterEdit();
+    }
+
+    private void DeleteSelectionCore()
     {
         if (!HasSelection) return;
         // A rectangular table-cell block selection: clear the content of every selected cell (keep the
@@ -1137,7 +1162,7 @@ public partial class RichEditor
     // Delete at the end) must not leave an empty undo step or fire a phantom TextChanged.
     private void Backspace()
     {
-        if (HasSelection) { PushUndo(null); DeleteSelection(); AfterEdit(); return; }
+        if (HasSelection) { PushUndo(null); DeleteSelectionCore(); AfterEdit(); return; }
         var p = _caret.Paragraph!;
         if (_caret.Offset > 0)
         {
@@ -1156,7 +1181,7 @@ public partial class RichEditor
 
     private void DeleteForward()
     {
-        if (HasSelection) { PushUndo(null); DeleteSelection(); AfterEdit(); return; }
+        if (HasSelection) { PushUndo(null); DeleteSelectionCore(); AfterEdit(); return; }
         var p = _caret.Paragraph!;
         int len = GetParagraphLength(p);
         if (_caret.Offset < len)
@@ -1244,7 +1269,7 @@ public partial class RichEditor
         // doesn't leave an empty undo step / a phantom modified flag (same rule as Backspace).
         if (!soft && !HasSelection && BlockContainerOf(_caret.Paragraph) == null) return;
         PushUndo(null);
-        if (HasSelection) DeleteSelection();
+        if (HasSelection) DeleteSelectionCore();
         // Enter also completes the token before the caret (Word/HWP auto-link on line commit).
         if (AutoLinkOnType && _caret.Paragraph is { } alp) TryAutoLink(alp, _caret.Offset);
         if (soft)
@@ -1327,8 +1352,15 @@ public partial class RichEditor
     // Ctrl+A. In a table cell it selects in STAGES like HWP/Excel: the cell's content first, then the
     // whole (enclosing) table, climbing through any nesting, and finally the whole document; each press
     // advances one stage and the last stays put. Outside a table it selects the whole document at once.
-    private void SelectAll()
+    /// <summary>Selects all content in the document - or, inside a table, expands the selection one stage at a time
+    /// (cell, table, enclosing table, document), as Ctrl+A does. A selected picture or table is let go of first.
+    /// Works in a read-only editor.</summary>
+    public void SelectAll()
     {
+        if (Document == null) return;
+        // A selected object stays selected beside the text selection otherwise, and Delete then removed only the
+        // object (upstream #115).
+        ClearObjectSelection();
         if (_caret.Paragraph is { } cp && FindCell(cp) is { } loc)
         {
             var stages = new List<(Paragraph s, int so, Paragraph e, int eo)>();
@@ -1344,7 +1376,7 @@ public partial class RichEditor
             AddRange(ParagraphsInBlocks(loc.tb.Cells[ar][ac].Blocks)); // 1: the cell's content
             for (TableBlock? t = loc.tb; t != null; t = EnclosingTableOf(t)) // 2..: each enclosing table
                 AddRange(ParagraphsInBlocks(new[] { (Block)t }));
-            AddRange(AllParagraphs());                                 // last: the whole document
+            AddRange(CaretParagraphs());                               // last: the whole document (see below)
 
             bool Eq((Paragraph s, int so, Paragraph e, int eo) st)
             {
@@ -1367,7 +1399,9 @@ public partial class RichEditor
             return;
         }
 
-        var docParas = AllParagraphs();
+        // Caret order, not AllParagraphs: that lists an inline table's cells AFTER its host paragraph, so the selection
+        // ended inside a last-line inline table instead of at the document's end (upstream #117).
+        var docParas = CaretParagraphs();
         if (docParas.Count == 0) return;
         _selStart = new TextPointer(docParas[0], 0);
         _selEnd = new TextPointer(docParas[^1], GetParagraphLength(docParas[^1]));
@@ -2088,7 +2122,7 @@ public partial class RichEditor
     // an undo checkpoint and fires AfterEdit only when something is actually removed.
     private void WordDelete(bool forward)
     {
-        if (HasSelection) { PushUndo(null); DeleteSelection(); AfterEdit(); return; }
+        if (HasSelection) { PushUndo(null); DeleteSelectionCore(); AfterEdit(); return; }
         var p = _caret.Paragraph;
         if (p == null) return;
         int off = _caret.Offset;

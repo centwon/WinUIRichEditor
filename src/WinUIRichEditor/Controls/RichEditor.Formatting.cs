@@ -111,7 +111,7 @@ public partial class RichEditor
         ApplyStyleToSelection(r => set(r, on), target);
     }
     /// <summary>Sets the font size (pt) of the current selection (or the caret word).</summary>
-    public void SetFontSize(double size) => ApplyStyleToSelection(r => r.FontSize = size);
+    public void SetFontSize(double size) { if (double.IsFinite(size) && size > 0) ApplyStyleToSelection(r => r.FontSize = size); } // NaN/infinite/0 are no size (upstream #115)
 
     // Standard point-size ladder for the 크게/작게 (larger/smaller) commands.
     private static readonly double[] FontSizeLadder =
@@ -146,6 +146,14 @@ public partial class RichEditor
     public void SetRunFontFamily(string family) => ApplyStyleToSelection(r => r.FontFamily = family);
     /// <summary>Sets the highlight (background) color; pass <see langword="null"/> to clear.</summary>
     public void SetHighlight(Color? color) => ApplyStyleToSelection(r => r.Background = color);
+    /// <summary>Sets the host marker (<see cref="Run.Tag"/>) on the current selection (or the caret word), like the other
+    /// formatting commands: runs split at the selection's edges, one undo step. <see langword="null"/> or empty clears it.
+    /// The editor never writes the marker to its own formats; persisting it is the host's.</summary>
+    public void SetRunTag(string? tag)
+    {
+        string? value = string.IsNullOrEmpty(tag) ? null : tag;
+        ApplyStyleToSelection(r => r.Tag = value);
+    }
 
     /// <summary>Clears character formatting on the current selection (or caret word).</summary>
     public void ClearFormatting() => ApplyStyleToSelection(r =>
@@ -180,6 +188,7 @@ public partial class RichEditor
     public void SetHeading(int level)
     {
         if (_caret.Paragraph == null || IsReadOnly) return;
+        level = Math.Clamp(level, 0, 6); // a level past h6 is no heading the formats can write (upstream #115)
         // Body to body touches nothing: no undo step that undoes nothing (same level otherwise re-applies the look).
         if (level == 0 && SelectedParagraphs().DefaultIfEmpty(_caret.Paragraph).All(p => p.HeadingLevel == 0)) return;
         PushUndo(null);
@@ -200,6 +209,8 @@ public partial class RichEditor
     public void SetLineSpacing(double spacing)
     {
         if (_caret.Paragraph == null || IsReadOnly) return;
+        // NaN clears; any other value must be a real positive spacing - infinity was written into the document (upstream #115).
+        if (!double.IsNaN(spacing) && (!double.IsFinite(spacing) || spacing <= 0)) return;
         // Equals: NaN matches NaN. Nothing to change -> no undo step that undoes nothing (upstream round 34).
         if (SelectedParagraphs().All(p => p.LineSpacing.Equals(spacing) && double.IsNaN(p.LineHeight))) return;
         PushUndo(null);
@@ -212,6 +223,7 @@ public partial class RichEditor
     public void SetLineHeight(double height)
     {
         if (_caret.Paragraph == null || IsReadOnly) return;
+        if (!double.IsNaN(height) && (!double.IsFinite(height) || height <= 0)) return; // see SetLineSpacing
         if (SelectedParagraphs().All(p => p.LineHeight.Equals(height) && double.IsNaN(p.LineSpacing))) return; // see SetLineSpacing
         PushUndo(null);
         foreach (var p in SelectedParagraphs()) { p.LineHeight = height; p.LineSpacing = double.NaN; }
@@ -262,6 +274,7 @@ public partial class RichEditor
     public void Indent(double delta)
     {
         if (_caret.Paragraph == null || IsReadOnly) return;
+        if (!double.IsFinite(delta)) return; // Math.Clamp passes NaN through (upstream #115)
         // Outdent at 0 (or indent at the cap) changes nothing: no undo step that undoes nothing.
         if (SelectedParagraphs().All(p => Math.Clamp(p.Indent + delta, 0, 400) == p.Indent)) return;
         PushUndo(null);

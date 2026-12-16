@@ -76,10 +76,14 @@ public partial class RichEditor
         var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary };
         foreach (var ext in new[] { ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp" }) picker.FileTypeFilter.Add(ext);
         WinRT.Interop.InitializeWithWindow.Initialize(picker, windowHandle);
+        var doc = Document;
         var file = await picker.PickSingleFileAsync();
-        if (file == null) return;
+        // The picker stays open as long as the user likes: the document may have been replaced, or gone read-only, by
+        // the time it returns (upstream #116).
+        if (file == null || !ReferenceEquals(Document, doc) || IsReadOnly || !AllowImages) return;
 
         var buffer = await Windows.Storage.FileIO.ReadBufferAsync(file);
+        if (!ReferenceEquals(Document, doc) || IsReadOnly || !AllowImages) return;
         byte[] bytes = new byte[buffer.Length];
         using (var reader = DataReader.FromBuffer(buffer)) reader.ReadBytes(bytes);
         if (bytes.Length > 0) InsertImageBlock(bytes);

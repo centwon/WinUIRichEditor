@@ -159,7 +159,7 @@ public partial class RichEditor
             {
                 PushUndo("ime"); // one undo group with the composition below (same coalesce key)
                 int reported = _caret.Offset;
-                DeleteSelection();
+                DeleteSelectionCore();
                 p = _caret.Paragraph;
                 if (p == null) { args.Result = CoreTextTextUpdatingResult.Failed; return; }
                 _imeRangeDelta = _caret.Offset - reported;

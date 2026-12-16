@@ -10,6 +10,8 @@ AvaloniaRichEditor와 **형식 호환**(동일 DTO·직렬화 규칙)이라 두 
 
 HTML 입출력(`HtmlDocumentFormatter.ToHtml`/`ParseHtml`)은 **교환용**이며 손실이 있을 수 있다(예: 행 높이, 일부 여백). 무손실 보존이 필요하면 JSON/`.flow`를 사용한다.
 
+`Run.Tag`(호스트 표식)는 **어느 형식에도 쓰이지 않는** 실행 중 데이터다 — JSON/`.flow`·HTML 출력은 Tag가 있든 없든 같은 바이트다(편집·실행 취소·앱 안 복사는 보존한다). 호스트가 직접 쓴 HTML의 `data-are-tag="…"` 속성만 읽을 때 `Run.Tag`로 복원된다.
+
 > 컨트롤 수준 편의 래퍼는 `RichEditor.ToJson()`/`LoadJson()`/`SavePackageAsync()`/`LoadPackageAsync()`다. 에디터의 로드 경로는 **엄격**하다 — `Blocks` 없는 JSON은 `JsonException`, `document.json` 없는 zip은 `InvalidDataException`으로 거부하고 **열린 문서를 지킨다**. 정적 `DocumentSerializer.Deserialize`는 관대한 채다(파싱 실패 시 빈 문서).
 >
 > 구현 소스: [`DocumentSerializer.cs`](../src/WinUIRichEditor/Formatters/DocumentSerializer.cs), [`DocumentPackage.cs`](../src/WinUIRichEditor/Formatters/DocumentPackage.cs). 이 명세와 코드가 다르면 코드가 우선이고, 이 문서를 고친다.
@@ -144,7 +146,7 @@ FlowDocument
 | `Cells` | BlockDto[][] | 행 우선(row-major) **밀집 격자**. 평범한 1문단 셀은 Paragraph형 BlockDto(레거시 호환), 다중 블록·비문단 셀은 `Type:"Cell"` 래퍼(아래). 병합으로 가려진 칸도 자리는 유지 |
 | `ColSpans`, `RowSpans` | int[][]? | 셀 병합 격자(밀집, `Cells`와 같은 크기). 앵커 셀=병합 칸 수(평범한 셀은 1), **가려진(covered) 셀=0**. 없으면 전부 1×1 — **병합이 없는 표는 쓰지 않는다** |
 
-가져오기 상한(신뢰할 수 없는 입력, 상류 라운드35): 표는 **1,000열·25만 셀**까지 읽고 넘는 셀은 버린다.
+가져오기 상한(신뢰할 수 없는 입력): 표는 **1,000열·25만 셀·중첩 32단(`TableNesting.Max`)**까지 읽고 넘는 셀은 버리며 더 깊은 중첩은 평탄화한다(JSON 파서 자체도 `MaxDepth = 320`).
 행이 하나도 없는 표(`"Cells": []`)는 표가 아니다 — 블록이든 인라인이든 읽지 않는다(두 에디터 공통).
 
 병합 규약: 병합 영역의 왼쪽-위 셀이 **앵커**이며 `ColSpans[r][c]`/`RowSpans[r][c]`에 병합 크기를 갖는다. 영역 내 나머지 칸은 두 배열 모두 0으로 마킹되고, 그 칸의 `Cells` 내용은 무시된다(빈 문단 권장). 격자는 항상 직사각형이어야 한다.
@@ -161,7 +163,7 @@ FlowDocument
 
 #### `Type: "Divider"`
 
-공통 필드만 사용한다(수평선). `MarginBottom` 기본 0(높이 자체에 간격 포함).
+공통 필드만 사용한다(수평선). `MarginBottom` 기본 0(높이 자체에 간격 포함). `Indent`도 다른 블록처럼 쓰고 읽는다(이전 판은 모델에만 있고 파일에서 빠졌다 — 두 에디터 공통, 상류 #115에서 맞춤).
 
 ### 2.4 인라인: `InlineDto`
 
@@ -178,7 +180,7 @@ FlowDocument
 | `Foreground` | string? | 글자색 (§2.5). 없으면 기본(검정) |
 | `Background` | string? | 형광펜 배경색 |
 | `Underline`, `Strikethrough` | bool? | 밑줄/취소선 (둘 다 가능). 없으면 false |
-| `NavigateUri` | string? | 하이퍼링크 URL. 있으면 파랑+밑줄로 렌더, 에디터는 http/https만 연다 |
+| `NavigateUri` | string? | 하이퍼링크 URL. 있으면 파랑+밑줄로 렌더. 에디터가 스스로 여는 것은 http/https뿐이고, 호스트가 `HyperlinkClicked` 이벤트를 구독하면 다른 스킴도 직접 처리할 수 있다 |
 
 #### `Type: "Image"` (인라인 이미지)
 
@@ -259,7 +261,7 @@ FlowDocument
 - `document.json`의 `Images[키]`와 `images/키` 엔트리가 1:1 대응한다. base64가 빠지므로 같은 문서의 JSON 대비 약 25% 작다.
 - 이미지 엔트리는 이미 압축된 형식(JPEG/PNG)이므로 **무압축(Stored)** 으로 저장한다.
 - 로드 시: `images/` 엔트리의 MIME은 풀 메타에서 읽고, 메타가 없거나 평범한 `image/…` 형식이 아니면 **매직 넘버 스니핑**(png/jpeg/gif/bmp/webp)으로 결정한다.
-- 로드 시 **문서가 참조하는 `images/` 엔트리만** 읽고, 엔트리 하나가 256 MB를 넘으면 읽지 않는다(zip 폭탄 방지).
+- 로드 시 **문서가 참조하는 `images/` 엔트리만** 읽고, 엔트리 하나가 **256 MB**를 넘거나 전체 그림 합계가 **1 GB**(`MaxPictureTotalBytes`, 넘는 엔트리도 합계에 센다)를 넘으면 읽지 않으며, 같은 `images/<key>` 중복 엔트리는 첫 것만 쓴다(zip 폭탄 방지).
 - **손상은 예외다**: ZIP이 아니거나 깨졌거나 `document.json`이 없으면 `InvalidDataException`, `document.json`이 유효한 JSON이 아니면 `JsonException`.
 - 파일 식별: 데모는 ZIP 매직 `PK`(0x50 0x4B) 스니핑으로 `.flow`와 일반 JSON을 구분한다.
 - `meta.json`은 **컨테이너 포맷** 버전 마커다(`document.json`의 문서 포맷 버전과 같은 값으로 기록). 컨테이너 레이아웃이 독립적으로 진화할 여지를 남기고, 너무 새로운 패키지를 판독기가 구분할 수 있게 한다. 현재 판독기는 로직에서 사용하지 않으며 **없어도 무방**(이전 버전 `.flow`와 하위호환).

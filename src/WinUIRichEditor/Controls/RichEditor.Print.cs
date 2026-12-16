@@ -25,8 +25,12 @@ public partial class RichEditor
 
     /// <summary>Renders one page to a Win2D bitmap at the given DPI (96 = screen, 300 = print quality).
     /// Content only — no caret, selection, or handles. The caller owns/disposes the result. UI thread.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="dpi"/> is not a positive finite number.</exception>
     public CanvasRenderTarget RenderPrintPage(int pageIndex, double dpi = 96)
     {
+        // NaN, zero or negative reached Win2D as a render target size it rejects with an opaque COMException (upstream #115).
+        if (!double.IsFinite(dpi) || dpi <= 0)
+            throw new ArgumentOutOfRangeException(nameof(dpi), dpi, "dpi must be a positive finite number.");
         CanvasRenderTarget result = null!;
         WithPrintLayout(() => result = RenderPageToTarget(pageIndex, dpi, EnsurePageBreaks().Count));
         return result;
@@ -38,8 +42,11 @@ public partial class RichEditor
     /// at any zoom — with subset fonts embedded. Where that printer or the print spooler is missing, each
     /// page is instead rasterized at <paramref name="dpi"/> (default 150), as before 2026-09. Must run on the
     /// UI thread (Win2D rendering).</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="dpi"/> is not a positive finite number.</exception>
     public void SavePdf(Stream stream, double dpi = 150)
     {
+        if (!double.IsFinite(dpi) || dpi <= 0) // see RenderPrintPage
+            throw new ArgumentOutOfRangeException(nameof(dpi), dpi, "dpi must be a positive finite number.");
         if (Document == null) return;
         if (WindowsPdfPrinter.TryWrite(this) is { } vector)
         {
@@ -75,6 +82,9 @@ public partial class RichEditor
             // Print-resolution bitmaps live for the print only. Everything that draws them — a render target,
             // a command list added to the print control, the printer's session — has used them by now.
             if (!savedPrint) _images.EndPrint();
+            // The print laid out every paragraph at the paper's width: those layouts are not the screen's, and a long
+            // document left them all cached until the next screen pass happened to trim (upstream #115).
+            TrimLayoutCache(_layoutStamp);
         }
     }
 

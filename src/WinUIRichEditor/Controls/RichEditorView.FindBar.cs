@@ -18,6 +18,34 @@ public partial class RichEditorView
     private ToggleButton? _matchCase;
     private ToggleButton? _expandReplace; // ▸/▾ chevron: shows the replace row without reopening via Ctrl+H
     private StackPanel? _replaceRow;
+    private Button? _prevBtn, _nextBtn, _closeBtn, _replaceBtn, _replaceAllBtn;
+
+    // Read-only or find switched off while the bar is open (upstream #115): replace is no longer possible, or the bar
+    // itself no longer is. Called from the editor's StatusChanged, which both changes raise.
+    private void SyncFindBarState()
+    {
+        if (_findBar == null || _findBarHost.Visibility != Visibility.Visible) return;
+        if (!Editor.AllowFindReplace) { HideFindBar(); return; }
+        if (_expandReplace != null) _expandReplace.Visibility = Editor.IsReadOnly ? Visibility.Collapsed : Visibility.Visible;
+        if (Editor.IsReadOnly && _replaceRow != null) SetReplaceVisible(false);
+    }
+
+    // The bar is built once, so a language switch left its labels in the old language (upstream #115).
+    private void RelocalizeFindBar()
+    {
+        if (_findBar == null) return;
+        static void Name(UIElement e, string name) => Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(e, name);
+        void Tip(Control c, string tip, string name) { ToolTipService.SetToolTip(c, tip); Name(c, name); }
+        if (_findBox != null) { _findBox.PlaceholderText = L("Find"); Name(_findBox, L("Find")); }
+        if (_replaceBox != null) { _replaceBox.PlaceholderText = L("Replace"); Name(_replaceBox, L("Replace")); }
+        if (_matchCase != null) Tip(_matchCase, L("MatchCase") + " (Alt+C)", L("MatchCase"));
+        if (_expandReplace != null) Tip(_expandReplace, L("ToggleReplace") + " (Ctrl+H)", L("ToggleReplace"));
+        if (_prevBtn != null) Tip(_prevBtn, L("FindPrevious"), L("FindPrevious"));
+        if (_nextBtn != null) Tip(_nextBtn, L("FindNext") + " (F3)", L("FindNext"));
+        if (_closeBtn != null) Tip(_closeBtn, L("Cancel"), L("Cancel"));
+        if (_replaceBtn != null) { _replaceBtn.Content = L("Replace"); Tip(_replaceBtn, L("Replace"), L("Replace")); }
+        if (_replaceAllBtn != null) { _replaceAllBtn.Content = L("ReplaceAll"); Tip(_replaceAllBtn, L("ReplaceAll"), L("ReplaceAll")); }
+    }
     private TextBlock? _matchLabel;      // "n/m" match counter (browser-style)
 
     /// <summary>When false, Ctrl+F/Ctrl+H do not open the built-in bar (for hosts with their own find
@@ -91,7 +119,7 @@ public partial class RichEditorView
         if (_findBar != null) return;
 
         _findBox = new TextBox { MinWidth = 200, PlaceholderText = L("Find"), FontSize = 12 };
-        _findBox.KeyDown += (_, e) => { if (FindBoxKey(e.Key, IsShiftDown())) e.Handled = true; };
+        _findBox.KeyDown += (_, e) => { if (FindBoxKey(e.Key, IsShiftDown(), IsKeyDown(VirtualKey.Control), IsKeyDown(VirtualKey.Menu))) e.Handled = true; };
         // Live highlight-all while the user types (browser find behavior); counter tracks it.
         _findBox.TextChanged += (_, _) =>
         {
@@ -137,30 +165,33 @@ public partial class RichEditorView
         findRow.Children.Add(_expandReplace);
         findRow.Children.Add(_findBox);
         findRow.Children.Add(_matchLabel);
-        findRow.Children.Add(Btn("◀", L("FindPrevious"), () => DoFind(backwards: true)));
-        findRow.Children.Add(Btn("▶", L("FindNext") + " (F3)", () => DoFind(backwards: false)));
+        findRow.Children.Add(_prevBtn = Btn("◀", L("FindPrevious"), () => DoFind(backwards: true)));
+        findRow.Children.Add(_nextBtn = Btn("▶", L("FindNext") + " (F3)", () => DoFind(backwards: false)));
         findRow.Children.Add(_matchCase);
-        findRow.Children.Add(Btn("✕", L("Cancel"), HideFindBar));
+        findRow.Children.Add(_closeBtn = Btn("✕", L("Cancel"), HideFindBar));
 
         _replaceBox = new TextBox { MinWidth = 200, PlaceholderText = L("Replace"), FontSize = 12 };
-        _replaceBox.KeyDown += (_, e) => { if (ReplaceBoxKey(e.Key, IsShiftDown())) e.Handled = true; };
+        _replaceBox.KeyDown += (_, e) => { if (ReplaceBoxKey(e.Key, IsShiftDown(), IsKeyDown(VirtualKey.Control), IsKeyDown(VirtualKey.Menu))) e.Handled = true; };
 
         _replaceRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         _replaceRow.Children.Add(_replaceBox);
-        _replaceRow.Children.Add(Btn(L("Replace"), L("Replace"), DoReplace));
-        _replaceRow.Children.Add(Btn(L("ReplaceAll"), L("ReplaceAll"), DoReplaceAll));
+        _replaceRow.Children.Add(_replaceBtn = Btn(L("Replace"), L("Replace"), DoReplace));
+        _replaceRow.Children.Add(_replaceAllBtn = Btn(L("ReplaceAll"), L("ReplaceAll"), DoReplaceAll));
 
         _findBar = new StackPanel { Spacing = 4, Padding = new Thickness(8, 6, 8, 6) };
         _findBar.Children.Add(findRow);
         _findBar.Children.Add(_replaceRow);
         _findBarHost.Child = _findBar;
+        // Accessible names: the buttons show only a glyph (◀ ▶ ✕ Aa), which a screen reader read out as the name.
+        RelocalizeFindBar();
     }
 
     // The boxes' keys, split from their handlers so a test can press them (KeyRoutedEventArgs has no public
     // constructor). F3 is handled here too: after Enter the focus stays in the query box, so F3 never reached the
     // editor's own F3 and did nothing (live check, 2026-09-19 — found in the upstream port of this bar first).
-    internal bool FindBoxKey(VirtualKey key, bool shift)
+    internal bool FindBoxKey(VirtualKey key, bool shift, bool ctrl = false, bool alt = false)
     {
+        if (CommonFindKey(key, shift, ctrl, alt)) return true;
         switch (key)
         {
             case VirtualKey.Enter: case VirtualKey.F3: DoFind(backwards: shift); return true;
@@ -169,8 +200,9 @@ public partial class RichEditorView
         }
     }
 
-    internal bool ReplaceBoxKey(VirtualKey key, bool shift)
+    internal bool ReplaceBoxKey(VirtualKey key, bool shift, bool ctrl = false, bool alt = false)
     {
+        if (CommonFindKey(key, shift, ctrl, alt)) return true;
         switch (key)
         {
             case VirtualKey.Enter: DoReplace(); return true;
@@ -179,6 +211,39 @@ public partial class RichEditorView
             default: return false;
         }
     }
+
+    // Keys both boxes share (upstream #117). Ctrl+F / Ctrl+H are the editor's own shortcuts, so with the focus in a
+    // box they did nothing; Alt+C toggles match case (the button never takes focus, so it had no key at all).
+    private bool CommonFindKey(VirtualKey key, bool shift, bool ctrl, bool alt)
+    {
+        if (shift || _findBox == null) return false;
+        if (alt && !ctrl && key == VirtualKey.C && _matchCase != null)
+        {
+            _matchCase.IsChecked = _matchCase.IsChecked != true;
+            Editor.SetFindHighlight(_findBox.Text, _matchCase.IsChecked == true);
+            UpdateMatchLabel();
+            return true;
+        }
+        if (ctrl && !alt && key == VirtualKey.F)
+        {
+            _findBox.SelectAll();
+            _findBox.Focus(FocusState.Keyboard);
+            return true;
+        }
+        if (ctrl && !alt && key == VirtualKey.H && !Editor.IsReadOnly && _replaceRow != null)
+        {
+            bool show = _replaceRow.Visibility != Visibility.Visible;
+            SetReplaceVisible(show);
+            if (show) _replaceBox?.Focus(FocusState.Keyboard);
+            else _findBox.Focus(FocusState.Keyboard);
+            return true;
+        }
+        return false;
+    }
+
+    private static bool IsKeyDown(VirtualKey k)
+        => (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(k)
+            & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
 
     private static bool IsShiftDown()
         => (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)

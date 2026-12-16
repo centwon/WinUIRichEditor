@@ -138,6 +138,13 @@ public static class RichEditorLocalization
             // Find / replace + status
             ["Find"] = "Find",
             ["FindNext"] = "Next",
+            ["RichTextEditor"] = "Rich text editor",
+            ["FileFilterDocuments"] = "Documents",
+            ["FileFilterJson"] = "JSON document",
+            ["FileFilterFlow"] = "Flow package",
+            ["FileFilterHtml"] = "HTML document",
+            ["FileFilterRtf"] = "RTF document",
+            ["FileFilterPdf"] = "PDF document",
             ["FindPrevious"] = "Previous",
             ["Replace"] = "Replace",
             ["ReplaceAll"] = "Replace All",
@@ -287,6 +294,13 @@ public static class RichEditorLocalization
             // Find / replace + status
             ["Find"] = "찾기",
             ["FindNext"] = "다음",
+            ["RichTextEditor"] = "서식 있는 텍스트 편집기",
+            ["FileFilterDocuments"] = "문서",
+            ["FileFilterJson"] = "JSON 문서",
+            ["FileFilterFlow"] = "Flow 패키지",
+            ["FileFilterHtml"] = "HTML 문서",
+            ["FileFilterRtf"] = "RTF 문서",
+            ["FileFilterPdf"] = "PDF 문서",
             ["FindPrevious"] = "이전",
             ["Replace"] = "바꾸기",
             ["ReplaceAll"] = "모두 바꾸기",
@@ -436,6 +450,13 @@ public static class RichEditorLocalization
             // Find / replace + status
             ["Find"] = "Buscar",
             ["FindNext"] = "Siguiente",
+            ["RichTextEditor"] = "Editor de texto enriquecido",
+            ["FileFilterDocuments"] = "Documentos",
+            ["FileFilterJson"] = "Documento JSON",
+            ["FileFilterFlow"] = "Paquete Flow",
+            ["FileFilterHtml"] = "Documento HTML",
+            ["FileFilterRtf"] = "Documento RTF",
+            ["FileFilterPdf"] = "Documento PDF",
             ["FindPrevious"] = "Anterior",
             ["Replace"] = "Reemplazar",
             ["ReplaceAll"] = "Reemplazar todo",
@@ -469,6 +490,10 @@ public static class RichEditorLocalization
         },
     };
 
+    // Guards Tables and _language: a host may register strings or switch the language off the UI thread while a
+    // control reads them (upstream #115). LanguageChanged is raised outside the lock.
+    private static readonly object SyncRoot = new();
+
     private static string _language = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
 
     /// <summary>
@@ -478,16 +503,22 @@ public static class RichEditorLocalization
     /// </summary>
     public static string Language
     {
-        get => _language;
+        get { lock (SyncRoot) return _language; }
         set
         {
-            if (string.Equals(_language, value, StringComparison.OrdinalIgnoreCase)) return;
-            _language = value;
+            if (string.IsNullOrWhiteSpace(value)) return;
+            lock (SyncRoot)
+            {
+                if (string.Equals(_language, value, StringComparison.OrdinalIgnoreCase)) return;
+                _language = value;
+            }
             LanguageChanged?.Invoke(null, EventArgs.Empty);
         }
     }
 
-    /// <summary>Raised after <see cref="Language"/> changes or new strings are registered for the active language.</summary>
+    /// <summary>Raised after <see cref="Language"/> changes or new strings are registered for the active
+    /// language. Raised synchronously on the thread that made the change, so a handler that touches UI
+    /// must marshal to the UI thread itself (the built-in toolbar and view do).</summary>
     public static event EventHandler? LanguageChanged;
 
     /// <summary>
@@ -496,11 +527,18 @@ public static class RichEditorLocalization
     /// </summary>
     public static void Register(string language, IReadOnlyDictionary<string, string> strings)
     {
-        if (!Tables.TryGetValue(language, out var table))
-            Tables[language] = table = new Dictionary<string, string>();
-        foreach (var (key, value) in strings)
-            table[key] = value;
-        if (string.Equals(language, _language, StringComparison.OrdinalIgnoreCase))
+        ArgumentException.ThrowIfNullOrWhiteSpace(language);
+        ArgumentNullException.ThrowIfNull(strings);
+        bool notify;
+        lock (SyncRoot)
+        {
+            if (!Tables.TryGetValue(language, out var table))
+                Tables[language] = table = new Dictionary<string, string>();
+            foreach (var (key, value) in strings)
+                table[key] = value;
+            notify = string.Equals(language, _language, StringComparison.OrdinalIgnoreCase);
+        }
+        if (notify)
             LanguageChanged?.Invoke(null, EventArgs.Empty);
     }
 
@@ -508,8 +546,12 @@ public static class RichEditorLocalization
     /// falling back to English, then to the key itself.</summary>
     public static string GetString(string key)
     {
-        if (Tables.TryGetValue(_language, out var table) && table.TryGetValue(key, out var s)) return s;
-        if (Tables["en"].TryGetValue(key, out var en)) return en;
-        return key;
+        if (string.IsNullOrEmpty(key)) return key ?? string.Empty;
+        lock (SyncRoot)
+        {
+            if (Tables.TryGetValue(_language, out var table) && table.TryGetValue(key, out var s)) return s;
+            if (Tables["en"].TryGetValue(key, out var en)) return en;
+            return key;
+        }
     }
 }

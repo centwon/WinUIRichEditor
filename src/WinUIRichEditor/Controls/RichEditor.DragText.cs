@@ -115,7 +115,7 @@ public partial class RichEditor
             // Ctrl+click branch (ChooseTextPress), so the link opens here. Ctrl as it was at the PRESS — a click
             // is decided by its press, and the release may come after Ctrl has already been let go.
             if (_dragTextPressCtrl && LinkRunAtPoint(pt)?.NavigateUri is { Length: > 0 } link)
-                _ = OpenUriAsync(link);
+                _ = ActivateLinkAsync(link);
             return;
         }
 

@@ -12,6 +12,12 @@ public class InlineTable : Inline
     public TableBlock Table { get; set; } = new();
 
     /// <inheritdoc/>
-    public override TextElement Clone() =>
-        new InlineTable { Table = (TableBlock)Table.Clone() };
+    public override TextElement Clone()
+    {
+        // The cloned grid's parent is its new wrapper — left null, a copy pasted in-app had a table that did not know
+        // where it was (upstream #115).
+        var clone = new InlineTable { Table = (TableBlock)Table.Clone() };
+        clone.Table.Parent = clone;
+        return clone;
+    }
 }

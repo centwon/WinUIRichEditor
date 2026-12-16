@@ -206,7 +206,7 @@ public partial class RichEditor : ContentControl
             RelayoutToViewport();
         };
 
-        Unloaded += (_, _) => ReleaseWhileUnloaded();
+        Unloaded += (_, _) => { CloseOpenContextMenu(); ReleaseWhileUnloaded(); };
         _images.OnReleased += ScheduleDeviceTrim;
 
         SetupInput();
@@ -362,6 +362,11 @@ public partial class RichEditor : ContentControl
         ed.RelayoutToViewport();
         ed.RecordHostPageSetup(e.Property); // a page DP set by code is the host's default (see there)
         ed.CapturePageSetupToDocument(); // keep the doc's page setup in sync when a page DP changes
+        // Fit-to-width follows the paper: its target is the page (or, without page boundaries, the page's content width),
+        // and a paper, orientation, boundary or margin change kept the old fitted zoom (upstream #117, for the margin).
+        if (ed._fitWidth && (e.Property == PageSizeProperty || e.Property == PageOrientationProperty
+                             || e.Property == ShowPageBoundariesProperty || e.Property == PageMarginProperty))
+            ed.FitToWidth();
     }
 
     // ---- sizing / invalidation --------------------------------------------

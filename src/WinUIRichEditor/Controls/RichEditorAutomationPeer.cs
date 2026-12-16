@@ -28,7 +28,7 @@ internal sealed partial class RichEditorAutomationPeer : FrameworkElementAutomat
     protected override string GetNameCore()
     {
         var name = base.GetNameCore();
-        return string.IsNullOrEmpty(name) ? "Rich text editor" : name;
+        return string.IsNullOrEmpty(name) ? RichEditorLocalization.GetString("RichTextEditor") : name;
     }
 
     protected override bool IsContentElementCore() => true;
@@ -41,7 +41,7 @@ internal sealed partial class RichEditorAutomationPeer : FrameworkElementAutomat
 
     public void SetValue(string value)
     {
-        if (_owner.IsReadOnly) return;
+        if (_owner.IsReadOnly || !_owner.IsEnabled) return; // a disabled control takes no input from assistive tech either (upstream #115)
         // One <p> per line so a multi-line value keeps its breaks; each line is HTML-encoded so '<'/'&'
         // stay literal. Mirrors GetPlainText (joins paragraphs with '\n'), so the value round-trips.
         var sb = new System.Text.StringBuilder();

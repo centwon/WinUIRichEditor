@@ -50,6 +50,12 @@ public class Run : Inline
     public string? NavigateUri { get; set; }
     /// <summary>Text decorations such as underline or strikethrough. Default: <see cref="TextDecorationFlags.None"/>.</summary>
     public TextDecorationFlags TextDecorations { get; set; } = TextDecorationFlags.None;
+    /// <summary>Optional host-defined marker carried by this run — runtime data only. It survives editing (split,
+    /// coalesce, typing, undo/redo, in-app copy/paste — anything that clones the run), and adjacent runs with different
+    /// tags are not coalesced, but the editor never writes it to any of its formats: JSON, <c>.flow</c> and HTML come
+    /// out as the same bytes with or without it. The one way back in is a host's own HTML: a <c>data-are-tag</c>
+    /// attribute is read onto the runs it encloses. Persisting it is the host's.</summary>
+    public string? Tag { get; set; }
 
     /// <inheritdoc/>
     public override TextElement Clone()
@@ -65,7 +71,8 @@ public class Run : Inline
             NavigateUri = this.NavigateUri,
             // A flags enum is a value type, so this is a plain copy — no shared-reference aliasing
             // (Avalonia's TextDecorationCollection had to be copied to avoid mutating split tails).
-            TextDecorations = this.TextDecorations
+            TextDecorations = this.TextDecorations,
+            Tag = this.Tag
         };
         // Copy the backing fields directly so undo snapshots (a deep clone per edit group) share the
         // already-computed text hash instead of re-hashing on their first paragraph-signature read.

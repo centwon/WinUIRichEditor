@@ -29,6 +29,7 @@ public class InlineImage : Inline
     /// when a bitmap is already in hand to seed the render cache and avoid a second decode.</summary>
     public void SetImageData(byte[] bytes, string? mimeType, CanvasBitmap? decoded = null)
     {
+        System.ArgumentNullException.ThrowIfNull(bytes);
         RawBytes = bytes;
         MimeType = mimeType ?? "image/png";
         _cachedBitmap = decoded;

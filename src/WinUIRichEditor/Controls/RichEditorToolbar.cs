@@ -130,6 +130,8 @@ public partial class RichEditorToolbar : UserControl
     private Button? _tableBtn, _imageBtn, _dividerBtn, _findBtn;
     private bool _suppress; // guards combo SelectionChanged while syncing toolbar <- caret state
     private bool _builtReadOnly; // read-only state captured at the last Build (to rebuild the view toolbar on toggle)
+    private string? _builtLanguage;                 // the language and font list the last Build used (see Loaded)
+    private IReadOnlyList<string>? _builtFontChoices;
     private RichEditorViewMode _builtViewMode; // view mode captured at the last Build (the paper fields follow it)
     private string? _fontReflected; // family last reflected into the font combo — skips the O(installed fonts) item scan per keystroke
 
@@ -236,7 +238,17 @@ public partial class RichEditorToolbar : UserControl
         // matters as much as the static LanguageChanged: the EDITOR holds that handler, so a host that
         // detaches the toolbar while keeping the editor alive would otherwise keep the whole toolbar
         // (and its visual subtree) reachable forever.
-        Loaded += (_, _) => { RichEditorLocalization.LanguageChanged += OnLanguageChanged; HookTarget(); Sync(); };
+        // A language or font list that changed while unloaded (a tab switch) raised nothing here, since the handlers are
+        // detached then, and left the strip as it was: rebuilt on load — only then, not on every load (upstream #117/#119).
+        Loaded += (_, _) =>
+        {
+            RichEditorLocalization.LanguageChanged += OnLanguageChanged;
+            HookTarget();
+            if (!string.Equals(_builtLanguage, RichEditorLocalization.Language, StringComparison.OrdinalIgnoreCase)
+                || !ReferenceEquals(_builtFontChoices, _target?.FontFamilyChoices))
+                Content = Build();
+            Sync();
+        };
         Unloaded += (_, _) => { RichEditorLocalization.LanguageChanged -= OnLanguageChanged; UnhookTarget(); };
     }
 
@@ -251,6 +263,25 @@ public partial class RichEditorToolbar : UserControl
         _target.FontFamilyChoicesChanged += OnTargetFontChoicesChanged;
         _target.FindUiChanged -= OnTargetStatusChanged;
         _target.FindUiChanged += OnTargetStatusChanged;
+        // Page setup set by host code raises no StatusChanged, so the paper, orientation and margin fields kept showing
+        // the old values until the caret next moved (upstream #115, for the margin).
+        UnhookPageSetup();
+        _pageSetupTarget = _target;
+        foreach (var dp in new[] { RichEditor.PageSizeProperty, RichEditor.PageOrientationProperty, RichEditor.PageMarginProperty })
+            _pageSetupTokens.Add((dp, _target.RegisterPropertyChangedCallback(dp, OnTargetPageSetupChanged)));
+    }
+
+    private RichEditor? _pageSetupTarget;
+    private readonly List<(DependencyProperty dp, long token)> _pageSetupTokens = new();
+
+    private void OnTargetPageSetupChanged(DependencyObject sender, DependencyProperty dp) => Sync();
+
+    private void UnhookPageSetup()
+    {
+        if (_pageSetupTarget != null)
+            foreach (var (dp, token) in _pageSetupTokens) _pageSetupTarget.UnregisterPropertyChangedCallback(dp, token);
+        _pageSetupTokens.Clear();
+        _pageSetupTarget = null;
     }
 
     private void UnhookTarget()
@@ -259,6 +290,7 @@ public partial class RichEditorToolbar : UserControl
         _target.StatusChanged -= OnTargetStatusChanged;
         _target.FontFamilyChoicesChanged -= OnTargetFontChoicesChanged;
         _target.FindUiChanged -= OnTargetStatusChanged;
+        UnhookPageSetup();
     }
 
     // A rebuild, not an in-place refill: mutating a ComboBox's Items from a sync path is what crashed the toolbar
@@ -316,6 +348,11 @@ public partial class RichEditorToolbar : UserControl
     private static void ClearFocusOnInteraction(object? node, int depth = 0)
     {
         if (depth > 12) return; // a host could hand us anything; don't walk an arbitrary graph forever
+        // The same pass names every tipped control for assistive tech (upstream #115): most buttons show only an icon, and
+        // a screen reader had nothing to read for them. A name the element already has is kept.
+        if (node is FrameworkElement fe && ToolTipService.GetToolTip(fe) is string tip && tip.Length > 0
+            && string.IsNullOrEmpty(Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(fe)))
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(fe, tip);
         switch (node)
         {
             case ButtonBase b: b.AllowFocusOnInteraction = false; break;
@@ -353,6 +390,8 @@ public partial class RichEditorToolbar : UserControl
 
         bool ro = Target?.IsReadOnly == true;
         _builtReadOnly = ro;
+        _builtLanguage = RichEditorLocalization.Language;
+        _builtFontChoices = Target?.FontFamilyChoices;
         _builtViewMode = Target?.ViewMode ?? RichEditorViewMode.Continuous;
         var lvl = EffectiveLevel();
         bool normal = lvl >= ToolbarLevel.Normal;
@@ -532,14 +571,20 @@ public partial class RichEditorToolbar : UserControl
         var hot = new SolidColorBrush(Color.FromArgb(255, 0x60, 0xA0, 0xE0));
         var border = new SolidColorBrush(Color.FromArgb(255, 0xAA, 0xAA, 0xAA));
         var cells = new Border[GridRows, GridCols];
+        int curR = 0, curC = 0;
 
         void Highlight(int rr, int cc)
         {
+            curR = Math.Clamp(rr, 0, GridRows - 1);
+            curC = Math.Clamp(cc, 0, GridCols - 1);
             for (int r = 0; r < GridRows; r++)
                 for (int c = 0; c < GridCols; c++)
-                    cells[r, c].Background = (r <= rr && c <= cc) ? hot : idle;
-            label.Text = $"{rr + 1} × {cc + 1}";
+                    cells[r, c].Background = (r <= curR && c <= curC) ? hot : idle;
+            label.Text = $"{curR + 1} × {curC + 1}";
         }
+
+        // Pick rows×cols here; then drag from the caret on the document to set the table's size.
+        void Commit(int rr, int cc) { Target?.BeginTableDraw(rr + 1, cc + 1); flyout.Hide(); }
 
         for (int r = 0; r < GridRows; r++)
             for (int c = 0; c < GridCols; c++)
@@ -553,15 +598,42 @@ public partial class RichEditorToolbar : UserControl
                 Grid.SetColumn(cell, c);
                 int rr = r, cc = c;
                 cell.PointerEntered += (_, _) => Highlight(rr, cc);
-                // Pick rows×cols here; then drag from the caret on the document to set the table's size.
-                cell.Tapped += (_, _) => { Target?.BeginTableDraw(rr + 1, cc + 1); flyout.Hide(); };
+                cell.Tapped += (_, _) => Commit(rr, cc);
                 cells[r, c] = cell;
                 grid.Children.Add(cell);
             }
         Highlight(0, 0);
         root.Children.Add(grid);
         root.Children.Add(label);
-        return root;
+        // The keyboard picks too (upstream #116): the grid was pointer-only. A panel takes no focus, so a focusable
+        // host holds it; it is focused once the popup is up, and each opening starts again from 1 × 1.
+        var host = new ContentControl
+        {
+            Content = root, IsTabStop = true, UseSystemFocusVisuals = true,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(host, Loc("InsertTable"));
+        host.KeyDown += (_, e) =>
+        {
+            switch (e.Key)
+            {
+                case Windows.System.VirtualKey.Up: Highlight(curR - 1, curC); break;
+                case Windows.System.VirtualKey.Down: Highlight(curR + 1, curC); break;
+                case Windows.System.VirtualKey.Left: Highlight(curR, curC - 1); break;
+                case Windows.System.VirtualKey.Right: Highlight(curR, curC + 1); break;
+                case Windows.System.VirtualKey.Enter:
+                case Windows.System.VirtualKey.Space: Commit(curR, curC); break;
+                case Windows.System.VirtualKey.Escape: flyout.Hide(); break;
+                default: return;
+            }
+            e.Handled = true;
+        };
+        flyout.Opened += (_, _) =>
+        {
+            Highlight(0, 0);
+            DispatcherQueue.TryEnqueue(() => host.Focus(FocusState.Keyboard));
+        };
+        return host;
         });
         return flyout;
     }
@@ -664,17 +736,26 @@ public partial class RichEditorToolbar : UserControl
         {
             if (committing) return;
             committing = true;
-            try { ApplySpacingPercent(CurrentSpacingPercent()); }
+            try { ApplySpacingPercent(CurrentSpacingPercent(), onlyIfChanged: true); }
             finally { committing = false; }
         }
         // The box is a real edit field, so it takes focus on purpose (unlike the buttons). Enter means
         // "done" — commit AND hand focus back, or the caret stays hidden and typing goes on landing here.
         _spacingBox.KeyDown += (_, e) =>
         {
+            // Esc abandons the typed value (upstream #116): the box shows the caret paragraph's spacing again.
+            if (e.Key == Windows.System.VirtualKey.Escape)
+            {
+                e.Handled = true;
+                committing = true;
+                try { ReturnFocusToEditor(); Sync(); }
+                finally { committing = false; }
+                return;
+            }
             if (e.Key != Windows.System.VirtualKey.Enter) return;
             e.Handled = true;
             committing = true;
-            try { ApplySpacingPercent(CurrentSpacingPercent()); ReturnFocusToEditor(); }
+            try { ApplySpacingPercent(CurrentSpacingPercent(), onlyIfChanged: true); ReturnFocusToEditor(); }
             finally { committing = false; }
         };
         _spacingBox.LostFocus += (_, _) => Commit();
@@ -737,11 +818,20 @@ public partial class RichEditorToolbar : UserControl
     }
 
     // Clamps a line-spacing %, reflects it in the box, and applies it to the caret paragraph.
-    private void ApplySpacingPercent(int pct)
+    // onlyIfChanged (the box's own commit): leaving the box with the value it already showed — a click in and out —
+    // pushed an undo step and marked the document modified (upstream #116). The steppers and presets always apply.
+    private void ApplySpacingPercent(int pct, bool onlyIfChanged = false)
     {
         pct = Math.Clamp(pct, 100, 1000);
         if (_spacingBox != null) _spacingBox.Text = pct + "%";
-        Target?.SetLineSpacing(pct / 100.0);
+        if (Target is not { } rt) return;
+        if (onlyIfChanged)
+        {
+            double ls = rt.GetCaretFormat().LineSpacing;
+            int cur = (int)Math.Round((double.IsNaN(ls) || ls <= 0 ? RichEditor.DefaultLineSpacing : ls) * 100);
+            if (cur == pct) return;
+        }
+        rt.SetLineSpacing(pct / 100.0);
     }
 
     // ---- caret-state reflection -------------------------------------------
@@ -1065,7 +1155,11 @@ public partial class RichEditorToolbar : UserControl
         var hexRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         var hexBox = new TextBox { PlaceholderText = "#RRGGBB", Width = 110 };
         var applyBtn = new Button { Content = Loc("Apply") };
-        applyBtn.Click += (_, _) => { if (TryParseHex(hexBox.Text, out var c)) Apply(c); };
+        // Enter applies too, and the box has a name for assistive tech: its placeholder is all it showed (upstream #117).
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(hexBox, Loc(highlight ? "Highlight" : "TextColor") + " (#RRGGBB)");
+        void ApplyHex() { if (TryParseHex(hexBox.Text, out var c)) Apply(c); }
+        hexBox.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) { ApplyHex(); e.Handled = true; } };
+        applyBtn.Click += (_, _) => ApplyHex();
         hexRow.Children.Add(hexBox);
         hexRow.Children.Add(applyBtn);
         panel.Children.Add(hexRow);

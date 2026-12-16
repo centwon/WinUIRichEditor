@@ -35,10 +35,59 @@ public static class HtmlDocumentFormatter
         "figure","figcaption","header","footer","main","aside","pre","caption"
     };
 
-    // 20MB response cap: a hostile/huge <img src="http:…"> can't balloon memory during a paste.
-    private static readonly System.Net.Http.HttpClient Http = new()
-    { Timeout = TimeSpan.FromSeconds(5), MaxResponseContentBufferSize = 20 * 1024 * 1024 };
+    // Shared across all parses: a new HttpClient per <img> leaks sockets. Auto-redirect and cookies are disabled, and
+    // ConnectCallback resolves and validates the target IP on the socket itself, so neither DNS rebinding (a name that
+    // passed the check and then resolves elsewhere) nor a redirect reaches loopback/private/link-local hosts: the page
+    // being pasted chooses the URL (upstream #116/#117).
+    internal static readonly System.Net.Http.SocketsHttpHandler RemoteImageHandler = new()
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        // Through a proxy ConnectCallback gets the proxy's endpoint, so the IP check would vet the proxy and let the
+        // proxy reach any host (and block everything when the proxy itself sits on a private address). Upstream #118.
+        UseProxy = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        ConnectCallback = ConnectSafeRemoteAsync,
+    };
+    private static readonly System.Net.Http.HttpClient Http = new(RemoteImageHandler) { Timeout = TimeSpan.FromSeconds(5) };
+
+    private static async System.Threading.Tasks.ValueTask<System.IO.Stream> ConnectSafeRemoteAsync(
+        System.Net.Http.SocketsHttpConnectionContext context, System.Threading.CancellationToken ct)
+    {
+        string host = context.DnsEndPoint.Host;
+        System.Net.IPAddress[] addresses;
+        if (System.Net.IPAddress.TryParse(host, out var literalIp))
+            addresses = [literalIp];
+        else
+        {
+            addresses = await System.Net.Dns.GetHostAddressesAsync(host, ct).ConfigureAwait(false);
+            if (addresses.Length == 0)
+                throw new System.Net.Http.HttpRequestException("Remote host resolved to no addresses.");
+        }
+        foreach (var ip in addresses)
+            if (IsPrivateOrRestrictedAddress(ip))
+                throw new System.Net.Http.HttpRequestException("Blocked remote image connection to restricted IP.");
+
+        Exception? lastError = null;
+        foreach (var ip in addresses)
+        {
+            var socket = new System.Net.Sockets.Socket(ip.AddressFamily, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp)
+            { NoDelay = true };
+            try
+            {
+                await socket.ConnectAsync(new System.Net.IPEndPoint(ip, context.DnsEndPoint.Port), ct).ConfigureAwait(false);
+                return new System.Net.Sockets.NetworkStream(socket, ownsSocket: true);
+            }
+            catch (Exception ex)
+            {
+                socket.Dispose();
+                lastError = ex;
+            }
+        }
+        throw lastError ?? new System.Net.Http.HttpRequestException("Unable to connect to remote host.");
+    }
     private static readonly TimeSpan RemoteImageBudget = TimeSpan.FromSeconds(5);
+    private const int MaxRemoteRedirects = 5;
     // Only the first this-many distinct remote pictures are fetched; the rest are skipped like a failed fetch. All are
     // requested at once, and the pasted page chose how many: a page of a thousand <img> was a thousand simultaneous
     // downloads (2026-11-08, upstream same day).
@@ -208,32 +257,51 @@ public static class HtmlDocumentFormatter
         var result = new Dictionary<string, byte[]?>();
         var urls = doc.DocumentNode.Descendants("img")
             .Select(n => Attr(n, "src"))
-            .Where(s => s.StartsWith("http"))
+            .Where(IsHttpUrl)
             .Distinct()
             .Take(MaxRemoteImages)
             .ToList();
         if (urls.Count == 0) return result;
 
         using var cts = new System.Threading.CancellationTokenSource(RemoteImageBudget);
+        long totalDownloaded = 0;
         async System.Threading.Tasks.Task<(string, byte[]?)> Fetch(string url)
         {
-            // Read up to the picture bound every other source has (DocumentPackage.MaxPictureBytes): GetByteArrayAsync
-            // buffers up to 2 GB, and the page being pasted chooses the URL.
+            // Read up to the per-picture and aggregate bounds every other source has (DocumentPackage): GetByteArrayAsync
+            // buffers up to 2 GB, and the page being pasted chooses the URL. Redirects are followed by hand so every hop
+            // is checked again (a public URL answering 302 to 127.0.0.1 is the classic SSRF).
             try
             {
-                using var resp = await Http.GetAsync(url, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
-                resp.EnsureSuccessStatusCode();
-                if (resp.Content.Headers.ContentLength > DocumentPackage.MaxPictureBytes) return (url, null);
-                using var body = await resp.Content.ReadAsStreamAsync(cts.Token).ConfigureAwait(false);
-                using var ms = new System.IO.MemoryStream();
-                var chunk = new byte[81920];
-                int n;
-                while ((n = await body.ReadAsync(chunk, cts.Token).ConfigureAwait(false)) > 0)
+                if (!Uri.TryCreate(url, UriKind.Absolute, out var current)) return (url, null);
+                for (int hop = 0; hop <= MaxRemoteRedirects; hop++)
                 {
-                    ms.Write(chunk, 0, n);
-                    if (ms.Length > DocumentPackage.MaxPictureBytes) return (url, null);
+                    if (!IsSafeRemoteUri(current)) return (url, null);
+                    using var resp = await Http.GetAsync(current, System.Net.Http.HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
+                    int code = (int)resp.StatusCode;
+                    if (code is 301 or 302 or 303 or 307 or 308)
+                    {
+                        var loc = resp.Headers.Location;
+                        if (loc == null || hop == MaxRemoteRedirects) return (url, null);
+                        if (!Uri.TryCreate(current, loc, out var next)) return (url, null);
+                        current = next;
+                        continue;
+                    }
+                    if (!resp.IsSuccessStatusCode) return (url, null);
+                    if (resp.Content.Headers.ContentLength > DocumentPackage.MaxPictureBytes) return (url, null);
+                    using var body = await resp.Content.ReadAsStreamAsync(cts.Token).ConfigureAwait(false);
+                    using var ms = new System.IO.MemoryStream();
+                    var chunk = new byte[81920];
+                    int n;
+                    while ((n = await body.ReadAsync(chunk, cts.Token).ConfigureAwait(false)) > 0)
+                    {
+                        if (System.Threading.Interlocked.Add(ref totalDownloaded, n) > DocumentPackage.MaxPictureTotalBytes)
+                            return (url, null);
+                        ms.Write(chunk, 0, n);
+                        if (ms.Length > DocumentPackage.MaxPictureBytes) return (url, null);
+                    }
+                    return (url, ms.ToArray());
                 }
-                return (url, ms.ToArray());
+                return (url, null);
             }
             catch (Exception ex) { RichEditorDiagnostics.Report(ex); return (url, null); }
         }
@@ -242,10 +310,47 @@ public static class HtmlDocumentFormatter
         return result;
     }
 
+    // The text style a block element gives everything inside it: a <p style="color:red;font-size:14pt">, an <li> or an
+    // <h1> passes its run formatting down (upstream #116). Background is not here: on a block element it is the
+    // paragraph's (ApplyBlockLeafFormat), not its runs'.
+    private readonly struct InheritedTextStyle
+    {
+        public FontWeight Weight { get; init; }
+        public FontStyle Style { get; init; }
+        public Color? Color { get; init; }
+        public double Size { get; init; }
+        public string? Family { get; init; }
+        public bool Underline { get; init; }
+        public bool Strike { get; init; }
+
+        public static readonly InheritedTextStyle Default = new()
+        {
+            Weight = FontWeightValues.Normal,
+            Style = FontStyle.Normal,
+            Size = 10,
+        };
+
+        public static InheritedTextStyle FromBlockLeaf(HtmlNode node, string name)
+        {
+            double size = HeadingSize(name, out var weight);
+            var style = FontStyle.Normal;
+            Color? color = null, ignoredBg = null; // background-color belongs on Paragraph.Background, not runs
+            string? family = null;
+            bool underline = false, strike = false;
+            ApplyInlineStyle(Attr(node, "style"), ref weight, ref style, ref color, ref size, ref ignoredBg, ref family, ref underline, ref strike);
+            return new InheritedTextStyle
+            {
+                Weight = weight, Style = style, Color = color, Size = size,
+                Family = family, Underline = underline, Strike = strike,
+            };
+        }
+    }
+
     // Recursively walks the DOM, emitting Paragraph/TableBlock/ImageBlock as it goes. Consecutive inline
     // siblings accumulate into a single paragraph, flushed whenever a block-level element is encountered.
-    private static void WalkBlocks(HtmlNode node, FlowDocument flow, string? linkUri = null)
+    private static void WalkBlocks(HtmlNode node, FlowDocument flow, string? linkUri = null, InheritedTextStyle? inherited = null)
     {
+        var inh = inherited ?? InheritedTextStyle.Default;
         Paragraph? current = null;
 
         // A whitespace-only #text between inline siblings is a WORD SEPARATOR, not layout padding:
@@ -274,7 +379,17 @@ public static class HtmlDocumentFormatter
                 && !string.IsNullOrEmpty(prev.Text)
                 && !prev.Text.EndsWith(" ", StringComparison.Ordinal)
                 && !prev.Text.EndsWith("\n", StringComparison.Ordinal))
-                p.Inlines.Add(new Run { Text = " " });
+                p.Inlines.Add(new Run
+                {
+                    Text = " ",
+                    FontWeight = NormalizeWeight(inh.Weight),
+                    FontStyle = inh.Style,
+                    FontSize = inh.Size,
+                    FontFamily = inh.Family,
+                    TextDecorations = MakeDecorations(inh.Underline, inh.Strike),
+                    NavigateUri = linkUri,
+                    Foreground = !string.IsNullOrEmpty(linkUri) ? Colors.Blue : inh.Color
+                });
         }
 
         foreach (var child in node.ChildNodes)
@@ -386,8 +501,13 @@ public static class HtmlDocumentFormatter
                     current.Inlines.Add(new Run
                     {
                         Text = CollapseWhitespace(t),
+                        FontWeight = NormalizeWeight(inh.Weight),
+                        FontStyle = inh.Style,
+                        FontSize = inh.Size,
+                        FontFamily = inh.Family,
+                        TextDecorations = MakeDecorations(inh.Underline, inh.Strike),
                         NavigateUri = linkUri,
-                        Foreground = hasLink ? Colors.Blue : (Color?)null
+                        Foreground = hasLink ? Colors.Blue : inh.Color
                     });
                 }
                 else if (current is { Inlines.Count: > 0 })
@@ -416,19 +536,42 @@ public static class HtmlDocumentFormatter
                 if (BlockLeaf.Contains(name) && !HasBlockChild(child))
                 {
                     int at = flow.Blocks.Count;
-                    WalkBlocks(child, flow, childLink);
+                    WalkBlocks(child, flow, childLink, InheritedTextStyle.FromBlockLeaf(child, name));
                     for (int i = at; i < flow.Blocks.Count; i++)
                         if (flow.Blocks[i] is Paragraph made) ApplyBlockLeafFormat(child, name, made);
                 }
-                else WalkBlocks(child, flow, childLink);
+                else
+                {
+                    // An inline wrapper (a <span>/<b>/<a> inside a media-holding <h1>) adds its own formatting to the
+                    // inherited style, so what it holds does not fall back to unstyled 10pt (upstream #117).
+                    InheritedTextStyle? childInh = null;
+                    if (!BlockOrMedia.Contains(name))
+                    {
+                        var cw = inh.Weight; var cs = inh.Style; var cc = inh.Color;
+                        double sz = inh.Size; Color? ignoredBg = null; var cfam = inh.Family;
+                        bool cunder = inh.Underline, cstrike = inh.Strike;
+                        if (name is "b" or "strong") cw = FontWeightValues.Bold;
+                        else if (name is "i" or "em") cs = FontStyle.Italic;
+                        else if (name == "u") cunder = true;
+                        else if (name is "s" or "strike" or "del") cstrike = true;
+                        ApplyInlineStyle(Attr(child, "style"), ref cw, ref cs, ref cc, ref sz, ref ignoredBg, ref cfam, ref cunder, ref cstrike);
+                        childInh = new InheritedTextStyle
+                        {
+                            Weight = cw, Style = cs, Color = cc, Size = sz,
+                            Family = cfam, Underline = cunder, Strike = cstrike,
+                        };
+                    }
+                    WalkBlocks(child, flow, childLink, childInh);
+                }
             }
             else if (BlockLeaf.Contains(name))
             {
                 Flush();
                 var p = new Paragraph();
                 ApplyBlockLeafFormat(child, name, p);
-                double size = HeadingSize(name, out var headingWeight);
-                ParseInlines(child, p, headingWeight, FontStyle.Normal, null, childLink, size, hasLink,
+                var leafStyle = InheritedTextStyle.FromBlockLeaf(child, name);
+                ParseInlines(child, p, leafStyle.Weight, leafStyle.Style, leafStyle.Color, childLink, leafStyle.Size, hasLink,
+                    background: null, family: leafStyle.Family, underline: leafStyle.Underline, strike: leafStyle.Strike,
                     pre: name == "pre"); // <pre> keeps its whitespace/newlines verbatim
                 // Empty elements are dropped — foreign HTML uses them for spacing — unless this export
                 // marked one as a blank line the author actually typed (see data-are-empty).
@@ -451,7 +594,9 @@ public static class HtmlDocumentFormatter
                 // The node itself (not just its children) goes through the inline path, so a bare
                 // formatted element with no block wrapper keeps its own tag/style formatting.
                 // Parent link context is passed; the node's own <a>/style is read inside.
-                ParseInlineNode(child, current, uri: linkUri, inLink: !string.IsNullOrEmpty(linkUri));
+                ParseInlineNode(child, current, inh.Weight, inh.Style, inh.Color, uri: linkUri, baseSize: inh.Size,
+                    inLink: !string.IsNullOrEmpty(linkUri), background: null, family: inh.Family,
+                    underline: inh.Underline, strike: inh.Strike);
                 if (afterSpace > before && current.Inlines.Count == afterSpace)
                     current.Inlines.RemoveAt(afterSpace - 1);
             }
@@ -500,6 +645,7 @@ public static class HtmlDocumentFormatter
             // could not see it because the loss is IDEMPOTENT (cycle 2 loses exactly what cycle 1 did).
             // `name` is passed as "li" so the heading-from-tag rule does not disturb data-are-h above.
             ApplyBlockLeafFormat(child, "li", p);
+            var liStyle = InheritedTextStyle.FromBlockLeaf(child, "li");
             // Our own inline table on the item's line: the inline reader knows no tables and flattened it to its cells' text —
             // structure, other cells and their links gone (the port's fuzz, seed 1488, 2026-11-01). The item is read the way
             // a <p> holding one is (WalkBlocks), its sublists left to the loop below, and what that made lands in this item.
@@ -509,11 +655,13 @@ public static class HtmlDocumentFormatter
                 foreach (var sub in item.ChildNodes.Where(n => n.Name.Equals("ul", StringComparison.OrdinalIgnoreCase) || n.Name.Equals("ol", StringComparison.OrdinalIgnoreCase)).ToList())
                     sub.Remove();
                 var walked = new FlowDocument();
-                WalkBlocks(item, walked, linkUri);
+                WalkBlocks(item, walked, linkUri, liStyle);
                 foreach (var made in walked.Blocks.OfType<Paragraph>())
                     foreach (var inl in made.Inlines) { inl.Parent = p; p.Inlines.Add(inl); }
             }
-            else ParseInlines(child, p, uri: linkUri, inLink: !string.IsNullOrEmpty(linkUri));
+            else ParseInlines(child, p, liStyle.Weight, liStyle.Style, liStyle.Color, uri: linkUri, baseSize: liStyle.Size,
+                inLink: !string.IsNullOrEmpty(linkUri), background: null, family: liStyle.Family,
+                underline: liStyle.Underline, strike: liStyle.Strike);
             // An empty item is dropped like any empty element — unless our export marked it as a blank item
             // the author made (data-are-empty, as for paragraphs), and then its <br> is rendering, not content.
             // Dropped regardless, a blank numbered item vanished on the first round trip, and the items either
@@ -554,8 +702,11 @@ public static class HtmlDocumentFormatter
     private static readonly System.Text.RegularExpressions.Regex RxTextAlign = new("text-align\\s*:\\s*(left|center|right|justify)");
     private static readonly System.Text.RegularExpressions.Regex RxCssSpace = new("[ \t\r\n\f\v]+");
     private static readonly System.Text.RegularExpressions.Regex RxFontWeight = new(@"(?<![\w-])font-weight\s*:\s*([^;]+)");
-    private static readonly System.Text.RegularExpressions.Regex RxUnderline = new("text-decoration[^;]*underline");
-    private static readonly System.Text.RegularExpressions.Regex RxLineThrough = new("text-decoration[^;]*line-through");
+    // Anchored at a declaration start ("--x-text-decoration:underline" or a font name holding the words is not one), with
+    // a match timeout: these scan untrusted style text (upstream #117).
+    private static readonly TimeSpan CssRegexTimeout = TimeSpan.FromMilliseconds(100);
+    private static readonly System.Text.RegularExpressions.Regex RxUnderline = new("(?:^|;)\\s*text-decoration[^;]*underline", System.Text.RegularExpressions.RegexOptions.None, CssRegexTimeout);
+    private static readonly System.Text.RegularExpressions.Regex RxLineThrough = new("(?:^|;)\\s*text-decoration[^;]*line-through", System.Text.RegularExpressions.RegexOptions.None, CssRegexTimeout);
     // Colour and highlight are read at the start of a declaration only: matched anywhere, a `color:` inside a font family's
     // quoted name was the text colour (2026-11-08, upstream same day).
     private static readonly System.Text.RegularExpressions.Regex RxColor = new("(?:^|;)\\s*color\\s*:\\s*([^;]+)");
@@ -679,11 +830,13 @@ public static class HtmlDocumentFormatter
             .Where(tr => tr.Ancestors("table").FirstOrDefault() == node)
             .ToList();
         if (rows.Count == 0) return null;
-        int R = rows.Count;
+        // Rows are bounded like columns (TableBlock.ImportRows): rows x columns stays within the import cap (upstream #115).
+        int R = TableBlock.ImportRows(rows.Count);
+        if (R == 0) return null;
 
-        var cellNodes = new List<List<HtmlNode>>();
-        foreach (var tr in rows)
-            cellNodes.Add(tr.ChildNodes.Where(n => n.Name == "td" || n.Name == "th").ToList());
+        var cellNodes = new List<List<HtmlNode>>(R);
+        for (int i = 0; i < R; i++)
+            cellNodes.Add(rows[i].ChildNodes.Where(n => n.Name == "td" || n.Name == "th").ToList());
 
         var occupied = new List<List<bool>>();
         for (int i = 0; i < R; i++) occupied.Add(new List<bool>());
@@ -703,6 +856,8 @@ public static class HtmlDocumentFormatter
                 if (col >= MaxTableColumns) break;
                 Ensure(occupied[r], col);
                 while (col < occupied[r].Count && occupied[r][col]) col++;
+                // Skipping cells a rowspan above already covers can carry the column past the cap too (upstream #117).
+                if (col >= MaxTableColumns) break;
                 // Both spans are attacker-controlled (any pasted web page is foreign input) and the
                 // occupancy grid is sized from them, so both need a ceiling. rowspan is naturally bounded
                 // by the rows that actually exist; colspan had none, so a single colspan="100000000" grew
@@ -751,6 +906,8 @@ public static class HtmlDocumentFormatter
                 foreach (var b in cellFlow.Blocks) cell.Blocks.Add(b);
                 if (cell.Blocks.Count == 0) cell.Blocks.Add(new Paragraph { Inlines = { new Run { Text = "" } } });
             }
+        // Repair overlapping colspan/rowspan declarations in malformed foreign HTML (upstream #116).
+        tb.EnsureSpanConsistency();
         return tb;
     }
 
@@ -773,12 +930,14 @@ public static class HtmlDocumentFormatter
         try
         {
             byte[]? bytes = null;
-            if (src.StartsWith("data:image"))
+            if (src.StartsWith("data:image", StringComparison.OrdinalIgnoreCase))
             {
+                // Bounded like every other picture source: a pasted page chooses the URI (upstream #115).
                 var comma = src.IndexOf(',');
-                if (comma >= 0) bytes = System.Convert.FromBase64String(src.Substring(comma + 1));
+                if (comma >= 0 && (long)(src.Length - comma - 1) <= (long)DocumentPackage.MaxPictureBytes * 4 / 3 + 4)
+                    bytes = System.Convert.FromBase64String(src.Substring(comma + 1));
             }
-            else if (src.StartsWith("http"))
+            else if (IsHttpUrl(src))
             {
                 if (_blockRemoteImages) return (null, 0, 0, null);
                 // Remote images are fetched ONLY by the async entry point, which downloads them up front
@@ -790,7 +949,7 @@ public static class HtmlDocumentFormatter
                 _prefetchedRemoteImages.TryGetValue(src, out bytes);
                 if (bytes == null) return (null, 0, 0, null);
             }
-            else if (src.StartsWith("file:") || src.StartsWith("ms-clipboard-file:", StringComparison.OrdinalIgnoreCase))
+            else if (src.StartsWith("file:", StringComparison.OrdinalIgnoreCase) || src.StartsWith("ms-clipboard-file:", StringComparison.OrdinalIgnoreCase))
             {
                 // HtmlFormatHelper.GetStaticFragment (the CF_HTML fragment extractor the paste path
                 // uses) REWRITES file:/// references to the ms-clipboard-file: scheme — treat it as
@@ -810,7 +969,8 @@ public static class HtmlDocumentFormatter
                 // Anything outside the temp directory (a hostile page referencing user files) stays blocked,
                 // and so does temp itself for a caller that did not ask for the exemption.
                 if (_blockLocalFileImages && !(_allowTempFileImages && IsTempPath(path))) return (null, 0, 0, null);
-                if (System.IO.File.Exists(path)) bytes = System.IO.File.ReadAllBytes(path);
+                var fi = new System.IO.FileInfo(path);
+                if (fi.Exists && fi.Length <= DocumentPackage.MaxPictureBytes) bytes = System.IO.File.ReadAllBytes(path);
             }
             if (bytes == null) return (null, 0, 0, null);
             var (natW, natH) = ImageInfo.GetPixelSize(bytes);
@@ -823,17 +983,10 @@ public static class HtmlDocumentFormatter
         catch (Exception ex) { RichEditorDiagnostics.Report(ex); return (null, 0, 0, null); }
     }
 
-    // True when the path resolves under the user's temp directory (clipboard image files live there).
-    private static bool IsTempPath(string path)
-    {
-        try
-        {
-            string temp = System.IO.Path.GetFullPath(System.IO.Path.GetTempPath())
-                .TrimEnd(System.IO.Path.DirectorySeparatorChar) + System.IO.Path.DirectorySeparatorChar;
-            return System.IO.Path.GetFullPath(path).StartsWith(temp, StringComparison.OrdinalIgnoreCase);
-        }
-        catch (Exception ex) { RichEditorDiagnostics.Report(ex); return false; }
-    }
+    // Exactly http:// or https://. A bare StartsWith("http") also took "httpfoo:" and sent it down the remote path
+    // (upstream #115).
+    private static bool IsHttpUrl(string s)
+        => s.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || s.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
 
     // An attribute's value with its entities decoded. HtmlAgilityPack hands attribute text back raw (its
     // BackwardCompatibility default), so a link's `&amp;` stayed in the URL — and the writer escaped it again, growing
@@ -871,15 +1024,19 @@ public static class HtmlDocumentFormatter
     internal static string? SafeHref(string href)
     {
         var sb = new StringBuilder();
+        bool hasColon = false;
         foreach (char ch in Decode(href))
         {
             if (ch <= ' ') continue;
-            if (ch == ':') break;
+            if (ch == ':') { hasColon = true; break; }
             sb.Append(char.ToLowerInvariant(ch));
-            if (sb.Length > 16) break; // longer than any scheme below
+            if (sb.Length > 16) break; // longer than any blocked scheme below
         }
+        if (!hasColon) return href; // relative URL (e.g. "data" or "javascript/guide.html")
         string scheme = sb.ToString();
-        return scheme is "javascript" or "vbscript" or "data" ? null : href;
+        // Script/executable schemes are dropped on read; file: links stay as data (OpenUrl never launches them).
+        return scheme is "javascript" or "vbscript" or "data" or "ms-msdt"
+            or "jscript" or "livescript" or "mhtml" or "shell" ? null : href;
     }
 
     // double.TryParse takes "Infinity", "NaN" and 1e400 (and so a 400-digit number), and JSON cannot write any of them:
@@ -889,6 +1046,139 @@ public static class HtmlDocumentFormatter
     private static bool TryFinite(string? s, out double v)
         => TryFinite(s, System.Globalization.NumberStyles.Float | System.Globalization.NumberStyles.AllowThousands, out v);
     private static bool TryFinite(double d, out double v) { v = d; return double.IsFinite(d); }
+
+    internal static bool IsSafeRemoteUri(Uri uri)
+    {
+        if (uri == null || !uri.IsAbsoluteUri) return false;
+        if (!uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase)
+            && !uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (!string.IsNullOrEmpty(uri.UserInfo)) return false;
+        string host = uri.DnsSafeHost;
+        if (string.IsNullOrWhiteSpace(host)) return false;
+        // Reject IPv6 zone IDs (e.g. [::1%251]): on .NET 10 ScopeId != 0 makes IsLoopback return false.
+        if (host.IndexOf('%') >= 0) return false;
+        string trimmed = host.TrimEnd('.');
+        if (string.IsNullOrWhiteSpace(trimmed)) return false;
+        if (trimmed.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+            || trimmed.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase)
+            || trimmed.EndsWith(".local", StringComparison.OrdinalIgnoreCase)
+            || trimmed.EndsWith(".internal", StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (System.Net.IPAddress.TryParse(trimmed, out var ip))
+            return !IsPrivateOrRestrictedAddress(ip);
+        return true;
+    }
+
+    internal static bool IsPrivateOrRestrictedAddress(System.Net.IPAddress ip)
+    {
+        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 && ip.ScopeId != 0)
+            return true; // reject any scoped / zone-ID IPv6 address
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (System.Net.IPAddress.IsLoopback(ip)
+            || ip.Equals(System.Net.IPAddress.Any)
+            || ip.Equals(System.Net.IPAddress.None)
+            || ip.Equals(System.Net.IPAddress.IPv6Any)
+            || ip.Equals(System.Net.IPAddress.IPv6None))
+            return true;
+        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+        {
+            var b = ip.GetAddressBytes();
+            return b[0] == 0                                          // 0.0.0.0/8
+                || b[0] == 10                                         // 10.0.0.0/8
+                || (b[0] == 100 && b[1] >= 64 && b[1] <= 127)         // 100.64.0.0/10 CGNAT
+                || b[0] == 127                                        // 127.0.0.0/8 loopback
+                || (b[0] == 169 && b[1] == 254)                       // 169.254.0.0/16 link-local / cloud metadata
+                || (b[0] == 172 && b[1] >= 16 && b[1] <= 31)          // 172.16.0.0/12
+                || (b[0] == 192 && b[1] == 0 && b[2] == 0)            // 192.0.0.0/24
+                || (b[0] == 192 && b[1] == 168)                       // 192.168.0.0/16
+                || (b[0] == 198 && (b[1] == 18 || b[1] == 19))        // 198.18.0.0/15 benchmark
+                || b[0] >= 224;                                       // multicast & reserved
+        }
+        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
+        {
+            if (ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast || ip.IsIPv6UniqueLocal)
+                return true;
+            var b = ip.GetAddressBytes();
+            if ((b[0] & 0xFE) == 0xFC) return true; // fc00::/7 ULA
+            if (b[0] == 0xFE && (b[1] & 0xC0) == 0x80) return true; // fe80::/10 link-local
+            if (b[0] == 0xFF) return true; // ff00::/8 multicast
+            // IPv4-compatible ::/96 (includes ::, ::1, ::127.0.0.1, ::10.0.0.1)
+            bool first12Zero = true;
+            for (int i = 0; i < 12; i++) if (b[i] != 0) { first12Zero = false; break; }
+            if (first12Zero) return true;
+            // IPv4-translated ::ffff:0:0:0/96
+            if (b[0] == 0 && b[1] == 0 && b[2] == 0 && b[3] == 0 && b[4] == 0 && b[5] == 0
+                && b[6] == 0 && b[7] == 0 && b[8] == 0xFF && b[9] == 0xFF && b[10] == 0 && b[11] == 0)
+                return true;
+            // NAT64 64:ff9b::/96 and 64:ff9b:1::/48
+            if (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xFF && b[3] == 0x9B) return true;
+            // Discard-Only 100::/64
+            if (b[0] == 0x01 && b[1] == 0x00 && b[2] == 0 && b[3] == 0 && b[4] == 0 && b[5] == 0 && b[6] == 0 && b[7] == 0)
+                return true;
+            // 6to4 2002::/16 and Teredo 2001::/32
+            if (b[0] == 0x20 && b[1] == 0x02) return true;
+            if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x00 && b[3] == 0x00) return true;
+        }
+        return false;
+    }
+
+    // Canonicalizes a path component-by-component, resolving symlinks/junctions at every existing segment
+    // (up to 32 hops). Handles macOS /var -> /private/var, symlinked %TEMP%, and Unix multi-hop symlinks.
+    private static string? ResolveCanonicalPath(string path)
+    {
+        string full = System.IO.Path.GetFullPath(path);
+        for (int hops = 0; hops < 32; hops++)
+        {
+            string? root = System.IO.Path.GetPathRoot(full);
+            if (string.IsNullOrEmpty(root)) return full;
+            string rel = full.Substring(root.Length);
+            var parts = rel.Split(new[] { System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar },
+                StringSplitOptions.RemoveEmptyEntries);
+            string cur = root;
+            bool restarted = false;
+            for (int i = 0; i < parts.Length; i++)
+            {
+                cur = System.IO.Path.Combine(cur, parts[i]);
+                bool isLast = i == parts.Length - 1;
+                System.IO.FileSystemInfo? info = System.IO.Directory.Exists(cur)
+                    ? new System.IO.DirectoryInfo(cur)
+                    : (isLast && System.IO.File.Exists(cur) ? new System.IO.FileInfo(cur) : null);
+                if (info == null) continue;
+                if (info.Attributes.HasFlag(System.IO.FileAttributes.ReparsePoint) || info.LinkTarget != null)
+                {
+                    var target = info.ResolveLinkTarget(returnFinalTarget: true);
+                    if (target == null) return null; // unreadable or broken reparse point -> fail closed
+                    string resolved = System.IO.Path.GetFullPath(target.FullName);
+                    for (int j = i + 1; j < parts.Length; j++)
+                        resolved = System.IO.Path.Combine(resolved, parts[j]);
+                    if (string.Equals(resolved, full, StringComparison.Ordinal))
+                        return full;
+                    full = resolved;
+                    restarted = true;
+                    break;
+                }
+            }
+            if (!restarted) return full;
+        }
+        return null; // symlink loop
+    }
+
+    internal static bool IsTempPath(string path)
+    {
+        try
+        {
+            string? canonicalTemp = ResolveCanonicalPath(System.IO.Path.GetTempPath());
+            string? canonicalPath = ResolveCanonicalPath(path);
+            if (string.IsNullOrEmpty(canonicalTemp) || string.IsNullOrEmpty(canonicalPath)) return false;
+            string tempPrefix = canonicalTemp.TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar)
+                + System.IO.Path.DirectorySeparatorChar;
+            var cmp = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+                ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            return canonicalPath.StartsWith(tempPrefix, cmp);
+        }
+        catch (Exception ex) { RichEditorDiagnostics.Report(ex); return false; }
+    }
 
     private static double ReadPx(HtmlNode node, string attr, string cssProp)
     {
@@ -911,10 +1201,10 @@ public static class HtmlDocumentFormatter
         return double.NaN;
     }
 
-    private static void ParseInlines(HtmlNode node, Paragraph p, FontWeight weight = default, FontStyle style = FontStyle.Normal, Color? color = null, string? uri = null, double baseSize = 10, bool inLink = false, Color? background = null, string? family = null, bool underline = false, bool strike = false, bool pre = false, bool ownColor = false)
+    private static void ParseInlines(HtmlNode node, Paragraph p, FontWeight weight = default, FontStyle style = FontStyle.Normal, Color? color = null, string? uri = null, double baseSize = 10, bool inLink = false, Color? background = null, string? family = null, bool underline = false, bool strike = false, bool pre = false, bool ownColor = false, string? tag = null)
     {
         foreach (var child in node.ChildNodes)
-            ParseInlineNode(child, p, weight, style, color, uri, baseSize, inLink, background, family, underline, strike, pre, ownColor);
+            ParseInlineNode(child, p, weight, style, color, uri, baseSize, inLink, background, family, underline, strike, pre, ownColor, tag);
     }
 
     // Parses ONE node as inline content, applying the node's OWN tag/style formatting before descending
@@ -925,7 +1215,7 @@ public static class HtmlDocumentFormatter
     // `ownColor` is set once a `data-are-fg` span has been entered: the colour in scope is the document's
     // own, so the link-blue rule below must leave it alone. It is INHERITED rather than re-read per node,
     // because the marker sits on the span while the text it colours is a child of that span.
-    private static void ParseInlineNode(HtmlNode child, Paragraph p, FontWeight weight = default, FontStyle style = FontStyle.Normal, Color? color = null, string? uri = null, double baseSize = 10, bool inLink = false, Color? background = null, string? family = null, bool underline = false, bool strike = false, bool pre = false, bool ownColor = false)
+    private static void ParseInlineNode(HtmlNode child, Paragraph p, FontWeight weight = default, FontStyle style = FontStyle.Normal, Color? color = null, string? uri = null, double baseSize = 10, bool inLink = false, Color? background = null, string? family = null, bool underline = false, bool strike = false, bool pre = false, bool ownColor = false, string? tag = null)
     {
         {
             var cw = weight;
@@ -937,6 +1227,7 @@ public static class HtmlDocumentFormatter
             var cfam = family;
             bool cunder = underline;
             bool cstrike = strike;
+            var ctag = tag;
 
             string name = child.Name.ToLowerInvariant();
 
@@ -953,14 +1244,20 @@ public static class HtmlDocumentFormatter
             // h1..h6 (h4..h6 were missing here, so a heading inside a paragraph lost its bold and size).
             if (name.Length == 2 && name[0] == 'h' && name[1] is >= '1' and <= '6') { sz = HeadingSize(name, out var hw); cw = hw; }
 
-            bool childInLink = inLink || name == "a";
             if (name == "a")
             {
                 var href = Attr(child, "href");
                 if (!string.IsNullOrEmpty(href)) cu = SafeHref(href);
             }
+            // Only an anchor that kept its address is a link: a dropped script link (SafeHref null) painted its text
+            // link-blue with nothing to open (upstream #115).
+            bool childInLink = inLink || (name == "a" && cu != null);
 
             bool childOwnColor = ownColor || Attr(child, "data-are-fg") == "1";
+            // The host's own run tag (Run.Tag): read back when a host's HTML carries it, never written by ToHtml
+            // (upstream #114/#119).
+            var attrTag = Attr(child, "data-are-tag");
+            if (!string.IsNullOrEmpty(attrTag)) ctag = attrTag;
 
             ApplyInlineStyle(Attr(child, "style"), ref cw, ref cs, ref cc, ref sz, ref cbg, ref cfam, ref cunder, ref cstrike);
 
@@ -978,17 +1275,20 @@ public static class HtmlDocumentFormatter
                     // Preformatted: whitespace and newlines are content (code blocks); default to a
                     // monospace face when nothing more specific was inherited.
                     if (text.Length > 0)
-                        p.Inlines.Add(new Run { Text = text.Replace("\r\n", "\n").Replace('\r', '\n'), FontWeight = NormalizeWeight(cw), FontStyle = cs, Foreground = cc, FontSize = sz, NavigateUri = cu, Background = cbg, FontFamily = cfam ?? "Consolas", TextDecorations = MakeDecorations(cunder, cstrike) });
+                        p.Inlines.Add(new Run { Text = text.Replace("\r\n", "\n").Replace('\r', '\n'), FontWeight = NormalizeWeight(cw), FontStyle = cs, Foreground = cc, FontSize = sz, NavigateUri = cu, Background = cbg, FontFamily = cfam ?? "Consolas", TextDecorations = MakeDecorations(cunder, cstrike), Tag = ctag });
                     return;
                 }
                 if (IsCollapsibleWhitespace(text))
                 {
+                    // The separating space carries the enclosing inline formatting (background, link, font, tag, ...):
+                    // a plain space cut <span style="background-color:..."><b>a</b> <i>b</i></span> in two
+                    // (upstream issue #114).
                     if (p.Inlines.Count > 0 && p.Inlines[^1] is Run last && last.Text != null &&
                         !last.Text.EndsWith(" ") && !last.Text.EndsWith("\n"))
-                        p.Inlines.Add(new Run { Text = " " });
+                        p.Inlines.Add(new Run { Text = " ", FontWeight = NormalizeWeight(cw), FontStyle = cs, Foreground = cc, FontSize = sz, NavigateUri = cu, Background = cbg, FontFamily = cfam, TextDecorations = MakeDecorations(cunder, cstrike), Tag = ctag });
                     return;
                 }
-                p.Inlines.Add(new Run { Text = CollapseWhitespace(text), FontWeight = NormalizeWeight(cw), FontStyle = cs, Foreground = cc, FontSize = sz, NavigateUri = cu, Background = cbg, FontFamily = cfam, TextDecorations = MakeDecorations(cunder, cstrike) });
+                p.Inlines.Add(new Run { Text = CollapseWhitespace(text), FontWeight = NormalizeWeight(cw), FontStyle = cs, Foreground = cc, FontSize = sz, NavigateUri = cu, Background = cbg, FontFamily = cfam, TextDecorations = MakeDecorations(cunder, cstrike), Tag = ctag });
             }
             else if (name == "img")
             {
@@ -1002,7 +1302,7 @@ public static class HtmlDocumentFormatter
             }
             else
             {
-                ParseInlines(child, p, cw, cs, cc, cu, sz, childInLink, cbg, cfam, cunder, cstrike, pre, childOwnColor);
+                ParseInlines(child, p, cw, cs, cc, cu, sz, childInLink, cbg, cfam, cunder, cstrike, pre, childOwnColor, ctag);
             }
         }
     }
@@ -1062,11 +1362,12 @@ public static class HtmlDocumentFormatter
             if (!string.IsNullOrEmpty(fam)) family = fam;
         }
 
-        // Accept px and pt; the model stores pt, so pt passes through and px converts px->pt (횞0.75).
+        // Accept px and pt; the model stores pt, so pt passes through and px converts px->pt (×0.75).
         // em/rem/% are relative (to the inherited size, the 10pt body for rem): read as px, 1.2em came out at 0.9pt.
         var fm = RxFontSize.Match(s);
-        if (fm.Success && double.TryParse(fm.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture, out double val) && val > 0)
-            size = fm.Groups[2].Value switch
+        if (fm.Success && TryFinite(fm.Groups[1].Value, out double val) && val > 0)
+        {
+            double pt = fm.Groups[2].Value switch
             {
                 "pt" => val,
                 "em" => val * (size > 0 ? size : 10),
@@ -1074,6 +1375,9 @@ public static class HtmlDocumentFormatter
                 "%" => val / 100 * (size > 0 ? size : 10),
                 _ => val * 72.0 / 96.0,
             };
+            // 1e308em overflows to infinity, which JSON cannot write (upstream #115).
+            if (TryFinite(pt, out double finitePt) && finitePt > 0) size = finitePt;
+        }
     }
 
     // Reads CSS line-height into the paragraph: "150%" or a unitless multiplier ("1.5") map to the
@@ -1290,11 +1594,15 @@ public static class HtmlDocumentFormatter
         // data-are-empty exists. margin-left is not here: it is Indent, and reading it from foreign HTML
         // is long-standing behaviour.
         string Px(double v) => v.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
-        if (p.MarginTop != 0) pStyle += $"margin-top:{Px(p.MarginTop)}px;";
-        if (p.MarginBottom != DefaultMarginBottom) pStyle += $"margin-bottom:{Px(p.MarginBottom)}px;";
-        if (p.MarginRight != 0) pStyle += $"margin-right:{Px(p.MarginRight)}px;";
-        if (p.MarginTop != 0 || p.MarginBottom != DefaultMarginBottom || p.MarginRight != 0)
-            extraAttr += $" data-are-m=\"{Px(p.MarginTop)},{Px(p.MarginBottom)},{Px(p.MarginRight)}\"";
+        // A host's model need not be finite; "NaN"/"Infinity" in the markup is CSS nobody reads (upstream #117).
+        double mt = double.IsFinite(p.MarginTop) ? p.MarginTop : 0;
+        double mb = double.IsFinite(p.MarginBottom) ? p.MarginBottom : DefaultMarginBottom;
+        double mr = double.IsFinite(p.MarginRight) ? p.MarginRight : 0;
+        if (mt != 0) pStyle += $"margin-top:{Px(mt)}px;";
+        if (mb != DefaultMarginBottom) pStyle += $"margin-bottom:{Px(mb)}px;";
+        if (mr != 0) pStyle += $"margin-right:{Px(mr)}px;";
+        if (mt != 0 || mb != DefaultMarginBottom || mr != 0)
+            extraAttr += $" data-are-m=\"{Px(mt)},{Px(mb)},{Px(mr)}\"";
         // An empty paragraph is a blank LINE the author put there. The importer drops elements
         // that produce no inline, and it has to: foreign HTML is full of empty <p>/<div> used for
         // spacing, and keeping those adds a blank line to every web paste. The marker separates
@@ -1487,7 +1795,13 @@ public static class HtmlDocumentFormatter
         t = t.Replace("\n", "<br/>");
 
         var styles = new List<string>();
-        if (!string.IsNullOrEmpty(r.FontFamily)) styles.Add($"font-family:'{AttrEscape(r.FontFamily).Replace("'", "").Replace(";", "")}'");
+        // Strip what would break the CSS string or declaration BEFORE AttrEscape, so the entities it emits (&amp;,
+        // &quot;) keep their ';' - stripping after cut "&amp;" to "&amp" (upstream #115).
+        if (!string.IsNullOrEmpty(r.FontFamily))
+        {
+            string cleanFam = SanitizeCssFontFamily(r.FontFamily);
+            if (!string.IsNullOrEmpty(cleanFam)) styles.Add($"font-family:'{AttrEscape(cleanFam)}'");
+        }
         // A size goes out when it differs from what the reader assumes for this element: the body default,
         // or inside <h1>..<h6> the heading's size, which the reader gives everything in it. 10pt in a
         // heading used to be dropped as "the default" and came back at the heading's size.
@@ -1588,6 +1902,14 @@ public static class HtmlDocumentFormatter
         return s[..j] + string.Concat(Enumerable.Repeat("&nbsp;", s.Length - j));
     }
 
+    private static string SanitizeCssFontFamily(string family)
+    {
+        var sb = new StringBuilder(family.Length);
+        foreach (char ch in family)
+            if (ch >= ' ' && ch != '\'' && ch != ';' && ch != '\\') sb.Append(ch);
+        return sb.ToString();
+    }
+
     // Text content: & < > " as entities, everything past ASCII as a numeric reference by CODE POINT. HtmlEntity.Entitize
     // numbers UTF-16 units, so an emoji went out as two surrogate references (&#55357;&#56832;), which every HTML reader
     // but ours turns into two U+FFFD.
@@ -1638,8 +1960,8 @@ public static class HtmlDocumentFormatter
         sb.Append("<img src=\"data:").Append(m).Append(";base64,");
         AppendBase64(sb, data);
         sb.Append('"');
-        if (!double.IsNaN(w) && w > 0) sb.Append(" width=\"").Append((int)w).Append('"');
-        if (!double.IsNaN(h) && h > 0) sb.Append(" height=\"").Append((int)h).Append('"');
+        if (double.IsFinite(w) && w > 0) sb.Append(" width=\"").Append((int)Math.Min(w, int.MaxValue)).Append('"');
+        if (double.IsFinite(h) && h > 0) sb.Append(" height=\"").Append((int)Math.Min(h, int.MaxValue)).Append('"');
         if (!string.IsNullOrEmpty(alt)) sb.Append(" alt=\"").Append(AttrEscape(alt)).Append('"');
         if (opensParagraph) sb.Append(" data-are-opens=\"1\"");
         // Ours: which the picture was. The reader otherwise decides by size (under 64 px = inline), so an inline

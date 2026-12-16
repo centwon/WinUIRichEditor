@@ -1,1 +1,12 @@
 ﻿#nullable enable
+WinUIRichEditor.Documents.Run.Tag.get -> string?
+WinUIRichEditor.Documents.Run.Tag.set -> void
+WinUIRichEditor.Controls.HyperlinkClickedEventArgs
+WinUIRichEditor.Controls.HyperlinkClickedEventArgs.Handled.get -> bool
+WinUIRichEditor.Controls.HyperlinkClickedEventArgs.Handled.set -> void
+WinUIRichEditor.Controls.HyperlinkClickedEventArgs.HyperlinkClickedEventArgs(string! uri) -> void
+WinUIRichEditor.Controls.HyperlinkClickedEventArgs.Uri.get -> string!
+WinUIRichEditor.Controls.RichEditor.DeleteSelection() -> void
+WinUIRichEditor.Controls.RichEditor.HyperlinkClicked -> System.EventHandler<WinUIRichEditor.Controls.HyperlinkClickedEventArgs!>?
+WinUIRichEditor.Controls.RichEditor.SelectAll() -> void
+WinUIRichEditor.Controls.RichEditor.SetRunTag(string? tag) -> void

@@ -129,8 +129,8 @@ public class ControlPointerSequenceTests
 
     // The editor is at zoom 1 in Continuous mode, so view coordinates ARE document coordinates here — the
     // cores still run ViewToDoc, which ControlZoomTests covers at 200/300 %.
-    private static RichEditor.PointerStep Step(Point at, FakeCapture cap, bool ctrl = false, bool shift = false, bool right = false)
-        => new(at, right, ctrl, shift, cap);
+    private static RichEditor.PointerStep Step(Point at, FakeCapture cap, bool ctrl = false, bool shift = false, bool right = false, bool alt = false)
+        => new(at, right, ctrl, shift, cap, alt);
 
     private static Point CaretPoint(RichEditor ed) => DocPointOf(ed, Field(ed, "_caret")!);
 
@@ -573,6 +573,58 @@ public class ControlPointerSequenceTests
                 Assert.Equal(new[] { "https://example.com/", "https://example.com/" }, launched);
             }
             finally { ed.LaunchOverride = null; }
+        });
+    }
+
+    // Upstream #115 (issue #114): Alt+click puts the caret inside a link's text to edit it, Shift+click extends the
+    // selection over it — neither opens it. And a host's HyperlinkClicked sees the click, and can keep it.
+    [Fact]
+    public void AltOrShiftClickOnALink_PlacesTheCaret_AndAHandledClickIsTheHostsAlone()
+    {
+        Hosted(ed =>
+        {
+            var launched = new List<string>();
+            ed.LaunchOverride = u => { launched.Add(u.ToString()); return Task.CompletedTask; };
+            var clicked = new List<string>();
+            EventHandler<HyperlinkClickedEventArgs> handler = (_, e) => { clicked.Add(e.Uri); e.Handled = true; };
+            try
+            {
+                var p = new Paragraph { Inlines = { new Run { Text = "before " }, new Run { Text = "example", NavigateUri = "https://example.com/" } } };
+                Load(ed, p, Para("after"));
+                var para = ed.Document!.Blocks.OfType<Paragraph>().First();
+                var onLink = DocPointOf(ed, new TextPointer(para, 9));
+                onLink = new Point(onLink.X + 1, onLink.Y + 2); // inside "a" of "example", not on a caret boundary
+                var cap = new FakeCapture(ed);
+                Assert.NotNull(Call(ed, "LinkRunAtPoint", onLink));
+
+                ed.PointerPressedCore(Step(onLink, cap, alt: true));
+                ed.PointerReleasedCore(Step(onLink, cap, alt: true));
+                Assert.Empty(launched);
+                var caret = (TextPointer)Field(ed, "_caret")!;
+                Assert.Same(para, caret.Paragraph);
+                Assert.Equal(9, caret.Offset);
+
+                NoRepeat(ed);
+                ed.PointerPressedCore(Step(DocPointOf(ed, new TextPointer(para, 2)), cap));
+                ed.PointerReleasedCore(Step(DocPointOf(ed, new TextPointer(para, 2)), cap));
+                NoRepeat(ed);
+                ed.PointerPressedCore(Step(onLink, cap, shift: true));
+                ed.PointerReleasedCore(Step(onLink, cap, shift: true));
+                Assert.Empty(launched);
+                Assert.True(ed.HasSelection);
+
+                ed.HyperlinkClicked += handler;
+                NoRepeat(ed); // a plain click away first: a press inside the selection would arm a text drag instead
+                ed.PointerPressedCore(Step(DocPointOf(ed, new TextPointer(para, 2)), cap));
+                ed.PointerReleasedCore(Step(DocPointOf(ed, new TextPointer(para, 2)), cap));
+                NoRepeat(ed);
+                Assert.False(ed.HasSelection);
+                ed.PointerPressedCore(Step(onLink, cap));
+                ed.PointerReleasedCore(Step(onLink, cap));
+                Assert.Equal(new[] { "https://example.com/" }, clicked);
+                Assert.Empty(launched); // handled: the host's alone
+            }
+            finally { ed.LaunchOverride = null; ed.HyperlinkClicked -= handler; }
         });
     }
 

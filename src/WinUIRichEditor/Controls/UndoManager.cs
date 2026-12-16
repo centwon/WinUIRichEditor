@@ -69,8 +69,10 @@ internal class UndoManager
         _undoStack.Push(state);
         // The snapshot was just cloned from the live document, so its pictures ARE the live ones. A picture
         // the coming edit removes is charged from the next checkpoint on — one step late, never missed.
-        Trim(_undoStack, state.Images);
+        // Redo goes first: the budget below counts both stacks, and a redo history this push discards is no reason to
+        // drop undo steps.
         _redoStack.Clear();
+        Trim(_undoStack, _redoStack, state.Images);
     }
 
     public UndoState? Undo(FlowDocument currentDoc, TextPointer currentCaret)
@@ -81,7 +83,7 @@ internal class UndoManager
         var restored = _undoStack.Pop();
         // The restored snapshot is the live document from here on. Only the stack that grew is trimmed: the
         // other one just shrank, and it is trimmed again, against the live document then, whenever it grows.
-        Trim(_redoStack, restored.Images);
+        Trim(_redoStack, _undoStack, restored.Images);
         return restored;
     }
 
@@ -91,7 +93,7 @@ internal class UndoManager
         int caretGlobal = GetGlobalIndex(currentDoc, currentCaret);
         _undoStack.Push(Snapshot(currentDoc, caretGlobal, currentCaret.Offset));
         var restored = _redoStack.Pop();
-        Trim(_undoStack, restored.Images);
+        Trim(_undoStack, _redoStack, restored.Images);
         return restored;
     }
 
@@ -112,14 +114,23 @@ internal class UndoManager
     // measured 2026-09-16 (MemBaseline images mode), 18 photos inserted and deleted by editing left 67 MB of
     // JPEG bytes in a history charged well under its 64 MB budget. Arrays are compared by reference, which
     // can only overcharge (two equal pictures loaded separately), never let bytes through uncounted.
-    private void Trim(Stack<UndoState> stack, byte[][] liveImages)
+    //
+    // The OTHER stack is charged first, so undo and redo together stay within the budget: each used to be measured on
+    // its own, and the two could hold twice it between them (upstream #116).
+    private void Trim(Stack<UndoState> stack, Stack<UndoState> otherStack, byte[][] liveImages)
     {
         if (stack.Count <= MinSteps) return;
         var live = new HashSet<byte[]>(liveImages, ReferenceEqualityComparer.Instance);
         var charged = new HashSet<byte[]>(ReferenceEqualityComparer.Instance);
+        long bytes = 0;
+        foreach (var other in otherStack)
+        {
+            bytes += other.ApproxBytes;
+            foreach (var img in other.Images)
+                if (!live.Contains(img) && charged.Add(img)) bytes += img.Length;
+        }
         var arr = stack.ToArray(); // index 0 = newest (top)
         int keep = 0;
-        long bytes = 0;
         for (int i = 0; i < arr.Length; i++)
         {
             bytes += arr[i].ApproxBytes;

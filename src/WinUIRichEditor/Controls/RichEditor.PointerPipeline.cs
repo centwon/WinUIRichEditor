@@ -46,7 +46,8 @@ public partial class RichEditor
         bool RightButton,
         bool Ctrl,
         bool Shift,
-        IPointerCapture Capture);
+        IPointerCapture Capture,
+        bool Alt = false);
 
     // The real capture: the canvas and the pointer that the event carried.
     private sealed class CanvasCapture(Microsoft.UI.Xaml.UIElement canvas, Pointer pointer) : IPointerCapture
@@ -60,6 +61,6 @@ public partial class RichEditor
     {
         var p = e.GetCurrentPoint(_canvas);
         return new PointerStep(p.Position, p.Properties.IsRightButtonPressed, Ctrl, Shift,
-                               new CanvasCapture(_canvas, e.Pointer));
+                               new CanvasCapture(_canvas, e.Pointer), Alt);
     }
 }
