@@ -31,7 +31,9 @@ WinUI 3 + Win2D 리치텍스트 에디터. `AvaloniaRichEditor`의 WinUI 포트�
 - 전체 스위트에서 잡힌 것: RTF `\itap` 깊이 상한이 포트에 없었다. 목적지 게이팅 전엔 `{\nonesttables\par}`의 `\par`가 우연히 체인을
   끊어 `H2b_RtfTablesNestedDeep_AreBounded`가 초록이었다 → 상류처럼 `MaxNesting = 32`. 원격 그림 SSRF 차단이 루프백 테스트 서버도
   막아, 테스트 서버가 등록한 포트만 루프백을 허용하는 내부 시험 통로(`LoopbackPortsForTests`, 기본 비어 있음)를 둠.
-- 미실행: AOT 동등성 스윕, 넓힌 시드 퍼즈. GUI 확인 목록은 PR 본문.
+- **AOT 동등성 스윕(2026-12-17)**: `control`·`toolbar` 두 페이지 모두 JIT/AOT의 되읽은 문서(1272바이트, 주입 입력 포함)와 페이지 프로브
+  출력이 **바이트 동일**, 네 번 모두 fault 보고 0(예전 AOT 전용이던 `LineMetricsOf` 폴백도 이번엔 안 뜸). AOT 네이티브 exe 15.7MB.
+- 미실행: 넓힌 시드 퍼즈. GUI 확인 목록은 PR #100 본문.
 
 ### 목록 켠 뒤 삽입이 문서 밖으로 (2026-12-05, 미릴리스, **#97 병합** `8206b6e`) — 상류 centwon/AvaloniaRichEditor#111(병합)과 같게
 - 상류 구조 불변식 퍼즈 6시드(473·484·578·1193·1438·1735)의 원인이 포트에도 같은 경로로 있었다: 인라인 표·그림이 선택된 채(끌어 놓은
