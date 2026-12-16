@@ -28,6 +28,13 @@ WinUI 3 + Win2D 리치텍스트 에디터. `AvaloniaRichEditor`의 WinUI 포트�
 - 수정: 줄바꿈 바로 뒤 공백도 `&nbsp;`. 회귀 2건(한 run·분리 run), 수정 빼면 2건 빨강. 로컬 전체 스위트·시드 20000 퍼즈는 화면 잠김(OS 클립보드 접근 거부로
   WinUI 호스트 테스트가 멈춤, 변경 없는 main도 같음)으로 못 돌려 CI로 확인.
 
+### HTML 목록 번호 모양 왕복 (2026-12-17, 미릴리스) — 퍼즈 시드 13779(시드 20000), 상류 공통
+- 상류 #115~#119 백포트(#100) 검증 중 시드 20000 퍼즈에서 나왔고 `main` `aa01f98`에도 있었다. HTML `ListNesting.Sync`가 같은 수준·같은
+  종류면 열린 `<ol>`을 재사용해 뒤 항목의 번호 모양(`Default` 뒤에 `LowerAlpha`)이 앞 항목 것으로 돌아왔다. 사이 빈 문단이 1회차를
+  가리고 2회차에 드러나는 꼴이라 1회 왕복으로는 안 보였다.
+- 수정: 열린 목록마다 쓴 `list-style-type`을 기억하고 다르면 닫고 연다(마커가 아니라 CSS 값 비교 — `Disc`/`Default`처럼 같게 쓰는 건 한 목록).
+  회귀 2건(본문·셀), 수정 빼면 2건 빨강. 전체 1221 통과, 퍼즈 시드 20000 통과. 상류 `HtmlDocumentFormatter.Writer.cs`에도 같은 코드 — 같은 수정 centwon/AvaloniaRichEditor#120.
+
 ### 상류 #115~#119 대조 (2026-12-17, 미릴리스, 브랜치 `claude/upstream-115-119-backport`)
 - 상류가 1.4.1 뒤 병합한 5개 PR(#114 호스트 API, 두 차례 감사의 보안·세부·현지화, #118 `UseProxy = false`)을 항목별로 대조.
   공개 API는 추가만(상류와 같은 이름): `Run.Tag`, `SelectAll()`, `DeleteSelection()`, `SetRunTag(string?)`, `HyperlinkClicked`(+EventArgs).
@@ -41,7 +48,7 @@ WinUI 3 + Win2D 리치텍스트 에디터. `AvaloniaRichEditor`의 WinUI 포트�
   출력이 **바이트 동일**, 네 번 모두 fault 보고 0(예전 AOT 전용이던 `LineMetricsOf` 폴백도 이번엔 안 뜸). AOT 네이티브 exe 15.7MB.
 - **넓힌 시드 퍼즈(2026-12-17, `RICHEDITOR_FUZZ_SEEDS=20000`, 43분)**: `DocumentFuzzTests`+`PrePublishAuditTests` 15개 중 14개 통과.
   실패 1건 = **seed 13779 HTML 왕복 비멱등**(순서 목록 문단 `h5,lOrdered/1/Default,in40` → 2회차 `LowerAlpha`). **수정 전 main `aa01f98`에서도
-  똑같이 실패**하는 기존 결함이라 이 PR의 회귀 아님 — 후속으로 따로 고칠 것(재현: `RICHEDITOR_FUZZ_ONLY=13779`).
+  똑같이 실패**하는 기존 결함이라 이 PR의 회귀 아님 — #101에서 고침(위 "HTML 목록 번호 모양 왕복").
 - GUI 확인 목록은 PR #100 본문.
 
 ### 목록 켠 뒤 삽입이 문서 밖으로 (2026-12-05, 미릴리스, **#97 병합** `8206b6e`) — 상류 centwon/AvaloniaRichEditor#111(병합)과 같게

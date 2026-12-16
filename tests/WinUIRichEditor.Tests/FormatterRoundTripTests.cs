@@ -1145,4 +1145,44 @@ public class FormatterRoundTripTests
         var cellAfter = Assert.IsType<TableBlock>(viaFlow.Blocks[0]).Cells[0][0];
         Assert.Equal(cellFilledToo ? cellFill : (Color?)null, cellAfter.Background);
     }
+    // Two adjacent items at the same level and of the same kind but with DIFFERENT number shapes ("a." then
+    // "1.") went out inside ONE <ol style="list-style-type:lower-alpha">: the writer reopened a list only when
+    // the level or the kind changed, so the second item's own shape was never written and it came back as the
+    // first one's. A blank paragraph between them hid it on the first trip (two lists), and the round trip
+    // dropped that blank, so the second trip changed the shape — fuzz seed 13779 at 20000 seeds, 2026-12-17.
+    // The same writer serves table cells, so both are checked.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Html_AdjacentListItemsWithDifferentMarkers_KeepEachMarker(bool inCell)
+    {
+        var doc = new FlowDocument();
+        var blocks = doc.Blocks;
+        if (inCell)
+        {
+            var tb = new TableBlock(1, 1);
+            doc.Blocks.Add(tb);
+            blocks = tb.Cells[0][0].Blocks;
+            blocks.Clear();
+        }
+        Paragraph Item(string text, ListMarkerStyle marker)
+        {
+            var p = new Paragraph { ListType = ListKind.Ordered, ListLevel = 1, ListMarker = marker, Inlines = { new Run { Text = text } } };
+            return p;
+        }
+        blocks.Add(Item("a", ListMarkerStyle.LowerAlpha));
+        blocks.Add(Item("b", ListMarkerStyle.Default));
+        blocks.Add(Item("c", ListMarkerStyle.LowerRoman));
+
+        static System.Collections.Generic.List<ListMarkerStyle> Markers(FlowDocument d) =>
+            d.Blocks.OfType<Paragraph>()
+             .Concat(d.Blocks.OfType<TableBlock>().SelectMany(t => t.LogicalCells()).SelectMany(x => x.cell.Blocks.OfType<Paragraph>()))
+             .Where(p => p.IsListItem).Select(p => p.ListMarker).ToList();
+
+        var once = HtmlDocumentFormatter.ParseHtml(HtmlDocumentFormatter.ToHtml(doc));
+        var twice = HtmlDocumentFormatter.ParseHtml(HtmlDocumentFormatter.ToHtml(once));
+        var expected = new System.Collections.Generic.List<ListMarkerStyle> { ListMarkerStyle.LowerAlpha, ListMarkerStyle.Default, ListMarkerStyle.LowerRoman };
+        Assert.Equal(expected, Markers(once));
+        Assert.Equal(expected, Markers(twice));
+    }
 }

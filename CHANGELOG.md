@@ -80,6 +80,16 @@ and follows [Semantic Versioning](https://semver.org/).
   (centwon/AvaloniaRichEditor#121). 포트 퍼즈 생성기는 이 모양을 만들지 않는다.
 - 테스트: `FormatterRoundTripTests.Html_RoundTrips_ASpaceAfterASoftBreak` 2건(한 run·분리 run), 수정 빼면 2건 빨강.
 
+### 고침 — HTML 왕복에서 목록 번호 모양이 바뀜
+
+- 같은 수준·같은 종류의 목록 항목이 이어지는데 번호 모양만 다르면("a." 다음 "1.") HTML 작성기가 둘을 한 `<ol>`에 넣어,
+  뒤 항목이 앞 항목의 `list-style-type`으로 돌아왔다. 작성기는 수준이나 종류가 바뀔 때만 목록을 새로 열었다. 이제 열린 목록마다
+  써 넣은 `list-style-type`을 기억하고, 다르면 닫고 새로 연다(HTML이 같게 쓰는 모양끼리는 한 목록 그대로). 표 셀 안도 같다.
+  상류 AvaloniaRichEditor에도 같은 코드가 있다.
+- 퍼즈 시드 13779(시드 20000)에서 찾았다 — 사이의 빈 문단이 첫 왕복에서는 두 목록으로 갈라 가렸다가, 그 빈 문단이 왕복에서
+  빠지면서 두 번째 왕복에 모양이 바뀌었다.
+- 테스트: `FormatterRoundTripTests.Html_AdjacentListItemsWithDifferentMarkers_KeepEachMarker` 2건(본문·셀), 수정 빼면 2건 빨강.
+
 ## [1.4.1] - 2026-12-05
 
 > 상류 AvaloniaRichEditor 1.4.1과 같은 판이다. 고침만 있고 공개 API는 1.4.0과 같다.
