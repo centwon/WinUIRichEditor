@@ -33,7 +33,10 @@ WinUI 3 + Win2D 리치텍스트 에디터. `AvaloniaRichEditor`의 WinUI 포트�
   막아, 테스트 서버가 등록한 포트만 루프백을 허용하는 내부 시험 통로(`LoopbackPortsForTests`, 기본 비어 있음)를 둠.
 - **AOT 동등성 스윕(2026-12-17)**: `control`·`toolbar` 두 페이지 모두 JIT/AOT의 되읽은 문서(1272바이트, 주입 입력 포함)와 페이지 프로브
   출력이 **바이트 동일**, 네 번 모두 fault 보고 0(예전 AOT 전용이던 `LineMetricsOf` 폴백도 이번엔 안 뜸). AOT 네이티브 exe 15.7MB.
-- 미실행: 넓힌 시드 퍼즈. GUI 확인 목록은 PR #100 본문.
+- **넓힌 시드 퍼즈(2026-12-17, `RICHEDITOR_FUZZ_SEEDS=20000`, 43분)**: `DocumentFuzzTests`+`PrePublishAuditTests` 15개 중 14개 통과.
+  실패 1건 = **seed 13779 HTML 왕복 비멱등**(순서 목록 문단 `h5,lOrdered/1/Default,in40` → 2회차 `LowerAlpha`). **수정 전 main `aa01f98`에서도
+  똑같이 실패**하는 기존 결함이라 이 PR의 회귀 아님 — 후속으로 따로 고칠 것(재현: `RICHEDITOR_FUZZ_ONLY=13779`).
+- GUI 확인 목록은 PR #100 본문.
 
 ### 목록 켠 뒤 삽입이 문서 밖으로 (2026-12-05, 미릴리스, **#97 병합** `8206b6e`) — 상류 centwon/AvaloniaRichEditor#111(병합)과 같게
 - 상류 구조 불변식 퍼즈 6시드(473·484·578·1193·1438·1735)의 원인이 포트에도 같은 경로로 있었다: 인라인 표·그림이 선택된 채(끌어 놓은
