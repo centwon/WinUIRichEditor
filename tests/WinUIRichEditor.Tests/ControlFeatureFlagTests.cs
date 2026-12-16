@@ -512,8 +512,12 @@ public class ControlFeatureFlagTests : IClassFixture<ClipboardGuard>
         public PixelServer()
         {
             _listener.Start();
+            // Remote images refuse loopback (SSRF guard, upstream #116); this server's port alone is let through.
+            WinUIRichEditor.Formatters.HtmlDocumentFormatter.LoopbackPortsForTests[Port] = 0;
             _ = Task.Run(ServeAsync);
         }
+
+        private int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
 
         public string Url => $"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}/pixel.png";
         public int Hits => Volatile.Read(ref _hits);
@@ -538,7 +542,11 @@ public class ControlFeatureFlagTests : IClassFixture<ClipboardGuard>
             catch { /* the listener was stopped */ }
         }
 
-        public void Dispose() => _listener.Stop();
+        public void Dispose()
+        {
+            WinUIRichEditor.Formatters.HtmlDocumentFormatter.LoopbackPortsForTests.TryRemove(Port, out _);
+            _listener.Stop();
+        }
     }
 
     // LoadHtmlAsync is the entry that downloads remote images, and it takes the same flag as paste.

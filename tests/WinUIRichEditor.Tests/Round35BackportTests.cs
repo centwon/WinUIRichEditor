@@ -67,7 +67,7 @@ public class Round35BackportTests(ITestOutputHelper output)
         T.GetField("_caret", NP)!.SetValue(ed, new TextPointer(cell, 4));
         T.GetField("_selStart", NP)!.SetValue(ed, new TextPointer(p0, 2));
         T.GetField("_selEnd", NP)!.SetValue(ed, new TextPointer(cell, 4));
-        T.GetMethod("DeleteSelection", NP)!.Invoke(ed, null);
+        T.GetMethod("DeleteSelectionCore", NP)!.Invoke(ed, null);
         string text = ed.GetPlainText();
         output.WriteLine(text.Replace("\r\n", "\\n"));
         Assert.Contains("after", text);

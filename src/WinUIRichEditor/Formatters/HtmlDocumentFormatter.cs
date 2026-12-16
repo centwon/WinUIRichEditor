@@ -51,10 +51,19 @@ public static class HtmlDocumentFormatter
     };
     private static readonly System.Net.Http.HttpClient Http = new(RemoteImageHandler) { Timeout = TimeSpan.FromSeconds(5) };
 
+    // Test seam: loopback ports a test's own local server listens on, which IsSafeRemoteUri and the connect check let
+    // through — and only loopback on exactly those ports, so a test that asserts loopback is blocked stays true while
+    // another class's server runs. Empty outside tests.
+    internal static readonly System.Collections.Concurrent.ConcurrentDictionary<int, byte> LoopbackPortsForTests = new();
+
+    private static bool IsTestLoopback(System.Net.IPAddress ip, int port)
+        => !LoopbackPortsForTests.IsEmpty && System.Net.IPAddress.IsLoopback(ip) && LoopbackPortsForTests.ContainsKey(port);
+
     private static async System.Threading.Tasks.ValueTask<System.IO.Stream> ConnectSafeRemoteAsync(
         System.Net.Http.SocketsHttpConnectionContext context, System.Threading.CancellationToken ct)
     {
         string host = context.DnsEndPoint.Host;
+        int port = context.DnsEndPoint.Port;
         System.Net.IPAddress[] addresses;
         if (System.Net.IPAddress.TryParse(host, out var literalIp))
             addresses = [literalIp];
@@ -65,7 +74,7 @@ public static class HtmlDocumentFormatter
                 throw new System.Net.Http.HttpRequestException("Remote host resolved to no addresses.");
         }
         foreach (var ip in addresses)
-            if (IsPrivateOrRestrictedAddress(ip))
+            if (IsPrivateOrRestrictedAddress(ip) && !IsTestLoopback(ip, port))
                 throw new System.Net.Http.HttpRequestException("Blocked remote image connection to restricted IP.");
 
         Exception? lastError = null;
@@ -1066,7 +1075,7 @@ public static class HtmlDocumentFormatter
             || trimmed.EndsWith(".internal", StringComparison.OrdinalIgnoreCase))
             return false;
         if (System.Net.IPAddress.TryParse(trimmed, out var ip))
-            return !IsPrivateOrRestrictedAddress(ip);
+            return !IsPrivateOrRestrictedAddress(ip) || IsTestLoopback(ip, uri.Port);
         return true;
     }
 

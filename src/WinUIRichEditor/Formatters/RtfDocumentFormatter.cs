@@ -1282,8 +1282,14 @@ internal sealed class RtfParser
     // \itap<N> switches nesting depth. Going deeper closes the text collected so far as a paragraph of
     // the cell being filled, so "text, then a nested table" keeps that order instead of the text being
     // swallowed into the nested table's first cell.
+    // Tables nested deeper than this are read as this deep. \itap had no bound, and every level is one more round of the
+    // renderer's recursion (upstream round 35, bounded like this since). Until the destination gating of upstream #115
+    // a {\nonesttables\par} group's \par ended the nested paragraph and so cut a hostile chain short by accident.
+    internal const int MaxNesting = 32;
+
     private void SetItap(int depth)
     {
+        depth = Math.Clamp(depth, 1, MaxNesting);
         if (depth == _itap) return;
         if (depth > _itap)
         {

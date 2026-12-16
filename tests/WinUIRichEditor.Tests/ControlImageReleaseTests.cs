@@ -88,9 +88,9 @@ public class ControlImageReleaseTests
     // What the Delete key does with a selection.
     private static void SelectAllAndDelete(RichEditor ed)
     {
-        Call(ed, "SelectAll");
+        ed.SelectAll();
         Call(ed, "PushUndo", (string?)null);
-        Call(ed, "DeleteSelection");
+        Call(ed, "DeleteSelectionCore");
         Call(ed, "AfterEdit");
     }
 

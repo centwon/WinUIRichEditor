@@ -367,7 +367,7 @@ public class ControlCommandFuzzTests
             case 4: Call(ed, "MoveCaretVertical", rng.Next(2) == 0, rng.Next(2) == 0); return "up/down";
             case 5: Call(ed, "MoveToLineEdge", rng.Next(2) == 0, rng.Next(2) == 0); return "home/end";
             case 6: Call(ed, "WordMove", rng.Next(2) == 0, rng.Next(2) == 0); return "word-move";
-            case 7: Call(ed, "SelectAll"); return "select-all";
+            case 7: ed.SelectAll(); return "select-all";
 
             // -- typing and deleting
             case 8: ed.InsertText(new[] { "abc", "한글", "a", " ", "x y" }[rng.Next(5)]); return "type";

@@ -240,7 +240,7 @@ public class PrePublishAuditTests(ITestOutputHelper output)
                 }
                 else copy = (FlowDocument)T.GetMethod("BuildSelectionDocument", NP)!.Invoke(ed, new object[] { new TextRange(a, b) })!;
                 var before = Letters(ed.Document!);
-                T.GetMethod("DeleteSelection", NP)!.Invoke(ed, null);
+                T.GetMethod("DeleteSelectionCore", NP)!.Invoke(ed, null);
                 var after = Letters(ed.Document!);
                 var removed = new Dictionary<char, int>();
                 foreach (var (c, n) in before) if (n - after.GetValueOrDefault(c) is int k && k != 0) removed[c] = k;
@@ -303,7 +303,7 @@ public class PrePublishAuditTests(ITestOutputHelper output)
         var (ed, host, t) = InlineTableLine();
         Caret(ed, new TextPointer(host, 3)); // after "ab" and the table
         Ed.GetMethod("MoveCaretLeft", NPI)!.Invoke(ed, new object[] { true });
-        Ed.GetMethod("DeleteSelection", NPI)!.Invoke(ed, null);
+        Ed.GetMethod("DeleteSelectionCore", NPI)!.Invoke(ed, null);
         Assert.Equal("cell1,cell2,cell3,cell4", Cells(t));
         Assert.Equal("ab\uFFFCcd", string.Concat(host.Inlines.Select(i => i is Run r ? r.Text : "\uFFFC")));
     });
@@ -316,7 +316,7 @@ public class PrePublishAuditTests(ITestOutputHelper output)
         Caret(ed, new TextPointer(host, 3));
         Ed.GetMethod("MoveCaretLeft", NPI)!.Invoke(ed, new object[] { true });
         Ed.GetMethod("MoveCaretLeft", NPI)!.Invoke(ed, new object[] { true });
-        Ed.GetMethod("DeleteSelection", NPI)!.Invoke(ed, null);
+        Ed.GetMethod("DeleteSelectionCore", NPI)!.Invoke(ed, null);
         Assert.Equal("cell1,cell2,cell3,cell", Cells(t));
     });
 

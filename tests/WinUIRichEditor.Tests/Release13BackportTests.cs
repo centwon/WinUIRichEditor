@@ -65,7 +65,7 @@ public class Release13BackportTests(ITestOutputHelper output)
         var line = (Paragraph)ed.Document!.Blocks[0];
         SetCaret(ed, new TextPointer(cell, 4), anchor: new TextPointer(line, 1));
 
-        T.GetMethod("DeleteSelection", NP)!.Invoke(ed, null);
+        T.GetMethod("DeleteSelectionCore", NP)!.Invoke(ed, null);
 
         string text = ed.GetPlainText();
         output.WriteLine(text.Replace("\r\n", "\\n"));

@@ -72,7 +72,7 @@ public class LayoutCacheBackportTests
             ed.Document = Doc(words);
 
             double plain = Height(ed);
-            T.GetMethod("SelectAll", NP, Type.EmptyTypes)!.Invoke(ed, null);
+            ed.SelectAll();
             ed.ToggleBullet();
             double bulleted = (double)T.GetField("_measuredHeight", NP)!.GetValue(ed)!;
             Assert.True(bulleted > plain, $"height {plain} -> {bulleted}: the gutter narrowed the lines, so there are more of them");

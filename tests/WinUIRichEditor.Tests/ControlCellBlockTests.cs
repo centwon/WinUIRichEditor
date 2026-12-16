@@ -143,7 +143,7 @@ public class ControlCellBlockTests
         Assert.Null(Block(ed));
 
         Caret(ed, tb.Cells[0][0].Para, 1);
-        Call(ed, "SelectAll"); // stage 1: the cell's content — the very range F5 selected
+        ed.SelectAll(); // stage 1: the cell's content — the very range F5 selected
         Assert.True(HasSelection(ed));
         Assert.Null(Block(ed));
     });
@@ -238,7 +238,7 @@ public class ControlCellBlockTests
 
         (Paragraph? s, int so, Paragraph? e, int eo) Stage()
         {
-            Call(ed, "SelectAll");
+            ed.SelectAll();
             var s = (TextPointer)T.GetField("_selStart", NP)!.GetValue(ed)!;
             var e = (TextPointer)T.GetField("_selEnd", NP)!.GetValue(ed)!;
             return (s.Paragraph, s.Offset, e.Paragraph, e.Offset);
