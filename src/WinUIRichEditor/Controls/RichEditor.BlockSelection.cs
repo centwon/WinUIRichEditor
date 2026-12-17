@@ -17,8 +17,7 @@ public partial class RichEditor
     private Block? _selectedBlock;          // currently selected block (top-level ImageBlock or TableBlock)
     private (Paragraph p, InlineImage img)? _selectedInline; // currently selected inline image
     private (Paragraph host, InlineTable it)? _selectedInlineTable; // currently selected inline table
-    private ImageBlock? _resizingImage;     // block image being drag-resized, if any
-    private InlineImage? _resizingInline;   // inline image being drag-resized, if any
+    // The picture or inline picture being drag-resized is the gesture's (_gesture.ResizingImage / ResizingInline).
     private double _imageAspect;            // width/height captured at resize start (aspect lock)
     private double _resizeStartX;           // pointer x at resize start
     private double _resizeStartW;           // image width at resize start
@@ -128,7 +127,7 @@ public partial class RichEditor
             {
                 ClearObjectSelection();
                 _selectedInlineTable = (v.host, it);
-                _isSelecting = false;
+                EndDragSelect();
                 CollapseSelectionToCaret();
                 RestartBlink();
                 InvalidateCanvas();
@@ -228,7 +227,7 @@ public partial class RichEditor
         {
             _selectedBlock = block;
             _selectedInline = inline;
-            _isSelecting = false;
+            EndDragSelect();
             CollapseSelectionToCaret();
             RestartBlink();
             InvalidateCanvas();
@@ -267,18 +266,17 @@ public partial class RichEditor
     // picture scaled down to its width, and a drag has to move the edge that is under the pointer.
     private void BeginImageResize(ResizeGrip grip, Rect rect, bool inline, Point pt)
     {
-        _dragUndoPending = true; // pushed on the first move (see PushDragUndoOnce)
         _resizeGrip = grip;
         if (inline)
         {
             var img = _selectedInline!.Value.img;
-            _resizingInline = img;
+            _gesture.BeginResizeInline(img, undoPending: true); // pushed on the first move (see PushDragUndoOnce)
             _resizeStartW = img.Width > 0 ? img.Width : rect.Width;
             _resizeStartH = img.Height > 0 ? img.Height : rect.Height;
         }
         else
         {
-            _resizingImage = (ImageBlock)_selectedBlock!;
+            _gesture.BeginResizeImage((ImageBlock)_selectedBlock!, undoPending: true); // pushed on the first move
             _resizeStartW = rect.Width;
             _resizeStartH = rect.Height;
         }
@@ -295,9 +293,11 @@ public partial class RichEditor
     // at its size as drawn.
     private bool TryResizeImage(Point pt)
     {
-        if (_resizingImage == null && _resizingInline == null) return false;
+        var resizingImage = _gesture.ResizingImage;
+        var resizingInline = _gesture.ResizingInline;
+        if (resizingImage == null && resizingInline == null) return false;
         PushDragUndoOnce(); // snapshot before the first actual write
-        double min = _resizingImage != null ? 24 : 16;
+        double min = resizingImage != null ? 24 : 16;
         double w = _resizeStartW, h = _resizeStartH;
         if (_resizeGrip != ResizeGrip.Bottom)
             w = Math.Clamp(_resizeStartW + pt.X - _resizeStartX, min, Math.Max(min, _layoutWidth - 40));
@@ -306,18 +306,18 @@ public partial class RichEditor
         else if (_resizeGrip == ResizeGrip.Corner && _imageAspect > 0)
             h = w / _imageAspect;
 
-        if (_resizingImage != null)
+        if (resizingImage != null)
         {
-            _resizingImage.Width = w;
-            _resizingImage.Height = h;
+            resizingImage.Width = w;
+            resizingImage.Height = h;
             // A block image in a cell sizes that cell, and so the row. Evict the enclosing table chain
             // the way the column/row drags do, or the row only grows after the NEXT edit.
-            if (_resizingImage.Parent is TableCell rc && rc.Parent is TableBlock rtb) InvalidateTableMeasure(rtb);
+            if (resizingImage.Parent is TableCell rc && rc.Parent is TableBlock rtb) InvalidateTableMeasure(rtb);
         }
         else
         {
-            _resizingInline!.Width = w;
-            _resizingInline.Height = h;
+            resizingInline!.Width = w;
+            resizingInline.Height = h;
             _tableRowHeights.Clear(); // an inline image may live in a table cell — re-measure rows
         }
         RelayoutToViewport();
@@ -326,7 +326,7 @@ public partial class RichEditor
 
     private bool EndImageResize(PointerStep s)
     {
-        if (_resizingImage == null && _resizingInline == null) return false;
+        if (_gesture.ResizingImage == null && _gesture.ResizingInline == null) return false;
         FinishImageResize(); // before the release (see EndColumnResize)
         s.Capture.Release();
         return true;
@@ -334,9 +334,7 @@ public partial class RichEditor
 
     private void FinishImageResize()
     {
-        _resizingImage = null;
-        _resizingInline = null;
-        _dragUndoPending = false; // released without dragging: nothing was pushed
+        _gesture.Reset(); // released without dragging: the pending checkpoint goes with it, nothing was pushed
         RaiseStatusChanged();
     }
 

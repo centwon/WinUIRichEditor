@@ -27,7 +27,8 @@ public partial class RichEditor
     private TextPointer _caret = new(null, 0);
     private TextPointer _selStart = new(null, 0);
     private TextPointer _selEnd = new(null, 0);
-    private bool _isSelecting;
+    // The one pointer gesture in progress: drag-select, a resize, an object or text drag (PointerGesture).
+    internal readonly PointerGesture _gesture = new();
     private bool _hasFocus;
     private bool _caretOn = true;
     private double _desiredCaretX; // remembered x for vertical (up/down) caret movement
@@ -195,7 +196,7 @@ public partial class RichEditor
         _pendingCaretStyles = null;
         // A drag-select too, with its auto-scroll: left on, the next move went on selecting in the NEW document and the
         // timer kept scrolling it (upstream ends it here). Not in CancelAllInteractiveModes: a viewer selects too.
-        _isSelecting = false;
+        EndDragSelect();
         StopAutoScroll();
         CancelAllInteractiveModes();
     }
@@ -205,15 +206,11 @@ public partial class RichEditor
     // leave a resize or drag armed, and its next pointer move edited the viewer's document.
     private void CancelAllInteractiveModes()
     {
-        _resizingImage = null;
-        _resizingInline = null;
+        // A resize (picture, inline picture, column, row) ends below, after the drags that end theirs with a repaint.
         // The table drags too, not only the image ones — every drag belongs to a block of the document being
         // replaced. Left armed, the first pointer move after a load (or an undo, which swaps in a snapshot)
         // wrote into the old table and pushed an undo step onto the NEW document, marking a file that had just
         // been opened as modified (measured 2026-09-15). Upstream's ResetInteractionState clears them all.
-        _resizingColumn = false; _resizingColTable = null;
-        _resizingRow = false; _resizingRowTable = null;
-        _dragUndoPending = false;
         CancelObjectDrag(); // the dragged object is the old document's; a release would drop it into the new one
         CancelTableDraw();  // an armed "draw table" pick too: its first click would insert into the new document
         // An armed TEXT drag likewise belongs to the document being replaced. The drop itself cannot reach the
@@ -221,6 +218,8 @@ public partial class RichEditor
         // drop caret following the pointer over a file just opened, and the next release took the deferred
         // click path instead of an ordinary one.
         CancelTextDrag();
+        // A drag-select goes on: a viewer selects too (ResetInteractionState ends it with the document).
+        if (!_gesture.IsSelecting) _gesture.Reset();
         // State that belongs to the document being replaced: an armed format painter would paint the NEW
         // document's next selection with the OLD one's format, and a pending caret style would land on the
         // new document's first typed text (upstream's ResetInteractionState drops the latter the same way).
@@ -342,8 +341,8 @@ public partial class RichEditor
     private void MeasureResizeOnSurface(Point viewPos)
     {
         var p = SurfacePoint(viewPos);
-        if (_resizingRow) _rowResizeStartY = p.Y;
-        if (_resizingImage != null || _resizingInline != null) { _resizeStartX = p.X; _resizeStartY = p.Y; }
+        if (_gesture.ResizingRowTable != null) _rowResizeStartY = p.Y;
+        if (_gesture.ResizingImage != null || _gesture.ResizingInline != null) { _resizeStartX = p.X; _resizeStartY = p.Y; }
     }
 
     /// <summary>The press, driven by a <see cref="PointerStep"/> so a test can run a whole gesture in
@@ -427,7 +426,7 @@ public partial class RichEditor
                 _selEnd = new TextPointer(tp.Paragraph, len);
                 _caret = new TextPointer(tp.Paragraph, len);
             }
-            _isSelecting = false;
+            EndDragSelect();
             RestartBlink();
             SyncIme();
             InvalidateCanvas();
@@ -437,7 +436,7 @@ public partial class RichEditor
 
         if (s.Shift) { _selEnd = Clone(tp); }
         else { _selStart = Clone(tp); _selEnd = Clone(tp); }
-        _isSelecting = true;
+        _gesture.BeginSelecting();
         RestartBlink();
         SyncIme();
         InvalidateCanvas();
@@ -452,13 +451,13 @@ public partial class RichEditor
         var vpos = s.ViewPos;                             // canvas (physical) coords
         var pt = ViewToDoc(vpos);                         // doc space (identity unless paged)
         if (TableDrawPointerMoved(pt)) return;        // "draw table" mode: extend the rubber-band
-        if (_resizingColumn) { ResizeColumn(pt); return; }
-        if (_resizingRow) { ResizeRow(SurfacePoint(vpos)); return; }
-        if (_resizingImage != null || _resizingInline != null) { TryResizeImage(SurfacePoint(vpos)); return; }
-        if (_dragObject != null) { DragObjectMoved(pt, s.Ctrl); return; }
-        if (_dragTextArmed) { DragTextMoved(pt); return; }
+        if (_gesture.ResizingColumnTable != null) { ResizeColumn(pt); return; }
+        if (_gesture.ResizingRowTable != null) { ResizeRow(SurfacePoint(vpos)); return; }
+        if (_gesture.ResizingImage != null || _gesture.ResizingInline != null) { TryResizeImage(SurfacePoint(vpos)); return; }
+        if (_gesture.DraggedObject != null) { DragObjectMoved(pt, s.Ctrl); return; }
+        if (_gesture.IsTextDrag) { DragTextMoved(pt); return; }
         UpdateHoverCursor(pt, s.Ctrl, s.Alt || s.Shift);
-        if (!_isSelecting) return;
+        if (!_gesture.IsSelecting) return;
         var tp = GetPositionFromPoint(pt);
         if (tp == null) return;
         _caret = tp;
@@ -498,7 +497,7 @@ public partial class RichEditor
 
     private void OnAutoScrollTick(object? sender, object e)
     {
-        if (!_isSelecting || _autoScrollVel == 0) { _autoScroll?.Stop(); return; }
+        if (!_gesture.IsSelecting || _autoScrollVel == 0) { _autoScroll?.Stop(); return; }
         double cur = _scroll.VerticalOffset;
         double target = Math.Clamp(cur + _autoScrollVel, 0, Math.Max(0, _scroll.ScrollableHeight));
         if (Math.Abs(target - cur) < 0.5) { _autoScroll?.Stop(); return; } // reached the end
@@ -511,6 +510,9 @@ public partial class RichEditor
     }
 
     private void StopAutoScroll() { _autoScroll?.Stop(); _autoScrollVel = 0; }
+
+    // Ends a drag-select, and only that: the places that end one have no other gesture to end.
+    private void EndDragSelect() { if (_gesture.IsSelecting) _gesture.Reset(); }
 
     // Shows the resize cursor of whatever a press here would drag (same order as BeginResizeDragAt), else an I-beam.
     // ProtectedCursor is set on the editor (this control); it resolves up the tree for the inner canvas.
@@ -574,13 +576,13 @@ public partial class RichEditor
 
     private void EndPointerDrags()
     {
-        if (_resizingColumn) FinishColumnResize();
-        if (_resizingRow) FinishRowResize();
-        if (_resizingImage != null || _resizingInline != null) FinishImageResize();
+        if (_gesture.ResizingColumnTable != null) FinishColumnResize();
+        if (_gesture.ResizingRowTable != null) FinishRowResize();
+        if (_gesture.ResizingImage != null || _gesture.ResizingInline != null) FinishImageResize();
         CancelObjectDrag();
         CancelTextDrag();
         if (_tableDrawStart != null) CancelTableDraw(); // abandoned, not inserted: a lost capture is not a release
-        if (_isSelecting) { _isSelecting = false; StopAutoScroll(); }
+        if (_gesture.IsSelecting) { _gesture.Reset(); StopAutoScroll(); }
     }
 
     private void OnCanvasPointerReleased(object sender, PointerRoutedEventArgs e) => PointerReleasedCore(StepFrom(e));
@@ -594,9 +596,9 @@ public partial class RichEditor
         if (EndColumnResize(s)) return;
         if (EndRowResize(s)) return;
         if (EndImageResize(s)) return;
-        if (_dragObject != null) { EndObjectDrag(s); return; }
-        if (_dragTextArmed) { EndTextDrag(s); return; }
-        _isSelecting = false;
+        if (_gesture.DraggedObject != null) { EndObjectDrag(s); return; }
+        if (_gesture.IsTextDrag) { EndTextDrag(s); return; }
+        EndDragSelect();
         StopAutoScroll();
         s.Capture.Release();
         if (IsFormatPainterActive) ApplyFormatPainterToSelection();
@@ -1739,7 +1741,7 @@ public partial class RichEditor
     {
         ClearObjectSelection();
         _selectedBlock = blk;
-        _isSelecting = false;
+        EndDragSelect();
         CollapseSelectionToCaret();
         RestartBlink();
         InvalidateCanvas();

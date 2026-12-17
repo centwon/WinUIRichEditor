@@ -238,7 +238,7 @@ public class ControlTableResizeTests
         Assert.True(PressColumn(ed, p));
 
         Load(ed, Around(Table(1, 3, 100)));
-        Assert.False((bool)Field(ed, "_resizingColumn")!);
+        Assert.False(ed._gesture.ResizingColumnTable != null);
         MoveColumn(ed, p, 30); // what a PointerMoved would still have done had the flag survived
 
         Assert.False(ed.IsModified);
@@ -258,7 +258,7 @@ public class ControlTableResizeTests
         MoveColumn(ed, p, 30);
         ed.Undo();
 
-        Assert.False((bool)Field(ed, "_resizingColumn")!);
+        Assert.False(ed._gesture.ResizingColumnTable != null);
         Assert.True(ed.CanRedo);
         Assert.Equal(new[] { 100.0, 100, 100 }, TopTable(ed).ColumnWidths);
     });
@@ -274,20 +274,20 @@ public class ControlTableResizeTests
 
         Assert.True(PressColumn(ed, ColumnEdge(ed, tb, 0)));
         Lose();
-        Assert.False((bool)Field(ed, "_resizingColumn")!);
-        Assert.False((bool)Field(ed, "_dragUndoPending")!);
+        Assert.False(ed._gesture.ResizingColumnTable != null);
+        Assert.False(ed._gesture.UndoPending);
 
         Assert.True((bool)Call(ed, "BeginRowResizeAt", RowEdge(ed, tb, 0))!);
         Lose();
-        Assert.False((bool)Field(ed, "_resizingRow")!);
+        Assert.False(ed._gesture.ResizingRowTable != null);
 
-        T.GetField("_resizingImage", NP)!.SetValue(ed, new ImageBlock());
+        ed._gesture.BeginResizeImage(new ImageBlock(), undoPending: true);
         Lose();
-        Assert.Null(Field(ed, "_resizingImage"));
+        Assert.Null(ed._gesture.ResizingImage);
 
-        T.GetField("_isSelecting", NP)!.SetValue(ed, true);
+        ed._gesture.BeginSelecting();
         Lose();
-        Assert.False((bool)Field(ed, "_isSelecting")!);
+        Assert.False(ed._gesture.IsSelecting);
 
         Assert.False(ed.IsModified); // nothing moved, nothing written
     });

@@ -22,6 +22,20 @@ WinUI 3 + Win2D 리치텍스트 에디터. `AvaloniaRichEditor`의 WinUI 포트�
 | AOT | self-contained 게시 성공(2026-09-29): 네이티브 exe **15.2MB**, 게시 **74.7MB**(pdb 제외), CoreCLR·관리 dll 없음 |
 | 공개 표면 | **670**줄 — `PublicAPI.Shipped.txt`로 추적, 1.3.0은 추가 + **개명 하나**(`TextForeground`→`DefaultForeground`, SemVer 예외로 CHANGELOG에 기록), Unshipped 비어 있음 |
 
+### 포인터 제스처를 한 값으로 (2026-12-17, 미릴리스 — 공개 API·동작 변경 없음, 브랜치 `claude/pointer-gesture`) — 상류와 같은 타입
+- 끌어 선택·그림/글자처럼 그림/열/행 리사이즈·개체 끌기·글자 끌기가 bool+대상 필드(`_isSelecting`, `_resizingImage`/`_resizingInline`,
+  `_resizingColumn`/`_resizingColTable`, `_resizingRow`/`_resizingRowTable`, `_dragUndoPending`, `_dragObject`/`_dragObjectActive`,
+  `_dragTextArmed`/`_dragTextActive`)로 다섯 파일에 흩어져 있던 것을 internal `PointerGesture`(종류+대상, 대상 없이 못 켬, 새 제스처가
+  앞 것을 끝냄, `Reset()` 하나, `UndoPending`·`DragActive` 포함)로 묶었다. 상류 AvaloniaRichEditor와 같은 이름·같은 단위 테스트
+  (`PointerGestureTests` 4건). 표 그리기 대기·포맷 페인터·IME·다음 글자 서식·열린 메뉴·개체 선택·자동 스크롤은 따로 둔다.
+  읽기 전용 전환은 전처럼 끌어 선택을 이어 간다. 리사이즈 끝은 여전히 `Finish*`가 `StatusChanged`를 올린다.
+- 테스트가 반사로 읽던 옛 필드 이름(약 30곳)은 `_gesture` 직접 접근으로 바꿨다 — 이름이 바뀌면 이제 컴파일러가 잡는다.
+  두 리사이즈를 동시에 켜던 테스트 하나(`SwitchingToReadOnly_CancelsArmedResizesAndThePainter`)는
+  그림·열 리사이즈를 차례로 켜 보도록 바꿨다(한 번에 하나라 동시 상태는 이제 만들 수 없다).
+- 반증: 배타성(새 제스처가 앞 것을 안 끝냄)·`Reset`(Undo 대기 안 비움)·읽기 전용 전환(끌어 선택도 끝냄)·모두 취소(리사이즈 안 끝냄)를
+  하나씩 망가뜨리면 각각 빨강(1·3은 새 테스트만, 2·4는 기존 테스트도). 로컬은 화면 잠김으로 클립보드·호스트 테스트가 멈춰 클래스별로
+  돌렸다: 1250건 중 실패 18건은 main과 같은 클래스(클립보드·`ControlHostSurface`·`SelectionEditRules`, 순서에 따라 흔들림), 나머지 같음.
+
 ### 끌어 선택이 문서 교체를 넘어 남음 (2026-12-17, 미릴리스, 브랜치 `claude/pointer-gesture`)
 - 상류 상호작용 상태 정리(포인터 제스처 한 값으로)를 대조하다 찾았다. 포트의 `ResetInteractionState`는 끌어 선택(`_isSelecting`)과
   자동 스크롤을 끝내지 않아, 끄는 중 문서가 바뀌면 다음 이동이 새 문서를 선택하고 타이머가 계속 굴렸다. 상류는 문서 교체 때 끝낸다.

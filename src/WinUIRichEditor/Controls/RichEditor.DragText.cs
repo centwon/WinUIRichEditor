@@ -12,8 +12,8 @@ namespace WinUIRichEditor.Controls;
 // back to the ordinary click (collapse the caret at the press point) on release.
 public partial class RichEditor
 {
-    private bool _dragTextArmed;        // pressed inside the selection; may become a drag or stay a click
-    private bool _dragTextActive;       // past the slop: drop preview showing, release performs the drop
+    // Whether a text drag is armed (_gesture.IsTextDrag — pressed inside the selection; may become a drag or stay a
+    // click) and past the slop (_gesture.DragActive — the release performs the drop) is the gesture's.
     private Point _dragTextStart;       // press point, doc space
     private TextPointer? _dropPreview;  // current drop position while dragging (drawn by DrawDropPreview)
     private bool _dragTextPressCtrl;    // Ctrl was down at the press — an undragged release is then a Ctrl+click
@@ -48,8 +48,7 @@ public partial class RichEditor
     // Arms the drag; the caller has checked CanArmTextDragAt (via ChooseTextPress).
     private void ArmTextDrag(Point docPt, PointerStep s)
     {
-        _dragTextArmed = true;
-        _dragTextActive = false;
+        _gesture.BeginDragText();
         _dragTextStart = docPt;
         _dragTextPressCtrl = s.Ctrl;
         _dropPreview = null;
@@ -62,10 +61,9 @@ public partial class RichEditor
     // user never dropped it (measured 2026-09-20 through the pointer pipeline). Ending is not dropping.
     private void CancelTextDrag()
     {
-        if (!_dragTextArmed) return;
-        bool wasActive = _dragTextActive;
-        _dragTextArmed = false;
-        _dragTextActive = false;
+        if (!_gesture.IsTextDrag) return;
+        bool wasActive = _gesture.DragActive;
+        _gesture.Reset();
         _dropPreview = null;
         if (wasActive) { SetCursorShape(InputSystemCursorShape.IBeam); InvalidateCanvas(); }
     }
@@ -73,10 +71,10 @@ public partial class RichEditor
     // Pointer move while armed: past the slop the drag activates and the drop preview follows the pointer.
     private void DragTextMoved(Point docPt)
     {
-        if (!_dragTextActive)
+        if (!_gesture.DragActive)
         {
             if (Math.Abs(docPt.X - _dragTextStart.X) + Math.Abs(docPt.Y - _dragTextStart.Y) < MultiClickSlop) return;
-            _dragTextActive = true;
+            _gesture.MarkDragActive();
             SetCursorShape(InputSystemCursorShape.Arrow);
         }
         _dropPreview = GetPositionFromPoint(docPt);
@@ -86,10 +84,9 @@ public partial class RichEditor
     // Pointer release: a real drag performs the move/copy; an unmoved press is the deferred plain click.
     private void EndTextDrag(PointerStep s)
     {
-        bool wasDrag = _dragTextActive;
+        bool wasDrag = _gesture.DragActive;
         var drop = _dropPreview;
-        _dragTextArmed = false;
-        _dragTextActive = false;
+        _gesture.Reset();
         _dropPreview = null;
         s.Capture.Release();
         SetCursorShape(InputSystemCursorShape.IBeam);

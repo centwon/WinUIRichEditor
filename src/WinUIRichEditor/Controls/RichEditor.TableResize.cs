@@ -45,14 +45,12 @@ public partial class RichEditor
 
     private const double TableBorderGrab = 5;
 
-    private bool _resizingColumn;
-    private TableBlock? _resizingColTable;
+    // The table whose column is being dragged is the gesture's (_gesture.ResizingColumnTable).
     private int _resizingColIndex;
     private bool _resizingLastCol;
     private double _colResizeStartX, _initColW, _initNextColW;
 
-    private bool _resizingRow;
-    private TableBlock? _resizingRowTable;
+    // The table whose row is being dragged is the gesture's (_gesture.ResizingRowTable).
     private int _resizingRowIndex;
     private double _rowResizeStartY, _initRowH;
 
@@ -63,12 +61,12 @@ public partial class RichEditor
     // whole document into the undo stack, consume an undo step, or flip IsModified — which drives the
     // host's unsaved-changes prompt (the same "no empty undo step for a no-op" rule the key handlers
     // follow). The snapshot still precedes the first mutation because each Resize* pushes before it writes.
-    private bool _dragUndoPending;
+    // The arm is the gesture's (_gesture.UndoPending), so it ends with the resize.
 
     private void PushDragUndoOnce()
     {
-        if (!_dragUndoPending) return;
-        _dragUndoPending = false;
+        if (!_gesture.UndoPending) return;
+        _gesture.UndoPending = false;
         PushUndo(null);
     }
 
@@ -127,9 +125,7 @@ public partial class RichEditor
                 // Nothing is written on press — not even the missing widths LayoutTable already draws as 100.
                 // Padding here changed the document with no undo step and no IsModified (measured 2026-09-15:
                 // ColumnWidths 1 → 3 on a click); ResizeColumn pads after its undo checkpoint instead.
-                _dragUndoPending = true; // pushed on the first move (see PushDragUndoOnce)
-                _resizingColumn = true;
-                _resizingColTable = tb;
+                _gesture.BeginResizeColumn(tb, undoPending: true); // pushed on the first move (see PushDragUndoOnce)
                 _resizingColIndex = col;
                 _resizingLastCol = col >= tb.Columns - 1;
                 _colResizeStartX = pt.X;
@@ -143,7 +139,7 @@ public partial class RichEditor
     // Live column resize during a drag.
     private void ResizeColumn(Point pt)
     {
-        if (_resizingColTable is not { } tb) return;
+        if (_gesture.ResizingColumnTable is not { } tb) return;
         PushDragUndoOnce(); // snapshot before the first actual write
         const double minW = 20;
         double diff = pt.X - _colResizeStartX;
@@ -226,7 +222,7 @@ public partial class RichEditor
     // Finish BEFORE releasing: the release raises PointerCaptureLost, whose handler must find nothing live.
     private bool EndColumnResize(PointerStep s)
     {
-        if (!_resizingColumn) return false;
+        if (_gesture.ResizingColumnTable == null) return false;
         FinishColumnResize();
         s.Capture.Release();
         return true;
@@ -234,9 +230,7 @@ public partial class RichEditor
 
     private void FinishColumnResize()
     {
-        _resizingColumn = false;
-        _resizingColTable = null;
-        _dragUndoPending = false; // released without dragging: nothing was pushed, nothing to keep armed
+        _gesture.Reset(); // released without dragging: nothing was pushed, nothing to keep armed
         RaiseStatusChanged();
     }
 
@@ -258,9 +252,7 @@ public partial class RichEditor
             if (rect.Contains(pt))
             {
                 // No padding on press (see BeginColumnResizeAt); ResizeRow pads after its checkpoint.
-                _dragUndoPending = true; // pushed on the first move (see PushDragUndoOnce)
-                _resizingRow = true;
-                _resizingRowTable = tb;
+                _gesture.BeginResizeRow(tb, undoPending: true); // pushed on the first move (see PushDragUndoOnce)
                 _resizingRowIndex = row;
                 _rowResizeStartY = pt.Y;
                 _initRowH = height; // current rendered height (content- or user-driven)
@@ -273,7 +265,7 @@ public partial class RichEditor
     // by the cell content height (LayoutTable takes the max), so this can't clip text.
     private void ResizeRow(Point pt)
     {
-        if (_resizingRowTable is not { } tb) return;
+        if (_gesture.ResizingRowTable is not { } tb) return;
         PushDragUndoOnce(); // snapshot before the first actual write
         EnsureRowHeights(tb);
         double diff = pt.Y - _rowResizeStartY;
@@ -284,7 +276,7 @@ public partial class RichEditor
 
     private bool EndRowResize(PointerStep s)
     {
-        if (!_resizingRow) return false;
+        if (_gesture.ResizingRowTable == null) return false;
         FinishRowResize(); // before the release (see EndColumnResize)
         s.Capture.Release();
         return true;
@@ -292,9 +284,7 @@ public partial class RichEditor
 
     private void FinishRowResize()
     {
-        _resizingRow = false;
-        _resizingRowTable = null;
-        _dragUndoPending = false;
+        _gesture.Reset();
         RaiseStatusChanged();
     }
 
@@ -337,7 +327,7 @@ public partial class RichEditor
         if (!OnTableSelectBorder(pt, out var tb) || tb == null) return false;
         _selectedInline = null;
         _selectedBlock = tb;
-        _isSelecting = false;
+        EndDragSelect();
         CollapseSelectionToCaret();
         RestartBlink();
         InvalidateCanvas();

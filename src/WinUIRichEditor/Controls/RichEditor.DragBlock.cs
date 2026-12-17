@@ -14,13 +14,13 @@ namespace WinUIRichEditor.Controls;
 // drop. A press that never becomes a drag is only the selection it always was. One undo step either way.
 public partial class RichEditor
 {
-    private object? _dragObject;       // ImageBlock / TableBlock / InlineImage / InlineTable armed by the press
-    private bool _dragObjectActive;    // past the slop: the drop preview is live
+    // The object an armed drag carries, and whether it is past the slop, are the gesture's (_gesture.DraggedObject,
+    // _gesture.DragActive).
     private Point _dragObjectStart;    // press point, doc space
     private Point _dragObjectLast;     // last pointer point, doc space — re-evaluated when Ctrl changes mid-drag
 
     // Either drag shows the drop caret (DrawDropPreview) and takes Ctrl as its copy modifier.
-    private bool DropPreviewActive => _dragTextActive || _dragObjectActive;
+    private bool DropPreviewActive => _gesture.DragActive; // an object or a text drag past the slop
 
     // A press that has just selected an object: arm its drag and take the pointer.
     private void ArmObjectDrag(object? obj, Point docPt, PointerStep s)
@@ -32,8 +32,7 @@ public partial class RichEditor
     internal bool ArmObjectDragAt(object? obj, Point docPt)
     {
         if (IsReadOnly || Document == null || obj is not (ImageBlock or TableBlock or InlineImage or InlineTable)) return false;
-        _dragObject = obj;
-        _dragObjectActive = false;
+        _gesture.BeginDragObject(obj);
         _dragObjectStart = _dragObjectLast = docPt;
         _dropPreview = null;
         return true;
@@ -43,15 +42,15 @@ public partial class RichEditor
     // point the object may not go to (a move into its own cells) shows no caret and the no-drop cursor.
     internal void DragObjectMoved(Point docPt, bool ctrl)
     {
-        if (_dragObject == null) return;
+        if (_gesture.DraggedObject is not { } dragged) return;
         _dragObjectLast = docPt;
-        if (!_dragObjectActive)
+        if (!_gesture.DragActive)
         {
             if (Math.Abs(docPt.X - _dragObjectStart.X) + Math.Abs(docPt.Y - _dragObjectStart.Y) < MultiClickSlop) return;
-            _dragObjectActive = true;
+            _gesture.MarkDragActive();
         }
         var tp = GetPositionFromPoint(docPt);
-        _dropPreview = tp != null && CanDropObject(_dragObject, tp, copy: ctrl) && (!ctrl || MayCreate(_dragObject)) ? tp : null;
+        _dropPreview = tp != null && CanDropObject(dragged, tp, copy: ctrl) && (!ctrl || MayCreate(dragged)) ? tp : null;
         SetCursorShape(_dropPreview != null ? InputSystemCursorShape.Arrow : InputSystemCursorShape.UniversalNo);
         InvalidateCanvas();
     }
@@ -66,8 +65,8 @@ public partial class RichEditor
     // document changed; an unmoved press changes nothing (the object stays selected, as the press left it).
     internal bool FinishObjectDrag(bool copy)
     {
-        var obj = _dragObject;
-        bool wasDrag = _dragObjectActive;
+        var obj = _gesture.DraggedObject;
+        bool wasDrag = obj != null && _gesture.DragActive;
         var drop = _dropPreview;
         CancelObjectDrag();
         if (!wasDrag || obj == null || drop == null) return false;
@@ -78,10 +77,9 @@ public partial class RichEditor
     // undo) the object belongs to the document that was replaced.
     private void CancelObjectDrag()
     {
-        if (_dragObject == null) return;
-        bool wasActive = _dragObjectActive;
-        _dragObject = null;
-        _dragObjectActive = false;
+        if (_gesture.DraggedObject == null) return;
+        bool wasActive = _gesture.DragActive;
+        _gesture.Reset();
         _dropPreview = null;
         if (wasActive) { SetCursorShape(InputSystemCursorShape.IBeam); InvalidateCanvas(); }
     }
@@ -92,8 +90,8 @@ public partial class RichEditor
     {
         // Driven by the KEY handlers (Ctrl pressed/released mid-drag), so the live keyboard state is the
         // right source here — unlike the pointer path, which carries the modifiers on its PointerStep.
-        if (_dragObjectActive) DragObjectMoved(_dragObjectLast, Ctrl);
-        else if (_dragTextActive) InvalidateCanvas();
+        if (_gesture.DraggedObject != null && _gesture.DragActive) DragObjectMoved(_dragObjectLast, Ctrl);
+        else if (_gesture.IsTextDrag && _gesture.DragActive) InvalidateCanvas();
     }
 
     private void OnEditorKeyUp(object sender, KeyRoutedEventArgs e)

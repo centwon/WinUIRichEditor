@@ -266,16 +266,20 @@ public class ControlUpstream115To119Tests
         var img = new ImageBlock { Width = 10, Height = 10 };
         img.SetImageData(TinyPng, "image/png");
         var ed = Editor(P("a"), img, P("b"));
-        SetField(ed, "_resizingImage", ed.Document!.Blocks.OfType<ImageBlock>().Single());
-        SetField(ed, "_resizingColumn", true);
+        // One gesture at a time (PointerGesture): a picture resize, then a column resize.
+        ed._gesture.BeginResizeImage(ed.Document!.Blocks.OfType<ImageBlock>().Single(), undoPending: true);
         ed.StartFormatPainter();
         Assert.NotNull(Field(ed, "_painterFmt"));
 
         ed.IsReadOnly = true;
 
-        Assert.Null(Field(ed, "_resizingImage"));
-        Assert.False((bool)Field(ed, "_resizingColumn")!);
+        Assert.Null(ed._gesture.ResizingImage);
         Assert.Null(Field(ed, "_painterFmt"));
+
+        ed.IsReadOnly = false;
+        ed._gesture.BeginResizeColumn(new TableBlock(), undoPending: true);
+        ed.IsReadOnly = true;
+        Assert.Null(ed._gesture.ResizingColumnTable);
     });
 
     // ---- #117: the alt text goes along when a picture changes between block and inline ----

@@ -205,7 +205,7 @@ public class ControlImageResizeTests
             var band = bands.OrderBy(b => Math.Abs(b.X + b.Width / 2 - rect.Right)).First();
             var onHandle = new Point(band.X + band.Width / 2, rect.Top + rect.Height / 2);
             Assert.Equal(Grip.Right, RichEditor.GripAt(rect, onHandle));
-            bool Resizing(string field) => T.GetField(field, NP)!.GetValue(ed) is true or ImageBlock;
+            bool Resizing(string field) => field == "_resizingImage" ? ed._gesture.ResizingImage != null : ed._gesture.ResizingColumnTable != null;
             void Release() { Call(ed, "FinishImageResize"); Call(ed, "FinishColumnResize"); }
 
             Assert.True(OnColumn(onHandle), "the handle is not on the column boundary — this test proves nothing");

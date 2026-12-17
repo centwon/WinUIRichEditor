@@ -409,7 +409,7 @@ public class ControlDragObjectTests
             Call(ed, "DragObjectMoved", new Point(press.X, r.Bottom + 2000), false);
             Assert.True((bool)Call(ed, "FinishObjectDrag", false)!);
             Assert.Equal("top,mid,T,end", Shape(ed));
-            Assert.Null(Field(ed, "_dragObject"));
+            Assert.Null(ed._gesture.DraggedObject);
             Assert.Null(Field(ed, "_dropPreview"));
         });
     }
