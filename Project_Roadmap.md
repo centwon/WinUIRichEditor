@@ -22,6 +22,12 @@ WinUI 3 + Win2D 리치텍스트 에디터. `AvaloniaRichEditor`의 WinUI 포트�
 | AOT | self-contained 게시 성공(2026-09-29): 네이티브 exe **15.2MB**, 게시 **74.7MB**(pdb 제외), CoreCLR·관리 dll 없음 |
 | 공개 표면 | **670**줄 — `PublicAPI.Shipped.txt`로 추적, 1.3.0은 추가 + **개명 하나**(`TextForeground`→`DefaultForeground`, SemVer 예외로 CHANGELOG에 기록), Unshipped 비어 있음 |
 
+### HTML 소프트 줄바꿈 뒤 공백 왕복 (2026-12-17, 미릴리스) — 상류 퍼즈 시드 14192·19657, 상류 #121과 같은 수정
+- `PreserveDroppableSpaces`가 줄바꿈 앞 공백만 `&nbsp;`로 썼다. `"\n "`은 `<br/> `로 나가 사라졌고, 분리된 `" "` run은 1회차에
+  살았다가 리더가 `"\n "`으로 합쳐 2회차에 사라졌다. 포트 퍼즈는 이 모양에 안 닿아 시드 20000에서도 초록이었다(상류 퍼즈가 잡음).
+- 수정: 줄바꿈 바로 뒤 공백도 `&nbsp;`. 회귀 2건(한 run·분리 run), 수정 빼면 2건 빨강. 로컬 전체 스위트·시드 20000 퍼즈는 화면 잠김(OS 클립보드 접근 거부로
+  WinUI 호스트 테스트가 멈춤, 변경 없는 main도 같음)으로 못 돌려 CI로 확인.
+
 ### 상류 #115~#119 대조 (2026-12-17, 미릴리스, 브랜치 `claude/upstream-115-119-backport`)
 - 상류가 1.4.1 뒤 병합한 5개 PR(#114 호스트 API, 두 차례 감사의 보안·세부·현지화, #118 `UseProxy = false`)을 항목별로 대조.
   공개 API는 추가만(상류와 같은 이름): `Run.Tag`, `SelectAll()`, `DeleteSelection()`, `SetRunTag(string?)`, `HyperlinkClicked`(+EventArgs).

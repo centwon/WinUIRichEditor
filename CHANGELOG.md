@@ -72,6 +72,14 @@ and follows [Semantic Versioning](https://semver.org/).
 - 현지화: `RichEditorLocalization`을 다른 스레드에서 등록·전환해도 안전하다(잠금). `LanguageChanged`를 다른 스레드에서 받으면
   보기도 UI 스레드로 넘겨 처리한다.
 
+### 고침 — HTML 왕복에서 소프트 줄바꿈 뒤 공백이 사라짐
+
+- 소프트 줄바꿈(Shift+Enter) 바로 뒤 공백(`"\n "`)이 `<br/> `로 나가, 줄 머리 공백이라 HTML이 접거나 리더가 `<br>` 뒤
+  구분자로 버렸다. 따로 있던 `" "` run은 첫 왕복에 `&nbsp;`로 살았다가 하나로 합쳐져 두 번째 왕복에 사라졌다. 줄바꿈 앞 공백처럼
+  뒤 공백도 `&nbsp;`로 쓴다(읽을 때는 일반 공백). 상류 AvaloniaRichEditor의 시드 20000 퍼즈(14192·19657)에서 찾았고 같은 수정이다
+  (centwon/AvaloniaRichEditor#121). 포트 퍼즈 생성기는 이 모양을 만들지 않는다.
+- 테스트: `FormatterRoundTripTests.Html_RoundTrips_ASpaceAfterASoftBreak` 2건(한 run·분리 run), 수정 빼면 2건 빨강.
+
 ## [1.4.1] - 2026-12-05
 
 > 상류 AvaloniaRichEditor 1.4.1과 같은 판이다. 고침만 있고 공개 API는 1.4.0과 같다.

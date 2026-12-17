@@ -411,6 +411,31 @@ public class FormatterRoundTripTests
         Assert.Equal(expected, string.Concat(twice.Blocks.OfType<Paragraph>().Select(Plain)));
     }
 
+    // The space right AFTER a soft break. `"\n "` went out as `<br/> `: a space at the start of a line, which
+    // HTML collapses, and with nothing after it in the run a whitespace-only node behind the <br/>, which the
+    // reader drops as a separator. A separate " " run survived the first trip as &nbsp;, came back coalesced
+    // into `"\n "`, and was lost on the second — upstream's HTML fuzz at 20000 seeds (14192, 19657,
+    // centwon/AvaloniaRichEditor#121); the port's fuzz never builds this shape, so it was checked by hand.
+    [Theory]
+    [InlineData(false)] // one run "\n " — lost on the first trip
+    [InlineData(true)]  // "\n" then " " — lost on the second
+    public void Html_RoundTrips_ASpaceAfterASoftBreak(bool splitRuns)
+    {
+        var doc = new FlowDocument();
+        var p = new Paragraph();
+        p.Inlines.Add(new Run { Text = "a", FontSize = 8 });
+        if (splitRuns) { p.Inlines.Add(new Run { Text = "\n" }); p.Inlines.Add(new Run { Text = " " }); }
+        else p.Inlines.Add(new Run { Text = "\n " });
+        p.Inlines.Add(new Run { Text = "b", FontFamily = "Arial" });
+        doc.Blocks.Add(p);
+
+        var once = HtmlDocumentFormatter.ParseHtml(HtmlDocumentFormatter.ToHtml(doc));
+        Assert.Equal("a\n b", string.Concat(once.Blocks.OfType<Paragraph>().Select(Plain)));
+
+        var twice = HtmlDocumentFormatter.ParseHtml(HtmlDocumentFormatter.ToHtml(once));
+        Assert.Equal("a\n b", string.Concat(twice.Blocks.OfType<Paragraph>().Select(Plain)));
+    }
+
     [Fact]
     public void Html_ForeignNbsp_IsContent_NotACollapsibleSeparator()
     {
