@@ -104,6 +104,9 @@ and follows [Semantic Versioning](https://semver.org/).
   이제 키(Ctrl·Shift·Alt·Windows 키만 누른 것은 빼고)를 누르면 그림·열·행 크기 조절이 놓은 것처럼 끝나고 키가 동작한다.
   상류 AvaloniaRichEditor와 같은 수정이다.
 - 테스트: `ControlTableResizeTests.DeletingTheTable_MidColumnDrag_EndsTheDrag_AndOneUndoBringsItBack` 2건(최상위·중첩), 수정 빼면 2건 빨강.
+- 그렇게 키로 끝난 크기 조절에서 마우스를 놓을 때, 포맷 페인터가 켜져 있고 텍스트 선택이 있으면(끄는 중 Shift+→) 그 선택에 서식이
+  칠해졌다. 페인터는 끌어 선택이 끝날 때만 적용된다(상류와 같다). 테스트:
+  `ControlPointerSequenceTests.AReleaseAfterAKeyEndedAResize_DoesNotApplyThePainter`, 수정 빼면 빨강.
 - 테스트: `FormatterRoundTripTests.Html_AdjacentListItemsWithDifferentMarkers_KeepEachMarker` 2건(본문·셀), 수정 빼면 2건 빨강.
 
 ## [1.4.1] - 2026-12-05

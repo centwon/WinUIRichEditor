@@ -816,4 +816,43 @@ public class ControlPointerSequenceTests
             Assert.False(ed.HasSelection);
         });
     }
+
+    // ---- a key ends a resize; its release is no drag-select ------------------------------------------
+
+    // A key ends a column drag the way a release does (EndResizeOnKey). The release that follows then found nothing
+    // live and took the plain release path, which applies an armed format painter to the selection — so with the
+    // painter armed and text selected (Shift+→ while dragging), letting go of a COLUMN EDGE painted the text. The
+    // painter belongs to the end of a drag-select (upstream applies it only there): a press that began a resize does not.
+    [Fact]
+    public void AReleaseAfterAKeyEndedAResize_DoesNotApplyThePainter()
+    {
+        Hosted(ed =>
+        {
+            Load(ed, Para("top text"), Table(), Para("end"));
+            var tb = ed.Document!.Blocks.OfType<TableBlock>().Single();
+            var top = (Paragraph)ed.Document.Blocks[0];
+            T.GetField("_caret", NP)!.SetValue(ed, new TextPointer(top, 3));
+            T.GetField("_selStart", NP)!.SetValue(ed, new TextPointer(top, 0));
+            T.GetField("_selEnd", NP)!.SetValue(ed, new TextPointer(top, 3));
+            ed.StartFormatPainter();
+            try
+            {
+                Assert.True(ed.IsFormatPainterActive);
+                var edge = ColumnEdge(ed, tb, 0);
+                var cap = new FakeCapture(ed);
+
+                ed.PointerPressedCore(Step(edge, cap));
+                Assert.NotNull(ed._gesture.ResizingColumnTable);
+                Call(ed, "HandleObjectSelectionKey", Windows.System.VirtualKey.Right, false, true); // Shift+→ mid-drag
+                Call(ed, "MoveCaretRight", true);
+                Assert.Null(ed._gesture.ResizingColumnTable);
+                Assert.True(ed.HasSelection, "there is no selection to paint — this test proves nothing");
+
+                ed.PointerReleasedCore(Step(edge, cap));
+                Assert.True(ed.IsFormatPainterActive, "letting go of the column edge applied the format painter");
+                Assert.False(cap.Held);
+            }
+            finally { ed.CancelFormatPainter(); }
+        });
+    }
 }

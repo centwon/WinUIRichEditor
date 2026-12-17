@@ -350,6 +350,7 @@ public partial class RichEditor
     internal void PointerPressedCore(PointerStep s)
     {
         _pressLink = null; // every press re-arms; a stale value must never fire on a later release
+        _resizeEndedByKey = false;
         _canvas.Focus(FocusState.Pointer);
         // Right button is handled by RightTapped (context menu); don't collapse the selection here.
         if (s.RightButton) return;
@@ -601,7 +602,9 @@ public partial class RichEditor
         EndDragSelect();
         StopAutoScroll();
         s.Capture.Release();
-        if (IsFormatPainterActive) ApplyFormatPainterToSelection();
+        bool afterResize = _resizeEndedByKey;
+        _resizeEndedByKey = false;
+        if (IsFormatPainterActive && !afterResize) ApplyFormatPainterToSelection();
         // Link click: launch only if the press stayed a CLICK (no selection was dragged out
         // and the pointer didn't travel) — a drag over link text selects, exactly like a browser.
         if (_pressLink is { } pl)
@@ -934,7 +937,15 @@ public partial class RichEditor
         if (_gesture.ResizingColumnTable != null) FinishColumnResize();
         else if (_gesture.ResizingRowTable != null) FinishRowResize();
         else if (_gesture.ResizingImage != null || _gesture.ResizingInline != null) FinishImageResize();
+        else return;
+        _resizeEndedByKey = true;
     }
+
+    // The press that is still down began a resize a key has ended. Its release then finds nothing live and takes the
+    // plain path, which must not apply an armed format painter: the painter belongs to the end of a drag-select (upstream
+    // applies it only there), and here a selection made by Shift+→ mid-drag was painted on letting go of a column edge.
+    // Every press clears it.
+    private bool _resizeEndedByKey;
 
     private void OnEditorKeyDown(object sender, KeyRoutedEventArgs e)
     {
