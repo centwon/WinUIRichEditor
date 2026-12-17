@@ -22,6 +22,13 @@ WinUI 3 + Win2D 리치텍스트 에디터. `AvaloniaRichEditor`의 WinUI 포트�
 | AOT | self-contained 게시 성공(2026-09-29): 네이티브 exe **15.2MB**, 게시 **74.7MB**(pdb 제외), CoreCLR·관리 dll 없음 |
 | 공개 표면 | **670**줄 — `PublicAPI.Shipped.txt`로 추적, 1.3.0은 추가 + **개명 하나**(`TextForeground`→`DefaultForeground`, SemVer 예외로 CHANGELOG에 기록), Unshipped 비어 있음 |
 
+### 끌어 선택이 문서 교체를 넘어 남음 (2026-12-17, 미릴리스, 브랜치 `claude/pointer-gesture`)
+- 상류 상호작용 상태 정리(포인터 제스처 한 값으로)를 대조하다 찾았다. 포트의 `ResetInteractionState`는 끌어 선택(`_isSelecting`)과
+  자동 스크롤을 끝내지 않아, 끄는 중 문서가 바뀌면 다음 이동이 새 문서를 선택하고 타이머가 계속 굴렸다. 상류는 문서 교체 때 끝낸다.
+- 수정: 문서 교체 때 `_isSelecting = false` + `StopAutoScroll()`(읽기 전용 전환은 그대로 — `CancelAllInteractiveModes`에 넣지 않음).
+  회귀 1건, 두 줄을 하나씩 빼면 각각 빨강. 로컬은 화면 잠김으로 전체 스위트가 멈춰(클립보드·UI 대기 시간 초과, 변경 없는 기준도 같음)
+  관련 클래스 8개 95건으로 확인.
+
 ### HTML 소프트 줄바꿈 뒤 공백 왕복 (2026-12-17, 미릴리스) — 상류 퍼즈 시드 14192·19657, 상류 #121과 같은 수정
 - `PreserveDroppableSpaces`가 줄바꿈 앞 공백만 `&nbsp;`로 썼다. `"\n "`은 `<br/> `로 나가 사라졌고, 분리된 `" "` run은 1회차에
   살았다가 리더가 `"\n "`으로 합쳐 2회차에 사라졌다. 포트 퍼즈는 이 모양에 안 닿아 시드 20000에서도 초록이었다(상류 퍼즈가 잡음).

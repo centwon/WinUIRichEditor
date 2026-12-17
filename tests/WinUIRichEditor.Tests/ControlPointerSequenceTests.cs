@@ -788,4 +788,32 @@ public class ControlPointerSequenceTests
             }
         });
     }
+
+    // ---- a document swap ends a drag-select --------------------------------------------------------
+
+    // A host that loads a file — or an undo, which swaps in a snapshot — while the user is drag-selecting: the
+    // drag belongs to the document being left. It stayed on (ResetInteractionState ended every other drag but not
+    // this one), so the next move went on selecting in the NEW document from its start, and the auto-scroll timer
+    // kept scrolling it. Upstream ends it with the document.
+    [Fact]
+    public void ADocumentSwap_EndsADragSelect_AndItsAutoScroll()
+    {
+        Hosted(ed =>
+        {
+            Load(ed, Para("the first line of the document being left"), Para("b"), Para("c"));
+            var cap = new FakeCapture(ed);
+            var at = CaretPoint(ed);
+            ed.PointerPressedCore(Step(new Point(at.X + 2, at.Y + 4), cap));
+            Assert.True((bool)Field(ed, "_isSelecting")!, "the press did not start a drag-select");
+            ed.PointerMovedCore(Step(new Point(at.X + 2, at.Y + 5000), cap)); // past the viewport's bottom
+            Assert.NotEqual(0.0, (double)Field(ed, "_autoScrollVel")!);
+
+            Load(ed, Para("the first line of the document just opened"), Para("y"));
+            Assert.Equal(0.0, (double)Field(ed, "_autoScrollVel")!);
+            ed.PointerMovedCore(Step(new Point(at.X + 120, at.Y + 4), cap));
+            Assert.False(ed.HasSelection, "a move after the swap went on selecting in the new document");
+            ed.PointerReleasedCore(Step(new Point(at.X + 120, at.Y + 4), cap));
+            Assert.False(ed.HasSelection);
+        });
+    }
 }

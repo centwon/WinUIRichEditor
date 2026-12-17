@@ -193,6 +193,10 @@ public partial class RichEditor
     {
         ClearObjectSelection();
         _pendingCaretStyles = null;
+        // A drag-select too, with its auto-scroll: left on, the next move went on selecting in the NEW document and the
+        // timer kept scrolling it (upstream ends it here). Not in CancelAllInteractiveModes: a viewer selects too.
+        _isSelecting = false;
+        StopAutoScroll();
         CancelAllInteractiveModes();
     }
 

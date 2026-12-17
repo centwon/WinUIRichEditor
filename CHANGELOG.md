@@ -88,6 +88,14 @@ and follows [Semantic Versioning](https://semver.org/).
   상류 AvaloniaRichEditor에도 같은 코드가 있다.
 - 퍼즈 시드 13779(시드 20000)에서 찾았다 — 사이의 빈 문단이 첫 왕복에서는 두 목록으로 갈라 가렸다가, 그 빈 문단이 왕복에서
   빠지면서 두 번째 왕복에 모양이 바뀌었다.
+
+### 고침 — 끌어 선택 중 문서가 바뀌면 선택이 이어짐
+
+- 끌어 선택하는 동안 문서가 바뀌면(호스트가 파일을 불러옴, 끄는 중 실행 취소) 그 끌기가 끝나지 않아, 다음 포인터 이동이 새 문서의
+  처음부터 선택을 넓혔고 화면 끝에서 시작된 자동 스크롤이 새 문서를 계속 굴렸다. 다른 끌기·리사이즈는 이미 문서와 함께 끝났다.
+  이제 끌어 선택과 자동 스크롤도 문서 교체(`NotifyDocumentChanged` 포함)와 함께 끝난다. 상류 AvaloniaRichEditor와 같은 동작이다.
+  읽기 전용 전환은 전처럼 끌어 선택을 끝내지 않는다(뷰어도 선택한다).
+- 테스트: `ControlPointerSequenceTests.ADocumentSwap_EndsADragSelect_AndItsAutoScroll`, 수정의 두 줄을 하나씩 빼면 각각 빨강.
 - 테스트: `FormatterRoundTripTests.Html_AdjacentListItemsWithDifferentMarkers_KeepEachMarker` 2건(본문·셀), 수정 빼면 2건 빨강.
 
 ## [1.4.1] - 2026-12-05
