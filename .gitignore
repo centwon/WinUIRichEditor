@@ -4,6 +4,9 @@
 [Pp]ublish/
 *.user
 
+## Test results
+[Tt]est[Rr]esults/
+
 ## Visual Studio
 .vs/
 *.suo
