@@ -22,6 +22,15 @@ WinUI 3 + Win2D 리치텍스트 에디터. `AvaloniaRichEditor`의 WinUI 포트�
 | AOT | self-contained 게시 성공(2026-09-29): 네이티브 exe **15.2MB**, 게시 **74.7MB**(pdb 제외), CoreCLR·관리 dll 없음 |
 | 공개 표면 | **670**줄 — `PublicAPI.Shipped.txt`로 추적, 1.3.0은 추가 + **개명 하나**(`TextForeground`→`DefaultForeground`, SemVer 예외로 CHANGELOG에 기록), Unshipped 비어 있음 |
 
+### 표 리사이즈 중 키 (2026-12-18, 미릴리스, 브랜치 `claude/pointer-gesture`) — 상류에서 먼저 재현, 같은 수정
+- 표를 선택한 채 열 경계를 잡고 Delete: 표는 지워지는데 제스처가 남아 다음 이동이 지워진 표에 폭을 씀(150→190, 중첩 90→130), 미뤄 둔
+  Undo 체크포인트가 지운 뒤에 빈 단계로 들어가 Undo 한 번으로 표가 안 돌아옴.
+- 수정: `EndResizeOnKey` — 수식 키만이 아닌 키는 그림·열·행 리사이즈를 `Finish*`로(놓기와 같게 `StatusChanged` 포함) 끝낸다. 위치는
+  `HandleObjectSelectionKey` 첫 줄: `OnEditorKeyDown`은 `KeyRoutedEventArgs`를 만들 수 없어 테스트가 못 닿고, 공통 키 진입점이 따로 없다.
+  AltGr 검사 뒤 모든 키가 맨 먼저 거치는 단계다. 수식 키(Ctrl·Shift·Alt·Win)만은 끝내지 않는다(끄는 중 Ctrl을 눌러도 끌기는 그대로).
+- 회귀 2건(최상위·중첩), 호출을 빼면 2건 빨강. 관련 클래스 120건 초록. 남은 틈: 키로 끝난 뒤의 놓기는 일반 놓기 경로를 타,
+  포맷 페인터가 켜져 있고 텍스트 선택이 있으면(예: 끄는 중 Shift+→) 그 선택에 서식을 칠한다 — 드묾, 미처리.
+
 ### 포인터 제스처를 한 값으로 (2026-12-17, 미릴리스 — 공개 API·동작 변경 없음, 브랜치 `claude/pointer-gesture`) — 상류와 같은 타입
 - 끌어 선택·그림/글자처럼 그림/열/행 리사이즈·개체 끌기·글자 끌기가 bool+대상 필드(`_isSelecting`, `_resizingImage`/`_resizingInline`,
   `_resizingColumn`/`_resizingColTable`, `_resizingRow`/`_resizingRowTable`, `_dragUndoPending`, `_dragObject`/`_dragObjectActive`,

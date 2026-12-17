@@ -96,6 +96,14 @@ and follows [Semantic Versioning](https://semver.org/).
   이제 끌어 선택과 자동 스크롤도 문서 교체(`NotifyDocumentChanged` 포함)와 함께 끝난다. 상류 AvaloniaRichEditor와 같은 동작이다.
   읽기 전용 전환은 전처럼 끌어 선택을 끝내지 않는다(뷰어도 선택한다).
 - 테스트: `ControlPointerSequenceTests.ADocumentSwap_EndsADragSelect_AndItsAutoScroll`, 수정의 두 줄을 하나씩 빼면 각각 빨강.
+
+### 고침 — 표 열·행을 끄는 중 키를 누르면 끌기가 이어짐
+
+- 표를 개체로 선택한 채 그 열 경계를 끌면 선택이 유지되는데, 그때 Delete로 표를 지우면 끌기가 끝나지 않아 다음 이동이 지워진 표에
+  폭을 계속 썼고, 끌기가 미뤄 둔 실행 취소 단계를 지운 뒤에 빈 단계로 넣어 실행 취소 한 번으로 표가 돌아오지 않았다(최상위·중첩 표).
+  이제 키(Ctrl·Shift·Alt·Windows 키만 누른 것은 빼고)를 누르면 그림·열·행 크기 조절이 놓은 것처럼 끝나고 키가 동작한다.
+  상류 AvaloniaRichEditor와 같은 수정이다.
+- 테스트: `ControlTableResizeTests.DeletingTheTable_MidColumnDrag_EndsTheDrag_AndOneUndoBringsItBack` 2건(최상위·중첩), 수정 빼면 2건 빨강.
 - 테스트: `FormatterRoundTripTests.Html_AdjacentListItemsWithDifferentMarkers_KeepEachMarker` 2건(본문·셀), 수정 빼면 2건 빨강.
 
 ## [1.4.1] - 2026-12-05

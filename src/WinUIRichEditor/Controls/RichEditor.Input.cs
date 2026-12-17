@@ -882,6 +882,7 @@ public partial class RichEditor
     // clears it. True when the key is used up here.
     private bool HandleObjectSelectionKey(VirtualKey key, bool ctrl, bool shift)
     {
+        EndResizeOnKey(key);
         if (!HasBlockSelection) return false;
         if (key is VirtualKey.Delete or VirtualKey.Back)
         {
@@ -917,6 +918,22 @@ public partial class RichEditor
             InvalidateCanvas();
         }
         return false;
+    }
+
+    // A key ends a picture, column or row resize the way a release does, and then does what it does. The object
+    // selection stays through such a drag (the press on a boundary or handle comes first), so Delete removed the table
+    // being dragged while the drag went on: the next move wrote widths into the removed table and pushed the drag's
+    // pending undo checkpoint after the deletion — an empty step, so one Undo did not bring the table back (upstream,
+    // same day). A modifier alone changes nothing mid-drag, so it ends nothing. Called first in
+    // HandleObjectSelectionKey, the step every key takes after the AltGr check — tests reach it there.
+    private void EndResizeOnKey(VirtualKey key)
+    {
+        if (key is VirtualKey.Control or VirtualKey.LeftControl or VirtualKey.RightControl or VirtualKey.Shift
+            or VirtualKey.LeftShift or VirtualKey.RightShift or VirtualKey.Menu or VirtualKey.LeftMenu or VirtualKey.RightMenu
+            or VirtualKey.LeftWindows or VirtualKey.RightWindows) return;
+        if (_gesture.ResizingColumnTable != null) FinishColumnResize();
+        else if (_gesture.ResizingRowTable != null) FinishRowResize();
+        else if (_gesture.ResizingImage != null || _gesture.ResizingInline != null) FinishImageResize();
     }
 
     private void OnEditorKeyDown(object sender, KeyRoutedEventArgs e)

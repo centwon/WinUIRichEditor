@@ -395,4 +395,38 @@ public class ControlTableResizeTests
         Assert.Equal(x0 + 100, AfterX(), 1);
         ReleaseColumn(ed);
     });
+
+    // ---- a key mid-drag -----------------------------------------------------------------------------
+
+    // A table selected as an object keeps its selection while its column edge is dragged (the press on a boundary
+    // comes first), so Delete removed the table mid-drag — and the drag went on: the next move wrote widths into the
+    // removed table, and pushed the drag's pending undo checkpoint AFTER the deletion, an empty step, so one Undo did
+    // not bring the table back. A key now ends a resize the way a release does (upstream, same day). Top-level and
+    // nested alike. The key is driven through HandleObjectSelectionKey, the step every key takes after the AltGr
+    // check (a KeyRoutedEventArgs cannot be constructed).
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DeletingTheTable_MidColumnDrag_EndsTheDrag_AndOneUndoBringsItBack(bool nested) => Hosted(ed =>
+    {
+        TableBlock tb;
+        if (nested) tb = Nested(ed, 90, 90).inner;
+        else { Load(ed, Around(Table(1, 3, 150))); tb = TopTable(ed); }
+        int Tables() => ed.Document!.Blocks.OfType<TableBlock>().Sum(t => 1 + t.Cells.SelectMany(r => r).SelectMany(c => c.Blocks).OfType<TableBlock>().Count());
+        int before = Tables();
+        T.GetField("_selectedBlock", NP)!.SetValue(ed, tb);
+        var p = ColumnEdge(ed, tb, 0);
+        Assert.True(PressColumn(ed, p));
+
+        Assert.True((bool)Call(ed, "HandleObjectSelectionKey", Windows.System.VirtualKey.Delete, false, false)!);
+        Assert.Equal(before - 1, Tables());
+
+        double w = tb.ColumnWidths[0];
+        MoveColumn(ed, p, 40);
+        Assert.Equal(w, tb.ColumnWidths[0]); // nothing written into the removed table
+        ReleaseColumn(ed);
+
+        ed.Undo();
+        Assert.Equal(before, Tables());
+    });
 }
