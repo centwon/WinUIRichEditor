@@ -31,6 +31,9 @@ and follows [Semantic Versioning](https://semver.org/).
   읽을 때 복원한다. 태그가 다른 글자는 서로 합쳐지지 않는다.
 
 ### 고침 — 문서 형식·가져오기
+- HTML: 탭 문자가 왕복에서 공백이 됐다(`a⇥b` → `a b`; RTF·JSON은 보존). 탭을 `<span style="white-space:pre">&#9;</span>`로 쓰고,
+  리더는 `white-space`가 `pre`·`pre-wrap`·`break-spaces`인 span의 글을 그대로 읽는다. 탭 옆 공백은 소프트 줄바꿈 옆처럼 `&nbsp;`로
+  쓴다. 탭 없는 글의 출력은 그대로이고, 상류와 같은 바이트다.
 - 구분선의 `Indent`를 JSON/`.flow`에 쓰고 읽는다(모델에만 있고 파일에서 빠졌다).
 - HTML: 두 인라인 요소 사이의 공백이 바깥 `<span>`·링크의 서식과 `data-are-tag`를 잃던 것, 문단·목록 항목·제목의 `style`이 그 안
   글자에 닿지 않던 것, 겹치는 `rowspan`/`colspan` 표가 일관되지 않은 병합 격자를 만들던 것. 표 행 수도 열처럼 가져오기 상한 안에서

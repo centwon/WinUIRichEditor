@@ -44,8 +44,10 @@ WinUI 3 + Win2D 리치텍스트 에디터. `AvaloniaRichEditor`의 WinUI 포트�
   블록 캐럿 표의 Tab/Shift+Tab 빈 단계(그 키 경로가 포트에 없다).
 - **들여오지 않은 것**: 상류의 명령 × 선택 상태 행렬 테스트(`CommandMatrixTests`)는 Avalonia 헤드리스 창에 묶여 있어 옮기지 않았다.
   여기서 같은 행렬을 돌리면 포트만의 빈 단계가 더 나올 수 있다.
-- 상류가 남긴 것은 여기서도 그대로다: HTML 왕복에서 탭 → 공백(형식을 바꿔야 해 두 레포가 같이 정할 일), 그래핌 클러스터 안에서
-  멈추는 ←/→·Backspace, 로더로 들어온 U+2028 등.
+- **HTML 탭 왕복**(같은 날, 사용자 결정으로 두 레포 같이): 탭을 `<span style="white-space:pre">&#9;</span>`로 쓰고 리더가
+  `white-space:pre` span의 글을 그대로 읽는다. 탭 옆 공백은 `&nbsp;`. 상류와 같은 바이트(상류 PR #126). `HtmlTabRoundTripTests` 20건
+  (기록기 수정을 빼면 13건 빨강), `DocumentFuzzTests` 알파벳에 탭 추가(3,000시드 초록).
+- 상류가 남긴 것은 여기서도 그대로다: 그래핌 클러스터 안에서 멈추는 ←/→·Backspace, 로더로 들어온 U+2028 등.
 
 ### 포인터 제스처를 한 값으로 (2026-12-17, 미릴리스 — 공개 API·동작 변경 없음, 브랜치 `claude/pointer-gesture`) — 상류와 같은 타입
 - 끌어 선택·그림/글자처럼 그림/열/행 리사이즈·개체 끌기·글자 끌기가 bool+대상 필드(`_isSelecting`, `_resizingImage`/`_resizingInline`,

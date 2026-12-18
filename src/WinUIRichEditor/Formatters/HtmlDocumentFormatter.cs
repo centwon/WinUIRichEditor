@@ -820,6 +820,15 @@ public static class HtmlDocumentFormatter
     // Whitespace that HTML would collapse away, i.e. what makes a text node pure layout rather than
     // content. A node of nothing but &nbsp; is CONTENT and must not be mistaken for a separator, which
     // is why this is not string.IsNullOrWhiteSpace (that counts U+00A0 as whitespace).
+    // Text directly inside a span that turns whitespace collapsing off (white-space: pre, pre-wrap, break-spaces —
+    // not pre-line, which still collapses tabs and spaces). Only a span: a foreign block styled that way keeps
+    // being read as before.
+    private static readonly System.Text.RegularExpressions.Regex RxWhiteSpacePre =
+        new(@"white-space\s*:\s*(pre(?!-line)|break-spaces)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    private static bool IsPreservedText(HtmlNode textNode)
+        => textNode.ParentNode is { Name: "span" } span && RxWhiteSpacePre.IsMatch(Attr(span, "style"));
+
     private static bool IsCollapsibleWhitespace(string s)
     {
         if (s.Length == 0) return true;
@@ -1285,6 +1294,14 @@ public static class HtmlDocumentFormatter
                     // monospace face when nothing more specific was inherited.
                     if (text.Length > 0)
                         p.Inlines.Add(new Run { Text = text.Replace("\r\n", "\n").Replace('\r', '\n'), FontWeight = NormalizeWeight(cw), FontStyle = cs, Foreground = cc, FontSize = sz, NavigateUri = cu, Background = cbg, FontFamily = cfam ?? "Consolas", TextDecorations = MakeDecorations(cunder, cstrike), Tag = ctag });
+                    return;
+                }
+                if (IsPreservedText(child))
+                {
+                    // Verbatim: this is how the writer carries a tab (EmitInline), and what the span asks for.
+                    text = text.Replace("\r\n", "\n").Replace('\r', '\n');
+                    if (text.Length > 0)
+                        p.Inlines.Add(new Run { Text = text, FontWeight = NormalizeWeight(cw), FontStyle = cs, Foreground = cc, FontSize = sz, NavigateUri = cu, Background = cbg, FontFamily = cfam, TextDecorations = MakeDecorations(cunder, cstrike), Tag = ctag });
                     return;
                 }
                 if (IsCollapsibleWhitespace(text))
@@ -1807,6 +1824,10 @@ public static class HtmlDocumentFormatter
         // newline collapses to a space in HTML, silently losing the break on export/copy. The parser's
         // inverse (ParseInlines) already turns <br> back into a "\n" run, so this closes the round-trip.
         t = t.Replace("\n", "<br/>");
+        // A tab is collapsible whitespace in HTML: `a\tb` came back as `a b`. In a white-space:pre span it is
+        // content — a browser renders it as a tab, and the reader keeps such a span's text (IsPreservedText).
+        // Same bytes as upstream.
+        t = t.Replace("\t", "<span style=\"white-space:pre\">&#9;</span>", StringComparison.Ordinal);
 
         var styles = new List<string>();
         // Strip what would break the CSS string or declaration BEFORE AttrEscape, so the entities it emits (&amp;,
@@ -1904,12 +1925,15 @@ public static class HtmlDocumentFormatter
         if (s.Length == 0) return s;
         if (s.AsSpan().TrimStart(' ').Length == 0)
             return string.Concat(Enumerable.Repeat("&nbsp;", s.Length));
-        if (s.Contains(" \n", StringComparison.Ordinal) || s.Contains("\n ", StringComparison.Ordinal))
+        // A tab splits the text the same way a soft break does (it goes out as a span of its own), so a space
+        // on either side of one is in the same two positions.
+        if (s.Contains(" \n", StringComparison.Ordinal) || s.Contains("\n ", StringComparison.Ordinal)
+            || s.Contains(" \t", StringComparison.Ordinal) || s.Contains("\t ", StringComparison.Ordinal))
         {
             var sb = new StringBuilder(s.Length + 16);
             for (int i = 0; i < s.Length; i++)
             {
-                if (s[i] == ' ' && ((i + 1 < s.Length && s[i + 1] == '\n') || (i > 0 && s[i - 1] == '\n'))) sb.Append("&nbsp;");
+                if (s[i] == ' ' && ((i + 1 < s.Length && s[i + 1] is '\n' or '\t') || (i > 0 && s[i - 1] is '\n' or '\t'))) sb.Append("&nbsp;");
                 else sb.Append(s[i]);
             }
             s = sb.ToString();

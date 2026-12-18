@@ -536,7 +536,7 @@ public class DocumentFuzzTests
     // references) lived outside what this fuzz could see.
     private static readonly string[] TextTokens =
     {
-        "가", "나", "다", "a", "b", "c", " ", "1", "2", "3",
+        "가", "나", "다", "a", "b", "c", " ", "1", "2", "3", "\t",
         "&", "<", ">", "\"", "'", "{", "}", "\\", "\U0001F600", "é", "&amp;", "<b>",
     };
 
