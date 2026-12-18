@@ -158,7 +158,7 @@ public partial class RichEditor
         ClearObjectSelection();
         // The model's line break is '\n', as typing normalizes (see ReplaceSelectionText).
         string normalized = replacement ?? string.Empty;
-        if (normalized.Contains('\r')) normalized = normalized.Replace("\r\n", "\n").Replace('\r', '\n');
+        normalized = NormalizeLineBreaks(normalized);
         // One pass per paragraph over its own text. This used to find each match from the document's start again -
         // rebuilding the paragraph list and every paragraph's text per match - quadratic in the matches (upstream #115).
         // Only a query holding an object character (U+FFFC) can remove an inline table, whose cell paragraphs then
@@ -294,7 +294,7 @@ public partial class RichEditor
         DeleteSelectionCore();
         // The model's line break is '\n', as typing normalizes: a host's "\r\n" left a raw '\r' in the run.
         // (Upstream second review, 2026-11-01.)
-        if (replacement != null && replacement.Contains('\r')) replacement = replacement.Replace("\r\n", "\n").Replace('\r', '\n');
+        if (replacement != null) replacement = NormalizeLineBreaks(replacement);
         if (!string.IsNullOrEmpty(replacement) && _caret.Paragraph != null)
         {
             TryInsertTextCore(_caret.Paragraph, replacement, _caret.Offset);

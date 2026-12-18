@@ -189,8 +189,12 @@ public partial class RichEditor
     {
         if (_caret.Paragraph == null || IsReadOnly) return;
         level = Math.Clamp(level, 0, 6); // a level past h6 is no heading the formats can write (upstream #115)
-        // Body to body touches nothing: no undo step that undoes nothing (same level otherwise re-applies the look).
-        if (level == 0 && SelectedParagraphs().DefaultIfEmpty(_caret.Paragraph).All(p => p.HeadingLevel == 0)) return;
+        // Body to body touches nothing, and neither does the level a title already has while its runs still carry
+        // that level's preset: no undo step that undoes nothing. (A run that left the preset makes it an edit —
+        // re-applying the level is how the heading's look comes back.)
+        if (SelectedParagraphs().DefaultIfEmpty(_caret.Paragraph).All(p => p.HeadingLevel == level
+                && (level == 0 || !p.Inlines.Any(i => i is Run r && TextRange.WouldChange(r, x => HeadingStyle.ApplyPreset(x, level))))))
+            return;
         PushUndo(null);
         // Setting a level writes the heading's format onto its text (HeadingStyle.Retype): the preset on
         // first application, the new size on a level change, off again back to body. After that the text
@@ -522,13 +526,19 @@ public partial class RichEditor
     {
         if (IsReadOnly) return;
         var target = resolved ?? ResolveStyleTarget();
+        // A command that would change no run records nothing (TextRange.WouldChange): "no highlight" on text with
+        // none, or Clear Formatting on plain text, left an undo step that undid nothing and a modified document.
         if (target.Cells is { } cb)
         {
+            if (!cb.tb.LogicalCells().Any(x => x.r >= cb.r0 && x.r <= cb.r1 && x.c >= cb.c0 && x.c <= cb.c1
+                    && ParagraphsInBlocks(x.cell.Blocks).Any(p => p.Inlines.Any(i => i is Run run && TextRange.WouldChange(run, styleAction)))))
+                return;
             PushUndo(null);
             ApplyStyleToCellRange(cb.tb, cb.r0, cb.c0, cb.r1, cb.c1, styleAction);
         }
         else if (target.Range is { } range)
         {
+            if (!range.WouldChange(styleAction)) return;
             PushUndo(null);
             range.ApplyPropertyValue(styleAction);
         }

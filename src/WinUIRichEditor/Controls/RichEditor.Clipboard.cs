@@ -405,7 +405,7 @@ public partial class RichEditor
     // formatting-inheritance and undo-coalescing behavior).
     private void InsertPlainTextBlock(string text)
     {
-        text = text.Replace("\r\n", "\n").Replace('\r', '\n');
+        text = NormalizeLineBreaks(text);
         if (!text.Contains('\n')) { InsertText(text); return; }
         if (Document == null || IsReadOnly || _caret.Paragraph == null) return;
         PushUndo(null);
@@ -1191,7 +1191,7 @@ public partial class RichEditor
     private void InsertPlainNoUndo(string text)
     {
         if (_caret.Paragraph is not { } p) return;
-        if (text.Contains('\r')) text = text.Replace("\r\n", "\n").Replace('\r', '\n');
+        text = NormalizeLineBreaks(text);
         int at = _caret.Offset;
         TryInsertTextCore(p, text, at);
         _caret = new TextPointer(p, at + text.Length);

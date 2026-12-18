@@ -34,6 +34,19 @@ WinUI 3 + Win2D 리치텍스트 에디터. `AvaloniaRichEditor`의 WinUI 포트�
   `_resizeEndedByKey`(키가 끝낼 때 켜고, 누를 때마다 끔)를 보고 그 놓기는 페인터를 건너뛴다. 회귀 1건
   (`ControlPointerSequenceTests.AReleaseAfterAKeyEndedAResize_DoesNotApplyThePainter`), 조건 빼면 빨강. 같은 11개 클래스 121건 초록.
 
+### 상류 2026-12-18 감사 백포트 (2026-12-18, 미릴리스 — 공개 API 변경 없음, 브랜치 `claude/backport-audit-1218`)
+
+상류가 네 축(Undo/Redo 대칭·글자 단위·호스트 재진입·읽기 전용/기능 플래그)을 감사해 고친 5건을 여기서 재현 테스트로 먼저 쟀다.
+- **여기에도 있던 것 3건 → 수정**: ① 무변경 글자 서식 명령의 빈 Undo 단계(선택·캐럿 단어·셀 블록 — `TextRange.WouldChange`),
+  ② 같은 제목 수준 다시 고르기의 빈 Undo 단계, ③ 줄바꿈 제어 문자 미정규화(`NormalizeLineBreaks` — `InsertTextCore`·
+  `InsertPlainTextBlock`·`InsertPlainNoUndo`·`ReplaceAll`·바꾸기). `Round36BackportTests` 22건, 수정 전 18건 빨강.
+- **여기엔 없던 것 2건**: `Document` 대입 뒤 캐럿·선택이 옛 문서에 남는 문제(`OnDocumentAssigned`가 이미 옮긴다 — 테스트로 확인),
+  블록 캐럿 표의 Tab/Shift+Tab 빈 단계(그 키 경로가 포트에 없다).
+- **들여오지 않은 것**: 상류의 명령 × 선택 상태 행렬 테스트(`CommandMatrixTests`)는 Avalonia 헤드리스 창에 묶여 있어 옮기지 않았다.
+  여기서 같은 행렬을 돌리면 포트만의 빈 단계가 더 나올 수 있다.
+- 상류가 남긴 것은 여기서도 그대로다: HTML 왕복에서 탭 → 공백(형식을 바꿔야 해 두 레포가 같이 정할 일), 그래핌 클러스터 안에서
+  멈추는 ←/→·Backspace, 로더로 들어온 U+2028 등.
+
 ### 포인터 제스처를 한 값으로 (2026-12-17, 미릴리스 — 공개 API·동작 변경 없음, 브랜치 `claude/pointer-gesture`) — 상류와 같은 타입
 - 끌어 선택·그림/글자처럼 그림/열/행 리사이즈·개체 끌기·글자 끌기가 bool+대상 필드(`_isSelecting`, `_resizingImage`/`_resizingInline`,
   `_resizingColumn`/`_resizingColTable`, `_resizingRow`/`_resizingRowTable`, `_dragUndoPending`, `_dragObject`/`_dragObjectActive`,

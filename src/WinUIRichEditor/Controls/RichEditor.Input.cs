@@ -1086,10 +1086,21 @@ public partial class RichEditor
     // (measured 2026-10-17, porting upstream PR #67, where InsertText pushed no step at all).
     private void TypeText(string text) => InsertTextCore(text, typed: true);
 
+    // The model's line break is '\n'. The layout breaks a line at every Unicode line-break character, so one left in
+    // a run looks like a line break and is not one: Word's manual line break comes in plain text as U+000B (its page
+    // break as U+000C), web text carries U+2028/U+2029, and the HTML writer put those out as a space (upstream audit,
+    // 2026-12-18). The scan keeps single-character typing allocation-free.
+    internal static string NormalizeLineBreaks(string text)
+    {
+        if (text.AsSpan().IndexOfAny("\r\v\f\u0085\u2028\u2029") < 0) return text;
+        return text.Replace("\r\n", "\n").Replace('\r', '\n').Replace('\v', '\n').Replace('\f', '\n')
+                   .Replace('\u0085', '\n').Replace('\u2028', '\n').Replace('\u2029', '\n');
+    }
+
     private void InsertTextCore(string text, bool typed)
     {
         if (Document == null || IsReadOnly || _caret.Paragraph == null) return;
-        if (text.Contains('\r')) text = text.Replace("\r\n", "\n").Replace('\r', '\n');
+        text = NormalizeLineBreaks(text);
         PushUndo(typed && text.Length == 1 && !HasSelection && text != "\n" ? "type" : null);
         if (HasSelection) DeleteSelectionCore();
         int preCaret = _caret.Offset;
