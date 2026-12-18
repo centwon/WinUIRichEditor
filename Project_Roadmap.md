@@ -51,7 +51,9 @@ WinUI 3 + Win2D 리치텍스트 에디터. `AvaloniaRichEditor`의 WinUI 포트�
   `DeleteSelection()`·Ctrl+Backspace/Delete가 빈 Undo 단계를 남기던 것(`SelectionDeleteIsNoOp`·`TextRange.DeletesNothing`),
   ② 로더(JSON·`.flow`·HTML·RTF)와 TSV 붙여넣기의 줄바꿈 제어 문자(`RunNormalizer.Compact`가 런마다 정규화). `AuditLeftoversTests` 22건,
   수정 전 20건 빨강.
-- 상류가 남긴 것은 여기서도 그대로다: 그래핌 클러스터 안에서 멈추는 ←/→·Backspace, 고아 서로게이트 찾기 쿼리.
+- **남긴 것 3차**(같은 날, 브랜치 `claude/audit-leftovers-2`, 상류와 같이): 서로게이트 쌍을 가르는 찾기·바꾸기 매칭(`IndexOfWhole`),
+  자동화 피어 `SetValue`의 줄바꿈 문자. `AuditLeftovers2Tests` 14건, 수정 전 12건 빨강.
+- 상류가 남긴 것은 여기서도 그대로다: 그래핌 클러스터 안에서 멈추는 ←/→·Backspace.
 
 ### 포인터 제스처를 한 값으로 (2026-12-17, 미릴리스 — 공개 API·동작 변경 없음, 브랜치 `claude/pointer-gesture`) — 상류와 같은 타입
 - 끌어 선택·그림/글자처럼 그림/열/행 리사이즈·개체 끌기·글자 끌기가 bool+대상 필드(`_isSelecting`, `_resizingImage`/`_resizingInline`,

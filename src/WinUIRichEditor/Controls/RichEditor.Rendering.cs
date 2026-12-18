@@ -523,7 +523,7 @@ public partial class RichEditor
         int from = 0;
         while (from <= text.Length)
         {
-            int idx = text.IndexOf(q, from, cmp);
+            int idx = IndexOfWhole(text, q, from, cmp);
             if (idx < 0) break;
             if (idx != selStart)
             {
