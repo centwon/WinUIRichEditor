@@ -855,4 +855,54 @@ public class ControlPointerSequenceTests
             finally { ed.CancelFormatPainter(); }
         });
     }
+
+    // ---- another window came to the front mid-drag ----------------------------------------------------
+    // WinUI keeps the pointer capture while the button is held, even when another window takes the foreground,
+    // so no capture-lost arrives: the drag went on until the release, and the release inserted a table drawn
+    // that way (live check, 2026-12-19). Upstream ends the drag there — the window deactivating ends its capture.
+    // The step carries whether the app is active (read once per event in the adapter, like the modifiers).
+
+    private static RichEditor.PointerStep Inactive(Point at, FakeCapture cap) => Step(at, cap) with { AppInactive = true };
+
+    [Fact]
+    public void AColumnDrag_EndsWhereItStood_WhenTheAppIsNoLongerActive()
+    {
+        Hosted(ed =>
+        {
+            Load(ed, Para("top"), Table(), Para("end"));
+            var tb = ed.Document!.Blocks.OfType<TableBlock>().Single();
+            double before = tb.ColumnWidths[0];
+            var edge = ColumnEdge(ed, tb, 0);
+            var cap = new FakeCapture(ed);
+
+            ed.PointerPressedCore(Step(edge, cap));
+            ed.PointerMovedCore(Step(new Point(edge.X + 30, edge.Y), cap));
+            ed.PointerMovedCore(Inactive(new Point(edge.X + 90, edge.Y), cap));
+
+            Assert.Equal(before + 30, tb.ColumnWidths[0], 1);
+            Assert.Null(ed._gesture.ResizingColumnTable);
+            Assert.False(cap.Held, "the drag ended but kept the pointer");
+            Assert.True(ed.CanUndo);
+        });
+    }
+
+    [Fact]
+    public void ATableDraw_InsertsNothing_WhenTheAppIsNoLongerActiveAtTheRelease()
+    {
+        Hosted(ed =>
+        {
+            Load(ed, Para("before"), Para("after"));
+            ed.BeginTableDraw(2, 2);
+            var cap = new FakeCapture(ed);
+            var at = CaretPoint(ed);
+
+            ed.PointerPressedCore(Step(at, cap));
+            ed.PointerMovedCore(Step(new Point(at.X + 200, at.Y + 60), cap));
+            ed.PointerReleasedCore(Inactive(new Point(at.X + 200, at.Y + 60), cap));
+
+            Assert.Equal(0, Tables(ed));
+            Assert.False(ed.IsModified);
+            Assert.False(cap.Held);
+        });
+    }
 }
