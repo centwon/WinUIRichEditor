@@ -1143,14 +1143,52 @@ public partial class RichEditor
         if (Document == null || IsReadOnly) return;
         if (HasBlockSelection) { DeleteSelectedObject(); return; } // takes its own undo step
         if (!HasSelection) return;
-        PushUndo(null);
+        if (!SelectionDeleteIsNoOp()) PushUndo(null);
         DeleteSelectionCore();
         AfterEdit();
+    }
+
+    // True when DeleteSelectionCore would leave the document as it is: a block of cells that are each already what
+    // clearing makes them, or a range that covers no character and no block (Shift+Left from right behind a table
+    // reaches into its last cell). Asked before the undo checkpoint — no undo step that undoes nothing (upstream
+    // audit, 2026-12-18).
+    private bool SelectionDeleteIsNoOp()
+    {
+        if (!HasSelection) return true;
+        if (CellBlockSelection() is { } cb)
+            return cb.tb.LogicalCells().All(x => x.r < cb.r0 || x.r > cb.r1 || x.c < cb.c0 || x.c > cb.c1 || IsClearedCell(x.cell));
+        return new TextRange(_selStart, _selEnd).DeletesNothing();
+    }
+
+    // What ClearCellRange leaves in a cell, compared as the formats see it (an empty paragraph with a list marker
+    // or an alignment is not that: clearing resets it).
+    private bool IsClearedCell(TableCell cell)
+    {
+        if (cell.Blocks.Count != 1 || cell.Blocks[0] is not Paragraph p || GetParagraphLength(p) != 0) return false;
+        static string Json(Paragraph one) { var d = new FlowDocument(); d.Blocks.Add(one); return WinUIRichEditor.Formatters.DocumentSerializer.Serialize(d); }
+        return Json((Paragraph)p.Clone()) == Json(new Paragraph { Inlines = { new Run { Text = "" } } });
     }
 
     private void DeleteSelectionCore()
     {
         if (!HasSelection) return;
+        // Nothing to delete: the selection collapses where a delete would leave the caret, and the document is
+        // not touched.
+        if (SelectionDeleteIsNoOp())
+        {
+            if (CellBlockSelection() is { } untouched)
+            {
+                var first = untouched.tb.LogicalCells().First(x => x.r >= untouched.r0 && x.r <= untouched.r1 && x.c >= untouched.c0 && x.c <= untouched.c1).cell;
+                _caret = new TextPointer((Paragraph)first.Blocks[0], 0);
+            }
+            else
+            {
+                var start = new TextRange(_selStart, _selEnd).Start;
+                _caret = new TextPointer(start.Paragraph, start.Offset);
+            }
+            CollapseSelectionToCaret();
+            return;
+        }
         // A rectangular table-cell block selection: clear the content of every selected cell (keep the
         // grid). The linear TextRange.Delete below would only partially clear the first/last cell and,
         // walking cells row-major, would erase cells outside the selected column band — not the highlight.
@@ -1207,7 +1245,7 @@ public partial class RichEditor
     // Delete at the end) must not leave an empty undo step or fire a phantom TextChanged.
     private void Backspace()
     {
-        if (HasSelection) { PushUndo(null); DeleteSelectionCore(); AfterEdit(); return; }
+        if (HasSelection) { if (!SelectionDeleteIsNoOp()) PushUndo(null); DeleteSelectionCore(); AfterEdit(); return; }
         var p = _caret.Paragraph!;
         if (_caret.Offset > 0)
         {
@@ -1226,7 +1264,7 @@ public partial class RichEditor
 
     private void DeleteForward()
     {
-        if (HasSelection) { PushUndo(null); DeleteSelectionCore(); AfterEdit(); return; }
+        if (HasSelection) { if (!SelectionDeleteIsNoOp()) PushUndo(null); DeleteSelectionCore(); AfterEdit(); return; }
         var p = _caret.Paragraph!;
         int len = GetParagraphLength(p);
         if (_caret.Offset < len)
@@ -2167,7 +2205,7 @@ public partial class RichEditor
     // an undo checkpoint and fires AfterEdit only when something is actually removed.
     private void WordDelete(bool forward)
     {
-        if (HasSelection) { PushUndo(null); DeleteSelectionCore(); AfterEdit(); return; }
+        if (HasSelection) { if (!SelectionDeleteIsNoOp()) PushUndo(null); DeleteSelectionCore(); AfterEdit(); return; }
         var p = _caret.Paragraph;
         if (p == null) return;
         int off = _caret.Offset;

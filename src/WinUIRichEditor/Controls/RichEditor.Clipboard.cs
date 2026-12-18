@@ -575,6 +575,8 @@ public partial class RichEditor
         var lines = new List<string>(text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'));
         lines.RemoveAll(l => l.Length == 0);
         if (lines.Count == 0) return;
+        // The rows are the lines; another break character inside a field is a line break in that cell.
+        for (int i = 0; i < lines.Count; i++) lines[i] = NormalizeLineBreaks(lines[i]);
 
         int cols = Math.Min(TableBlock.MaxImportColumns, lines.Max(l => l.Split('\t').Length));
         int rows = Math.Min(lines.Count, TableBlock.MaxImportCells / Math.Max(1, cols));

@@ -34,7 +34,13 @@ internal static class RunNormalizer
             case Paragraph p:
                 foreach (var inl in p.Inlines)
                 {
-                    if (inl is Run r && r.FontFamily is { } f) r.FontFamily = Intern(f);
+                    if (inl is Run r)
+                    {
+                        if (r.FontFamily is { } f) r.FontFamily = Intern(f);
+                        // The model's line break is '\n': a file or a pasted fragment may carry another, which looks
+                        // like a line break in the layout and is not one (RichEditor.NormalizeLineBreaks).
+                        if (r.Text is { } t) r.Text = Controls.RichEditor.NormalizeLineBreaks(t);
+                    }
                     // An INLINE table's cells hold real loaded content but hang off the paragraph's
                     // inlines rather than the block list, so this walk used to skip them entirely — a
                     // document whose text lives in inline tables got no compaction at all.

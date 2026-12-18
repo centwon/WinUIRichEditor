@@ -47,7 +47,11 @@ WinUI 3 + Win2D 리치텍스트 에디터. `AvaloniaRichEditor`의 WinUI 포트�
 - **HTML 탭 왕복**(같은 날, 사용자 결정으로 두 레포 같이): 탭을 `<span style="white-space:pre">&#9;</span>`로 쓰고 리더가
   `white-space:pre` span의 글을 그대로 읽는다. 탭 옆 공백은 `&nbsp;`. 상류와 같은 바이트(상류 PR #126). `HtmlTabRoundTripTests` 20건
   (기록기 수정을 빼면 13건 빨강), `DocumentFuzzTests` 알파벳에 탭 추가(3,000시드 초록).
-- 상류가 남긴 것은 여기서도 그대로다: 그래핌 클러스터 안에서 멈추는 ←/→·Backspace, 로더로 들어온 U+2028 등.
+- **남긴 것 2차**(같은 날, 브랜치 `claude/audit-leftovers-1218`, 상류와 같이): ① 지울 것이 없는 선택 위의 Delete/Backspace·
+  `DeleteSelection()`·Ctrl+Backspace/Delete가 빈 Undo 단계를 남기던 것(`SelectionDeleteIsNoOp`·`TextRange.DeletesNothing`),
+  ② 로더(JSON·`.flow`·HTML·RTF)와 TSV 붙여넣기의 줄바꿈 제어 문자(`RunNormalizer.Compact`가 런마다 정규화). `AuditLeftoversTests` 22건,
+  수정 전 20건 빨강.
+- 상류가 남긴 것은 여기서도 그대로다: 그래핌 클러스터 안에서 멈추는 ←/→·Backspace, 고아 서로게이트 찾기 쿼리.
 
 ### 포인터 제스처를 한 값으로 (2026-12-17, 미릴리스 — 공개 API·동작 변경 없음, 브랜치 `claude/pointer-gesture`) — 상류와 같은 타입
 - 끌어 선택·그림/글자처럼 그림/열/행 리사이즈·개체 끌기·글자 끌기가 bool+대상 필드(`_isSelecting`, `_resizingImage`/`_resizingInline`,
