@@ -47,7 +47,8 @@ public partial class RichEditor
         bool Ctrl,
         bool Shift,
         IPointerCapture Capture,
-        bool Alt = false);
+        bool Alt = false,
+        bool AppInactive = false);
 
     // The real capture: the canvas and the pointer that the event carried.
     private sealed class CanvasCapture(Microsoft.UI.Xaml.UIElement canvas, Pointer pointer) : IPointerCapture
@@ -61,6 +62,39 @@ public partial class RichEditor
     {
         var p = e.GetCurrentPoint(_canvas);
         return new PointerStep(p.Position, p.Properties.IsRightButtonPressed, Ctrl, Shift,
-                               new CanvasCapture(_canvas, e.Pointer), Alt);
+                               new CanvasCapture(_canvas, e.Pointer), Alt,
+                               AppInactive: PointerDragLive && !AppIsForeground());
+    }
+
+    // A drag, resize, drag-select or table draw that holds the pointer.
+    private bool PointerDragLive => !_gesture.IsNone || _tableDrawStart != null;
+
+    // WinUI keeps the pointer capture while the button is held even when another window takes the foreground,
+    // so no capture-lost arrives and the drag went on until the release (live check, 2026-12-19). The step
+    // says so instead, and a drag ends at the first pointer event that finds the app in the background
+    // (EndDragsIfAppInactive). Read only while a drag is live: two calls per event, none on a plain hover.
+    private static bool AppIsForeground()
+    {
+        var fg = GetForegroundWindow();
+        if (fg == System.IntPtr.Zero) return false;
+        GetWindowThreadProcessId(fg, out uint pid);
+        return pid == (uint)System.Environment.ProcessId;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern System.IntPtr GetForegroundWindow();
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(System.IntPtr hWnd, out uint processId);
+
+    /// <summary>Ends whatever drag is live when the step says the app is in the background, as a lost capture
+    /// does upstream — a resize keeps the size it reached, a table draw or a drop is abandoned — and lets go of
+    /// the pointer. Returns <see langword="true"/> when it ended one; the event is then spent.</summary>
+    private bool EndDragsIfAppInactive(PointerStep s)
+    {
+        if (!s.AppInactive || !PointerDragLive) return false;
+        EndPointerDrags();
+        s.Capture.Release(); // raises capture-lost, which now finds nothing live
+        return true;
     }
 }

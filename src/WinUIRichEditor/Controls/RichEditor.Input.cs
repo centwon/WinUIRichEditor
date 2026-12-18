@@ -449,6 +449,7 @@ public partial class RichEditor
     /// <summary>The move, driven by a <see cref="PointerStep"/> (see RichEditor.PointerPipeline.cs).</summary>
     internal void PointerMovedCore(PointerStep s)
     {
+        if (EndDragsIfAppInactive(s)) return;            // another window came to the front mid-drag
         var vpos = s.ViewPos;                             // canvas (physical) coords
         var pt = ViewToDoc(vpos);                         // doc space (identity unless paged)
         if (TableDrawPointerMoved(pt)) return;        // "draw table" mode: extend the rubber-band
@@ -593,7 +594,8 @@ public partial class RichEditor
     /// abandons whatever is live (see RichEditor.PointerPipeline.cs).</summary>
     internal void PointerReleasedCore(PointerStep s)
     {
-        if (TableDrawPointerReleased(s)) return;      // "draw table" mode: insert at the caret, dragged size
+        if (EndDragsIfAppInactive(s)) return;            // ended, not completed: see EndDragsIfAppInactive
+        if (TableDrawPointerReleased(s)) return;     // "draw table" mode: insert at the caret, dragged size
         if (EndColumnResize(s)) return;
         if (EndRowResize(s)) return;
         if (EndImageResize(s)) return;
