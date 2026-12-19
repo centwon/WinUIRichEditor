@@ -207,6 +207,7 @@ public partial class RichEditor : ContentControl
         };
 
         Unloaded += (_, _) => { CloseOpenContextMenu(); ReleaseWhileUnloaded(); };
+        ActualThemeChanged += (_, _) => InvalidateCanvas();
         _images.OnReleased += ScheduleDeviceTrim;
 
         SetupInput();
@@ -784,6 +785,7 @@ public partial class RichEditor : ContentControl
             Mix((long)p.ListType);
             Mix((long)p.ListMarker);
             Mix(p.ListLevel);
+            Mix(p.IsChecked ? 1 : 0);
             Mix(p.HeadingLevel);
             Mix(BitConverter.DoubleToInt64Bits(p.LineHeight));
             Mix(BitConverter.DoubleToInt64Bits(p.LineSpacing));

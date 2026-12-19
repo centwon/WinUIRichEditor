@@ -153,7 +153,15 @@ public partial class RichEditor
             DrawListMarkers(ds, p, layout, BuildPlain(p), px, y, ref orderedIndex);
         }
 
-        ds.DrawTextLayout(layout, (float)px, (float)y, EffectiveTextColor);
+        if (p.ListType == ListKind.Checklist && p.IsChecked)
+        {
+            using (ds.CreateLayer(0.55f))
+                ds.DrawTextLayout(layout, (float)px, (float)y, EffectiveTextColor);
+        }
+        else
+        {
+            ds.DrawTextLayout(layout, (float)px, (float)y, EffectiveTextColor);
+        }
         DrawInlineObjects(ds, p, layout, px, y);
         DrawCompositionUnderline(ds, p, layout, px, y);
         DrawCaret(ds, p, layout, px, y);
@@ -370,12 +378,61 @@ public partial class RichEditor
         }
     }
 
+    private readonly Dictionary<Paragraph, Rect> _checklistBoxRects = new();
+
+    private Paragraph? HitChecklistBox(Point docPt)
+    {
+        foreach (var (para, rect) in _checklistBoxRects)
+            if (rect.Contains(docPt))
+                return para;
+        return null;
+    }
+
     private void DrawOneMarker(CanvasDrawingSession ds, Paragraph p, int num, double textLeft, double lineTopY, double lineBaseline)
     {
-        string m = ListMarkers.Text(p.ListType, p.ListMarker, num);
         Run? first = null;
         foreach (var inl in p.Inlines) if (inl is Run r) { first = r; break; }
         double size = first is { FontSize: > 0 } ? first.FontSize : DefaultFontSize;
+        if (p.ListType == ListKind.Checklist)
+        {
+            // Match WinUI 3 CheckBox_themeresources.xaml proportions (20px box, 4px radius, 1px stroke,
+            // 12px Segoe Fluent Icons &#xE73E; glyph) scaled proportionally from DefaultFontSize so
+            // zoom and any font size stay crisp without fixed pixel caps.
+            double refPx = PtToPx(DefaultFontSize);
+            double textPx = PtToPx(size);
+            float boxSize = (float)Math.Max(12.0, refPx * 1.22);
+            float radius = boxSize * 0.20f;
+            float strokeWidth = Math.Max(1.0f, boxSize / 20.0f);
+            float boxGap = Math.Max(6.0f, boxSize * 0.35f);
+            float bx = (float)(textLeft - boxGap - boxSize);
+            float by = (float)(!double.IsNaN(lineBaseline)
+                ? (lineTopY + lineBaseline - textPx * 0.36 - boxSize / 2.0)
+                : (lineTopY + 1));
+            if (!_printMode)
+                _checklistBoxRects[p] = new Rect(bx - 4, by - 4, boxSize + 8, boxSize + 8);
+
+            if (p.IsChecked)
+            {
+                ds.FillRoundedRectangle(bx, by, boxSize, boxSize, radius, radius, ChecklistCheckedColor);
+                double glyphPt = (boxSize * 0.68) * (3.0 / 4.0);
+                var glyphLayout = GetMarkerLayout("\uE73E", "Segoe Fluent Icons", glyphPt, FontWeights.SemiBold);
+                var gb = glyphLayout.LayoutBounds;
+                float gx = bx + (boxSize - (float)gb.Width) / 2f - (float)gb.X;
+                float gy = by + (boxSize - (float)gb.Height) / 2f - (float)gb.Y + boxSize * 0.03f;
+                ds.DrawTextLayout(glyphLayout, gx, gy, ChecklistCheckmarkColor);
+            }
+            else
+            {
+                float inset = strokeWidth * 0.5f;
+                var fill = ChecklistUncheckedFillColor;
+                if (fill.A > 0)
+                    ds.FillRoundedRectangle(bx + inset, by + inset, boxSize - strokeWidth, boxSize - strokeWidth, radius, radius, fill);
+                ds.DrawRoundedRectangle(bx + inset, by + inset, boxSize - strokeWidth, boxSize - strokeWidth, radius, radius, ChecklistBorderColor, strokeWidth);
+            }
+            return;
+        }
+
+        string m = ListMarkers.Text(p.ListType, p.ListMarker, num);
         string family = first != null && !string.IsNullOrEmpty(first.FontFamily) ? first.FontFamily! : DefaultFontFamily;
         var weight = first?.FontWeight ?? FontWeights.Normal;
         // The marker follows the first run, heading or not (a heading's format is on its runs). With no run

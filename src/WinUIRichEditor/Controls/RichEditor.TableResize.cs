@@ -41,6 +41,7 @@ public partial class RichEditor
         _tableRects.Clear();
         _cellTableRects.Clear();
         _tableOrigins.Clear();
+        _checklistBoxRects.Clear();
     }
 
     private const double TableBorderGrab = 5;

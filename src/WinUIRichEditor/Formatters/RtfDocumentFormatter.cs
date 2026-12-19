@@ -577,6 +577,7 @@ internal sealed class RtfParser
 
             case "armkb": _para.ListType = ListKind.Bullet; StartMarkerText(p); break;
             case "armkn": _para.ListType = ListKind.Ordered; StartMarkerText(p); break;
+            case "armkc": _para.ListType = ListKind.Checklist; _para.IsChecked = (p ?? 0) != 0; StartMarkerText(null); break;
 
             // {\header …}/{ooter …} and their left/right/first-page variants. Until this existed they
             // were UNKNOWN destinations, so their text flowed straight into the body: opening a Word
@@ -1732,12 +1733,17 @@ internal sealed class RtfWriter
         // targets is worse than a bullet that is literal text in both. The literal text is what every
         // reader can render; the tag is what keeps it out of OUR content. (Reading `{\*\pn}` is still
         // wired up, because WORD writes it and that gives an incoming Word list its ListType.)
-        string marker = ListMarkers.Text(p.ListType, p.ListMarker, ordered);
+        string marker = p.ListType == ListKind.Checklist
+            ? (p.IsChecked ? "☑" : "☐")
+            : ListMarkers.Text(p.ListType, p.ListMarker, ordered);
         // The nesting level, ahead of the marker tag: it tells the reader how much gutter the \li above
         // included so it can be taken back out, and it restores ListLevel, which RTF otherwise loses.
         _body.Append(@"{\*\arlvl").Append(Math.Clamp(p.ListLevel, 0, 8)).Append('}');
-        _body.Append(p.ListType == ListKind.Bullet ? @"{\*\armkb" : @"{\*\armkn")
-             .Append(RtfDocumentFormatter.MarkerCode(p.ListMarker)).Append('}');
+        if (p.ListType == ListKind.Checklist)
+            _body.Append(@"{\*\armkc").Append(p.IsChecked ? '1' : '0').Append('}');
+        else
+            _body.Append(p.ListType == ListKind.Bullet ? @"{\*\armkb" : @"{\*\armkn")
+                 .Append(RtfDocumentFormatter.MarkerCode(p.ListMarker)).Append('}');
         WriteEscaped(marker);
         _body.Append(@"\tab ");
     }

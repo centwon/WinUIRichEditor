@@ -327,7 +327,8 @@ public static class DocumentSerializer
             Background = ColorToString(p.Background),
             Indent = Unless(p.Indent, 0),
             IsQuote = Unless(p.IsQuote, false),
-            ListLevel = Unless(p.ListLevel, 0)
+            ListLevel = Unless(p.ListLevel, 0),
+            IsChecked = p.ListType == ListKind.Checklist ? Unless(p.IsChecked, false) : null
         };
         foreach (var inline in p.Inlines)
         {
@@ -520,7 +521,8 @@ public static class DocumentSerializer
             // a million <ul> tags (upstream round 35; measured here too).
             ListLevel = Math.Clamp(d.ListLevel ?? 0, 0, 8),
             ListType = TryEnum<ListKind>(d.ListType, out var lk) ? lk : (d.IsListItem == true ? ListKind.Bullet : ListKind.None),
-            ListMarker = TryEnum<ListMarkerStyle>(d.ListMarker, out var lm) ? lm : ListMarkerStyle.Default
+            ListMarker = TryEnum<ListMarkerStyle>(d.ListMarker, out var lm) ? lm : ListMarkerStyle.Default,
+            IsChecked = TryEnum<ListKind>(d.ListType, out var ck) && ck == ListKind.Checklist && d.IsChecked == true
         };
         if (TryEnum<TextAlignment>(d.TextAlignment, out var ta)) p.TextAlignment = ta;
         if (d.Inlines != null)
@@ -718,6 +720,7 @@ internal class BlockDto
     public double? Indent { get; set; }
     public bool? IsQuote { get; set; }
     public int? ListLevel { get; set; }
+    public bool? IsChecked { get; set; }
 
     // Image block
     public string? ImageRef { get; set; }

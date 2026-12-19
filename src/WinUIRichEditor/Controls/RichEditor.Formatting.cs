@@ -290,6 +290,16 @@ public partial class RichEditor
     public void ToggleBullet() => SetListType(ListKind.Bullet);
     /// <summary>Toggles a numbered list on the selected paragraphs.</summary>
     public void ToggleNumbering() => SetListType(ListKind.Ordered);
+    /// <summary>Toggles a checklist (checkbox list) on the selected paragraphs.</summary>
+    public void ToggleChecklist() => SetListType(ListKind.Checklist);
+
+    private void ToggleChecklistItem(Paragraph p)
+    {
+        if (IsReadOnly || p.ListType != ListKind.Checklist) return;
+        PushUndo(null);
+        p.IsChecked = !p.IsChecked;
+        AfterFormat();
+    }
 
     /// <summary>Applies a specific list marker style to the selected paragraphs, turning the matching list
     /// kind on (bullet glyphs vs number formats). Unlike the toggles, a style pick never turns the list off.</summary>
@@ -320,6 +330,7 @@ public partial class RichEditor
         p.ListType = ListKind.None;
         p.ListMarker = ListMarkerStyle.Default;
         p.ListLevel = 0;
+        p.IsChecked = false;
     }
 
     // The list kind a marker style belongs to (number formats -> Ordered, everything else -> Bullet).
@@ -347,7 +358,25 @@ public partial class RichEditor
         var selected = SelectedParagraphs().ToList();
         if (selected.Count == 0) selected.Add(_caret.Paragraph);
         bool turningOff = marker == null && selected.All(p => p.ListType == kind);
-        void ApplyMarker(Paragraph par) { if (marker.HasValue) par.ListMarker = marker.Value; }
+        void ApplyListState(Paragraph par)
+        {
+            bool wasChecklist = par.ListType == ListKind.Checklist;
+            par.ListType = kind;
+            if (marker.HasValue) par.ListMarker = marker.Value;
+            if (kind == ListKind.Checklist)
+            {
+                if (par.HeadingLevel != 0)
+                {
+                    HeadingStyle.Retype(par, par.HeadingLevel, 0, DefaultFontSize);
+                    par.HeadingLevel = 0;
+                }
+                if (!wasChecklist) par.IsChecked = false;
+            }
+            else
+            {
+                par.IsChecked = false;
+            }
+        }
 
         if (turningOff)
         {
@@ -360,8 +389,7 @@ public partial class RichEditor
         foreach (var p in selected)
         {
             if (Document.Blocks.Contains(p)) { targets.Add(p); continue; }
-            p.ListType = kind;
-            ApplyMarker(p);
+            ApplyListState(p);
         }
         if (targets.Count == 0)
         {
@@ -387,9 +415,9 @@ public partial class RichEditor
         foreach (var tp in targets.OrderByDescending(t => Document.Blocks.IndexOf(t)))
         {
             int idx = Document.Blocks.IndexOf(tp);
-            if (idx < 0) { tp.ListType = kind; ApplyMarker(tp); continue; }
+            if (idx < 0) { ApplyListState(tp); continue; }
             var items = SplitByNewlines(tp);
-            foreach (var it in items) { it.ListType = kind; ApplyMarker(it); it.Parent = Document; }
+            foreach (var it in items) { ApplyListState(it); it.Parent = Document; }
             Document.Blocks.RemoveAt(idx);
             for (int k = 0; k < items.Count; k++) Document.Blocks.Insert(idx + k, items[k]);
             if (tp == ssP) { var (p2, o2) = MapInto(items, tp, ssO); nSs = new TextPointer(p2, o2); }

@@ -101,6 +101,42 @@ public partial class RichEditor
         ed.InvalidateCanvas();
     }
 
+    /// <summary>Fill brush for a checked checklist box. Default null follows the system accent brush (<c>AccentFillColorDefaultBrush</c>).</summary>
+    public static readonly DependencyProperty ChecklistCheckedBrushProperty = DependencyProperty.Register(
+        nameof(ChecklistCheckedBrush), typeof(Brush), typeof(RichEditor),
+        new PropertyMetadata(null, OnAppearanceBrushChanged));
+
+    /// <summary>Fill brush for a checked checklist box (null = system accent color).</summary>
+    public Brush? ChecklistCheckedBrush
+    {
+        get => (Brush?)GetValue(ChecklistCheckedBrushProperty);
+        set => SetValue(ChecklistCheckedBrushProperty, value);
+    }
+
+    /// <summary>Stroke brush for the checkmark glyph inside a checked checklist box. Default null follows <c>TextOnAccentFillColorPrimaryBrush</c>.</summary>
+    public static readonly DependencyProperty ChecklistCheckmarkBrushProperty = DependencyProperty.Register(
+        nameof(ChecklistCheckmarkBrush), typeof(Brush), typeof(RichEditor),
+        new PropertyMetadata(null, OnAppearanceBrushChanged));
+
+    /// <summary>Stroke brush for the checkmark glyph inside a checked checklist box (null = automatic contrast on accent).</summary>
+    public Brush? ChecklistCheckmarkBrush
+    {
+        get => (Brush?)GetValue(ChecklistCheckmarkBrushProperty);
+        set => SetValue(ChecklistCheckmarkBrushProperty, value);
+    }
+
+    /// <summary>Border brush for an unchecked checklist box. Default null uses <see cref="DefaultForeground"/> at 60% opacity.</summary>
+    public static readonly DependencyProperty ChecklistBorderBrushProperty = DependencyProperty.Register(
+        nameof(ChecklistBorderBrush), typeof(Brush), typeof(RichEditor),
+        new PropertyMetadata(null, OnAppearanceBrushChanged));
+
+    /// <summary>Border brush for an unchecked checklist box (null = automatic from DefaultForeground).</summary>
+    public Brush? ChecklistBorderBrush
+    {
+        get => (Brush?)GetValue(ChecklistBorderBrushProperty);
+        set => SetValue(ChecklistBorderBrushProperty, value);
+    }
+
     private static void OnAppearanceBrushChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         => ((RichEditor)d).InvalidateCanvas();
 
@@ -114,6 +150,70 @@ public partial class RichEditor
 
     // The caret color, resolved from CaretBrush.
     private Color CaretColor => BrushColor(CaretBrush, Colors.Black);
+
+    private bool IsLightVisualTheme => _printMode || PagedChrome || ActualTheme == ElementTheme.Light;
+
+    private Color ChecklistCheckedColor
+    {
+        get
+        {
+            if (ChecklistCheckedBrush is SolidColorBrush scb)
+                return scb.Color;
+            if (TryResolveThemeColor("AccentFillColorDefaultBrush", "SystemAccentColor") is { } accent)
+                return accent;
+            return Color.FromArgb(255, 0, 120, 215);
+        }
+    }
+
+    private Color ChecklistCheckmarkColor
+    {
+        get
+        {
+            if (ChecklistCheckmarkBrush is SolidColorBrush scb)
+                return scb.Color;
+            if (TryResolveThemeColor("TextOnAccentFillColorPrimaryBrush", null) is { } contrast)
+                return contrast;
+            return IsLightVisualTheme ? Colors.White : Colors.Black;
+        }
+    }
+
+    private Color ChecklistBorderColor
+    {
+        get
+        {
+            if (ChecklistBorderBrush is SolidColorBrush scb)
+                return scb.Color;
+            // WinUI 3 ControlStrongStrokeColorDefaultBrush values (Light: #9B000000, Dark: #9AFFFFFF).
+            return IsLightVisualTheme
+                ? Color.FromArgb(0x9B, 0x00, 0x00, 0x00)
+                : Color.FromArgb(0x9A, 0xFF, 0xFF, 0xFF);
+        }
+    }
+
+    private Color ChecklistUncheckedFillColor
+        // WinUI 3 ControlAltFillColorSecondaryBrush values (Light: #06000000, Dark: #19000000).
+        => IsLightVisualTheme
+            ? Color.FromArgb(0x06, 0x00, 0x00, 0x00)
+            : Color.FromArgb(0x19, 0x00, 0x00, 0x00);
+
+    private Color? TryResolveThemeColor(string brushKey, string? colorKey)
+    {
+        var resources = Application.Current?.Resources;
+        if (resources == null) return null;
+        string themeKey = IsLightVisualTheme ? "Light" : "Dark";
+        if (resources.ThemeDictionaries.TryGetValue(themeKey, out var dictObj) && dictObj is ResourceDictionary themeDict)
+        {
+            if (themeDict.TryGetValue(brushKey, out var tb) && tb is SolidColorBrush tscb)
+                return tscb.Color;
+            if (colorKey != null && themeDict.TryGetValue(colorKey, out var tc) && tc is Color tcol)
+                return tcol;
+        }
+        if (resources.TryGetValue(brushKey, out var brushObj) && brushObj is SolidColorBrush scb)
+            return scb.Color;
+        if (colorKey != null && resources.TryGetValue(colorKey, out var colorObj) && colorObj is Color c)
+            return c;
+        return null;
+    }
 
     private static Color BrushColor(Brush? brush, Color fallback)
         => brush is SolidColorBrush scb ? scb.Color : fallback;

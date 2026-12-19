@@ -10,6 +10,8 @@ internal static class ListMarkers
     /// paragraph's <see cref="ListMarkerStyle"/> (Default = • for bullets, "N." for numbers).</summary>
     public static string Text(ListKind kind, ListMarkerStyle style, int num)
     {
+        if (kind == ListKind.Checklist)
+            return "☐";
         if (kind == ListKind.Bullet)
             return style switch
             {

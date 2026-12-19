@@ -362,6 +362,11 @@ public partial class RichEditor
         if (TrySelectInlineTable(ptp)) { ArmObjectDrag(_selectedInlineTable?.it, ptp, s); return; }
         if (TryBeginImageInteraction(ptp, s)) { MeasureResizeOnSurface(s.ViewPos); return; } // image resize handle or selection
         ClearObjectSelection(); // any other press clears an image selection
+        if (!IsReadOnly && HitChecklistBox(ptp) is { } checkPara)
+        {
+            ToggleChecklistItem(checkPara);
+            return;
+        }
         var tp = GetPositionFromPoint(ptp);
         if (tp == null) return;
 
@@ -522,6 +527,7 @@ public partial class RichEditor
 
     private void UpdateHoverCursor(Point pt, bool ctrl, bool bypassLink = false)
     {
+        if (!IsReadOnly && HitChecklistBox(pt) != null) { SetCursorShape(InputSystemCursorShape.Hand); return; }
         // Hand cursor over a hyperlink: always in a read-only viewer (plain click opens — browser
         // convention); with Ctrl held when editable (Ctrl+click opens — Word convention).
         // Not with Alt or Shift held, which a click then does not open (upstream #115).
@@ -1260,6 +1266,13 @@ public partial class RichEditor
         }
         else
         {
+            if (p.ListType == ListKind.Checklist)
+            {
+                PushUndo(null);
+                ClearList(p);
+                AfterEdit();
+                return;
+            }
             MergeWithPrevious();
         }
     }
@@ -1353,6 +1366,14 @@ public partial class RichEditor
         // A hard break needs a splittable container; validate BEFORE PushUndo so an impossible split
         // doesn't leave an empty undo step / a phantom modified flag (same rule as Backspace).
         if (!soft && !HasSelection && BlockContainerOf(_caret.Paragraph) == null) return;
+        if (!soft && !HasSelection && _caret.Paragraph is { ListType: ListKind.Checklist } emptyCheck
+            && GetParagraphLength(emptyCheck) == 0)
+        {
+            PushUndo(null);
+            ClearList(emptyCheck);
+            AfterEdit();
+            return;
+        }
         PushUndo(null);
         if (HasSelection) DeleteSelectionCore();
         // Enter also completes the token before the caret (Word/HWP auto-link on line commit).
@@ -1388,6 +1409,7 @@ public partial class RichEditor
         // Enter in a heading starts normal text (Word's "following style" behavior, unchanged).
         var np = p.CloneFormat();
         np.HeadingLevel = 0;
+        np.IsChecked = false;
         while (p.Inlines.Count > insertAt)
         {
             var inl = p.Inlines[insertAt];

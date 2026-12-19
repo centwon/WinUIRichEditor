@@ -12,7 +12,9 @@ public enum ListKind
     /// <summary>Unordered bullet list.</summary>
     Bullet,
     /// <summary>Ordered (numbered) list.</summary>
-    Ordered
+    Ordered,
+    /// <summary>Interactive checklist (checkbox) list.</summary>
+    Checklist
 }
 
 /// <summary>The specific bullet glyph or number format of a list item, refining <see cref="ListKind"/>.
@@ -84,8 +86,10 @@ public class Paragraph : Block
     public bool IsQuote { get; set; } = false;
     /// <summary>Nested list depth (0 = top level).</summary>
     public int ListLevel { get; set; } = 0;
+    /// <summary>Whether a <see cref="ListKind.Checklist"/> item is checked.</summary>
+    public bool IsChecked { get; set; } = false;
 
-    /// <summary><see langword="true"/> if this paragraph is a bullet or numbered list item.</summary>
+    /// <summary><see langword="true"/> if this paragraph is a bullet, numbered, or checklist item.</summary>
     public bool IsListItem => ListType != ListKind.None;
 
     /// <summary>Copies every paragraph-level formatting field from <paramref name="src"/> onto this
@@ -106,6 +110,7 @@ public class Paragraph : Block
         Indent = src.Indent;
         IsQuote = src.IsQuote;
         ListLevel = src.ListLevel;
+        IsChecked = src.IsChecked;
     }
 
     /// <summary>Creates an EMPTY paragraph carrying all of this paragraph's paragraph-level formatting

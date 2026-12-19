@@ -617,6 +617,8 @@ public static class HtmlDocumentFormatter
     private static void ParseList(HtmlNode listNode, FlowDocument flow, ListKind kind, int level, string? linkUri)
     {
         var marker = ListMarkerFromCss(ReadStyleValue(listNode, "list-style-type"));
+        if (kind == ListKind.Bullet && Attr(listNode, "data-are-checklist") == "1")
+            kind = ListKind.Checklist;
 
         // ONE pass, in document order. Two things live side by side here and the order between them is
         // the content's order, not a category order:
@@ -643,24 +645,40 @@ public static class HtmlDocumentFormatter
             if (!child.Name.Equals("li", StringComparison.OrdinalIgnoreCase)) continue;
 
             var p = new Paragraph { ListType = kind, ListLevel = Math.Min(level, 8), ListMarker = marker }; // RTF's and JSON's range
+            if (Attr(child, "data-are-checked") is { Length: > 0 } checkedAttr)
+            {
+                p.ListType = ListKind.Checklist;
+                p.IsChecked = checkedAttr == "1";
+            }
+            var firstCheckbox = child.ChildNodes.FirstOrDefault(n =>
+                n.Name.Equals("input", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(Attr(n, "type"), "checkbox", StringComparison.OrdinalIgnoreCase));
+            HtmlNode contentNode = child;
+            if (firstCheckbox != null)
+            {
+                p.ListType = ListKind.Checklist;
+                if (string.IsNullOrEmpty(Attr(child, "data-are-checked")))
+                    p.IsChecked = firstCheckbox.Attributes["checked"] != null;
+                contentNode = child.CloneNode(true);
+                var clonedCb = contentNode.ChildNodes.FirstOrDefault(n =>
+                    n.Name.Equals("input", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(Attr(n, "type"), "checkbox", StringComparison.OrdinalIgnoreCase));
+                if (clonedCb != null)
+                {
+                    var next = clonedCb.NextSibling;
+                    clonedCb.Remove();
+                    if (next is HtmlTextNode tn && tn.Text.StartsWith(" ", StringComparison.Ordinal))
+                        tn.Text = tn.Text.Substring(1);
+                }
+            }
             // An <li> that was also a heading (see the export's data-are-h): HTML has no tag for both.
             int liHeading = child.GetAttributeValue("data-are-h", 0);
             if (liHeading >= 1 && liHeading <= 6) p.HeadingLevel = liHeading;
-            // A list item is a paragraph and carries paragraph formatting like any other. This read only
-            // the line height, so an item's FILL, indent, alignment and spacing were written by the
-            // exporter and then dropped on the way back in — `<li style="…background-color:…">` went out
-            // and came back plain. Found by the 1.1 consumer smoke test, which combined "is a list item"
-            // with "has a fill"; the unit tests had only ever checked those two separately, and the fuzz
-            // could not see it because the loss is IDEMPOTENT (cycle 2 loses exactly what cycle 1 did).
-            // `name` is passed as "li" so the heading-from-tag rule does not disturb data-are-h above.
             ApplyBlockLeafFormat(child, "li", p);
             var liStyle = InheritedTextStyle.FromBlockLeaf(child, "li");
-            // Our own inline table on the item's line: the inline reader knows no tables and flattened it to its cells' text —
-            // structure, other cells and their links gone (the port's fuzz, seed 1488, 2026-11-01). The item is read the way
-            // a <p> holding one is (WalkBlocks), its sublists left to the loop below, and what that made lands in this item.
-            if (child.ChildNodes.Any(n => n.Name.Equals("table", StringComparison.OrdinalIgnoreCase) && Attr(n, "data-are-inline") == "1"))
+            if (contentNode.ChildNodes.Any(n => n.Name.Equals("table", StringComparison.OrdinalIgnoreCase) && Attr(n, "data-are-inline") == "1"))
             {
-                var item = child.CloneNode(true);
+                var item = contentNode.CloneNode(true);
                 foreach (var sub in item.ChildNodes.Where(n => n.Name.Equals("ul", StringComparison.OrdinalIgnoreCase) || n.Name.Equals("ol", StringComparison.OrdinalIgnoreCase)).ToList())
                     sub.Remove();
                 var walked = new FlowDocument();
@@ -668,7 +686,7 @@ public static class HtmlDocumentFormatter
                 foreach (var made in walked.Blocks.OfType<Paragraph>())
                     foreach (var inl in made.Inlines) { inl.Parent = p; p.Inlines.Add(inl); }
             }
-            else ParseInlines(child, p, liStyle.Weight, liStyle.Style, liStyle.Color, uri: linkUri, baseSize: liStyle.Size,
+            else ParseInlines(contentNode, p, liStyle.Weight, liStyle.Style, liStyle.Color, uri: linkUri, baseSize: liStyle.Size,
                 inLink: !string.IsNullOrEmpty(linkUri), background: null, family: liStyle.Family,
                 underline: liStyle.Underline, strike: liStyle.Strike);
             // An empty item is dropped like any empty element — unless our export marked it as a blank item
@@ -1475,7 +1493,7 @@ public static class HtmlDocumentFormatter
         ListMarkerStyle.LowerAlpha => "lower-alpha",
         ListMarkerStyle.UpperAlpha => "upper-alpha",
         ListMarkerStyle.LowerRoman => "lower-roman",
-        _ => kind == ListKind.Ordered ? "decimal" : "disc",
+        _ => kind == ListKind.Ordered ? "decimal" : kind == ListKind.Checklist ? "none" : "disc",
     };
 
     private static ListMarkerStyle ListMarkerFromCss(string? cssValue) => (cssValue ?? "").Trim().ToLowerInvariant() switch
@@ -1580,7 +1598,12 @@ public static class HtmlDocumentFormatter
             if (_open.Count == level + 1 && _open[^1] != (kind, lst)) CloseOne();
             while (_open.Count < level + 1)
             {
-                _sb.Append(kind == ListKind.Ordered ? $"<ol style=\"list-style-type:{lst}\">" : $"<ul style=\"list-style-type:{lst}\">").Append(_nl);
+                string openTag = kind == ListKind.Ordered
+                    ? $"<ol style=\"list-style-type:{lst}\">"
+                    : kind == ListKind.Checklist
+                        ? "<ul data-are-checklist=\"1\" style=\"list-style-type:none\">"
+                        : $"<ul style=\"list-style-type:{lst}\">";
+                _sb.Append(openTag).Append(_nl);
                 _open.Add((kind, lst));
             }
         }
@@ -1618,6 +1641,7 @@ public static class HtmlDocumentFormatter
         string extraAttr = (p.IsListItem || p.IsQuote) && p.HeadingLevel >= 1 && p.HeadingLevel <= 6
             ? $" data-are-h=\"{p.HeadingLevel}\"" : "";
         if (p.IsListItem && p.IsQuote) extraAttr += " data-are-q=\"1\"";
+        if (p.ListType == ListKind.Checklist) extraAttr += p.IsChecked ? " data-are-checked=\"1\"" : " data-are-checked=\"0\"";
         // Paragraph spacing (the context menu's margin submenu sets all three) went out as nothing at all
         // and came back as the defaults. It goes out TWICE on purpose: as real CSS so a browser or Word
         // shows the spacing, and as a marker because only the marker is read back. Reading foreign
@@ -1640,6 +1664,8 @@ public static class HtmlDocumentFormatter
         // "this document's blank line" from "that page's layout scaffolding".
         if (p.Inlines.Count == 0) extraAttr += " data-are-empty=\"1\"";
         sb.Append($"<{tag}{extraAttr} style=\"{pStyle}\">");
+        if (p.ListType == ListKind.Checklist)
+            sb.Append(p.IsChecked ? "<input type=\"checkbox\" disabled=\"disabled\" checked=\"checked\" /> " : "<input type=\"checkbox\" disabled=\"disabled\" /> ");
         // `first` tells an inline table it OPENS this paragraph: an HTML parser closes the <p>
         // when the <table> starts, so on import there is no pending paragraph and the marker's
         // reattachment would otherwise grab whatever paragraph precedes it.
