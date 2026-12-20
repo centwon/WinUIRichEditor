@@ -263,4 +263,29 @@ public class ControlImageResizeTests
                 Assert.False(ed.BeginImageResizeAt(Handle(r, g)), $"{g} handle in a viewer");
         });
     }
+
+    // The first move pushes the drag's undo step; StatusChanged must say so then, not at the release (upstream PR #130:
+    // the toolbar's Undo button stayed grey). See ControlTableResizeTests for the column and row drags.
+    [Fact]
+    public void APictureDrag_SaysThereIsSomethingToUndo_OnItsFirstMove()
+    {
+        Hosted(ed =>
+        {
+            Load(ed, Picture(200, 150));
+            var img = ed.Document!.Blocks.OfType<ImageBlock>().Single();
+            Select(ed, img);
+            var from = Handle(DrawnRect(ed, img), Grip.Right);
+            bool undoableAtStatus = false;
+            EventHandler s = (_, _) => undoableAtStatus |= ed.CanUndo;
+            ed.StatusChanged += s;
+            try
+            {
+                Assert.True(ed.BeginImageResizeAt(from));
+                Call(ed, "TryResizeImage", new Point(from.X + 30, from.Y));
+                Assert.True(undoableAtStatus, "no StatusChanged told the host the drag can be undone");
+                Call(ed, "FinishImageResize");
+            }
+            finally { ed.StatusChanged -= s; }
+        });
+    }
 }

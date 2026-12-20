@@ -429,4 +429,52 @@ public class ControlTableResizeTests
         ed.Undo();
         Assert.Equal(before, Tables());
     });
+
+    // ---- the host hears that there is something to undo (upstream PR #130) ---------------------------
+    //
+    // The toolbar's Undo button reads CanUndo on StatusChanged. The first move pushes the drag's undo step, and nothing
+    // said so until the release: the button stayed grey for the whole drag (upstream's stayed grey until the next caret
+    // move). The text is not announced early — TextChanged still comes once, at the release, with the final widths.
+
+    [Fact]
+    public void AColumnDrag_SaysThereIsSomethingToUndo_OnItsFirstMove() => Hosted(ed =>
+    {
+        Load(ed, Around(Table(1, 3, 100)));
+        var tb = TopTable(ed);
+        var p = ColumnEdge(ed, tb, 0);
+        bool undoableAtStatus = false; int text = 0;
+        EventHandler s = (_, _) => undoableAtStatus |= ed.CanUndo, t = (_, _) => text++;
+        ed.StatusChanged += s; ed.TextChanged += t;
+        try
+        {
+            Assert.True(PressColumn(ed, p));
+            MoveColumn(ed, p, 30);
+            Assert.True(undoableAtStatus, "no StatusChanged told the host the drag can be undone");
+            Assert.Equal(0, text);
+            MoveColumn(ed, p, 40);
+            ReleaseColumn(ed);
+            Assert.Equal(1, text);
+            Assert.Equal(new[] { 140.0, 60, 100 }, tb.ColumnWidths);
+        }
+        finally { ed.StatusChanged -= s; ed.TextChanged -= t; }
+    });
+
+    [Fact]
+    public void ARowDrag_SaysThereIsSomethingToUndo_OnItsFirstMove() => Hosted(ed =>
+    {
+        Load(ed, Around(Table(2, 2, 100)));
+        var tb = TopTable(ed);
+        var p = RowEdge(ed, tb, 0);
+        bool undoableAtStatus = false;
+        EventHandler s = (_, _) => undoableAtStatus |= ed.CanUndo;
+        ed.StatusChanged += s;
+        try
+        {
+            Assert.True((bool)Call(ed, "BeginRowResizeAt", p)!);
+            Call(ed, "ResizeRow", new Point(p.X, p.Y + 40));
+            Assert.True(undoableAtStatus, "no StatusChanged told the host the drag can be undone");
+            Call(ed, "FinishRowResize");
+        }
+        finally { ed.StatusChanged -= s; }
+    });
 }
