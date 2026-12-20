@@ -826,15 +826,20 @@ public partial class RichEditor
     // ---- keyboard ---------------------------------------------------------
     private void OnEditorCharacterReceived(UIElement sender, CharacterReceivedRoutedEventArgs e)
     {
+        if (HandleCharacter(e.Character)) e.Handled = true;
+    }
+
+    // The character handler minus its event args (see HandleKeyDown): true when the character was typed.
+    internal bool HandleCharacter(char ch)
+    {
         // While a CoreTextEditContext composition is active, TextUpdating owns the text; otherwise (incl.
         // plain English and IME-committed characters in WinUI 3 desktop) characters arrive here.
-        if (_composing) return;
-        if (IsReadOnly || _caret.Paragraph == null) return;
-        char ch = e.Character;
-        if (ch < ' ' && ch != '\t') return; // control chars handled in KeyDown
+        if (_composing) return false;
+        if (IsReadOnly || _caret.Paragraph == null) return false;
+        if (ch < ' ' && ch != '\t') return false; // control chars handled in KeyDown
         ClearObjectSelection(); // typing dismisses an image selection
         TypeText(ch.ToString());
-        e.Handled = true;
+        return true;
     }
 
     // ---- drag & drop ------------------------------------------------------
@@ -953,63 +958,70 @@ public partial class RichEditor
     {
         if (e.Key == VirtualKey.Control && DropPreviewActive) OnDragModifierChanged(); // copy mark follows Ctrl
         if (_composing) return; // let the IME consume keys while a composition is active
-        if (e.Key == VirtualKey.Escape && _pendingTableDraw != null) { CancelTableDraw(); e.Handled = true; return; }
-        bool shift = Shift, ctrl = Ctrl, alt = Alt;
+        if (HandleKeyDown(e.Key, Shift, Ctrl, Alt)) e.Handled = true;
+    }
+
+    // The key handler minus its event args, which have no public constructor: true when the key is used up. The
+    // modifier state is passed in (the handler reads the live keyboard), so a test drives the same path a key takes —
+    // CommandMatrixTests runs every shortcut through it.
+    internal bool HandleKeyDown(VirtualKey key, bool shift, bool ctrl, bool alt)
+    {
+        if (_composing) return false;
+        if (key == VirtualKey.Escape && _pendingTableDraw != null) { CancelTableDraw(); return true; }
         // AltGr arrives as Ctrl+Alt. When this layout makes a character of it (German AltGr+2 = ², Polish
         // AltGr+C = ć), it is typing: leave the key unhandled so CharacterReceived inserts it, instead of running a
         // Ctrl+Alt shortcut (the heading keys took ² and ³) or the object Copy below (which took ć). See AltGrKeys.
-        if (AltGrKeys.IsTyping(ctrl, alt, () => AltGrKeys.TextForCtrlAlt(e.Key, shift))) return;
+        if (AltGrKeys.IsTyping(ctrl, alt, () => AltGrKeys.TextForCtrlAlt(key, shift))) return false;
 
-        if (HandleObjectSelectionKey(e.Key, ctrl, shift)) { e.Handled = true; return; }
+        if (HandleObjectSelectionKey(key, ctrl, shift)) return true;
 
-        if (_caret.Paragraph == null) return;
+        if (_caret.Paragraph == null) return false;
 
         // Ctrl + arrows/Home/End/Back/Delete: word- and document-level navigation/deletion (handled before
         // the plain-key switch so the modified forms don't fall through to single-character movement).
         if (ctrl)
         {
-            switch (e.Key)
+            switch (key)
             {
-                case VirtualKey.Home: GoToDocEdge(true, shift); e.Handled = true; return;
-                case VirtualKey.End: GoToDocEdge(false, shift); e.Handled = true; return;
-                case VirtualKey.Left: WordMove(false, shift); e.Handled = true; return;
-                case VirtualKey.Right: WordMove(true, shift); e.Handled = true; return;
-                case VirtualKey.Back: if (!IsReadOnly) { WordDelete(false); e.Handled = true; } return;
-                case VirtualKey.Delete: if (!IsReadOnly) { WordDelete(true); e.Handled = true; } return;
+                case VirtualKey.Home: GoToDocEdge(true, shift); return true;
+                case VirtualKey.End: GoToDocEdge(false, shift); return true;
+                case VirtualKey.Left: WordMove(false, shift); return true;
+                case VirtualKey.Right: WordMove(true, shift); return true;
+                case VirtualKey.Back: if (!IsReadOnly) { WordDelete(false); return true; } return false;
+                case VirtualKey.Delete: if (!IsReadOnly) { WordDelete(true); return true; } return false;
                 case VirtualKey.Number0:
                 case (VirtualKey)0x60: // NumberPad0
-                    FitToWidth(); e.Handled = true; return;
+                    FitToWidth(); return true;
             }
         }
 
         // Command shortcuts (Word-standard) via the central table — a single source shared with the context
         // menu and toolbar hints. All command shortcuts are Ctrl-modified, so this runs before the plain-key
         // navigation switch. Ctrl+nav (word/doc movement) above already returned.
-        if (ctrl && RichEditorShortcuts.TryMatch(ctrl, shift, alt, e.Key, out var sid))
+        if (ctrl && RichEditorShortcuts.TryMatch(ctrl, shift, alt, key, out var sid))
         {
             RunShortcut(sid);
-            e.Handled = true;
-            return;
+            return true;
         }
 
-        if (TryCellBlockKey(e.Key, shift, ctrl, alt)) { e.Handled = true; return; }
+        if (TryCellBlockKey(key, shift, ctrl, alt)) return true;
 
-        switch (e.Key)
+        switch (key)
         {
-            case VirtualKey.Left: MoveCaretLeft(shift); e.Handled = true; break;
-            case VirtualKey.Right: MoveCaretRight(shift); e.Handled = true; break;
-            case VirtualKey.Up: MoveCaretVertical(false, shift); e.Handled = true; break;
-            case VirtualKey.Down: MoveCaretVertical(true, shift); e.Handled = true; break;
-            case VirtualKey.Home: MoveToLineEdge(false, shift); e.Handled = true; break;
-            case VirtualKey.End: MoveToLineEdge(true, shift); e.Handled = true; break;
-            case VirtualKey.PageUp: MovePage(false, shift); e.Handled = true; break;
-            case VirtualKey.PageDown: MovePage(true, shift); e.Handled = true; break;
-            case VirtualKey.Back: if (!IsReadOnly) { Backspace(); e.Handled = true; } break;
-            case VirtualKey.Delete: if (!IsReadOnly) { DeleteForward(); e.Handled = true; } break;
-            case VirtualKey.Enter: if (!IsReadOnly) { InsertParagraphBreak(shift); e.Handled = true; } break;
-            case VirtualKey.Tab: if (!IsReadOnly) { HandleTab(shift); e.Handled = true; } break;
-            case VirtualKey.F3: if (AllowFindReplace && FindAgain(shift)) e.Handled = true; break;
-            default: break;
+            case VirtualKey.Left: MoveCaretLeft(shift); return true;
+            case VirtualKey.Right: MoveCaretRight(shift); return true;
+            case VirtualKey.Up: MoveCaretVertical(false, shift); return true;
+            case VirtualKey.Down: MoveCaretVertical(true, shift); return true;
+            case VirtualKey.Home: MoveToLineEdge(false, shift); return true;
+            case VirtualKey.End: MoveToLineEdge(true, shift); return true;
+            case VirtualKey.PageUp: MovePage(false, shift); return true;
+            case VirtualKey.PageDown: MovePage(true, shift); return true;
+            case VirtualKey.Back: if (!IsReadOnly) { Backspace(); return true; } return false;
+            case VirtualKey.Delete: if (!IsReadOnly) { DeleteForward(); return true; } return false;
+            case VirtualKey.Enter: if (!IsReadOnly) { InsertParagraphBreak(shift); return true; } return false;
+            case VirtualKey.Tab: if (!IsReadOnly) { HandleTab(shift); return true; } return false;
+            case VirtualKey.F3: return AllowFindReplace && FindAgain(shift);
+            default: return false;
         }
     }
 

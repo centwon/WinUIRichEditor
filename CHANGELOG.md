@@ -54,6 +54,9 @@ and follows [Semantic Versioning](https://semver.org/).
   잃던 것, 문단 병합이 비운 서식 run을 끌고 오던 것, BMP(OS/2 헤더)·JPEG(DNL)·ICO 크기 읽기.
 
 ### 고침 — 편집기
+- 열·행·그림 크기 조절이 첫 이동에서 실행 취소 단계를 쌓고도 놓을 때까지 `StatusChanged`를 올리지 않아, 툴바의 실행 취소 버튼이
+  끄는 내내 꺼져 있었다. 첫 이동에서 알린다. `TextChanged`는 전처럼 놓을 때 한 번, 끝난 폭으로 온다(상류 AvaloniaRichEditor #130과
+  같은 결과 — 상류는 다음 캐럿 이동까지 꺼져 있었다).
 - 버튼을 누른 채 다른 창이 앞으로 오면(알림·Alt+Tab·다른 앱이 포커스를 가져감) 끌기가 끝나지 않고 놓을 때까지 이어졌다: 열·행 크기
   조절은 보이지 않는 곳에서 계속 바뀌고, 표 그리기는 놓는 순간 표를 넣었다. WinUI는 버튼을 누르는 동안 포인터 캡처를 놓지 않아
   캡처 상실이 오지 않는다. 이제 끌기 중 포인터 이벤트가 앱이 앞에 없음을 보면 캡처를 잃은 것처럼 끝낸다 — 크기 조절은 그 자리에서
@@ -132,6 +135,17 @@ and follows [Semantic Versioning](https://semver.org/).
   칠해졌다. 페인터는 끌어 선택이 끝날 때만 적용된다(상류와 같다). 테스트:
   `ControlPointerSequenceTests.AReleaseAfterAKeyEndedAResize_DoesNotApplyThePainter`, 수정 빼면 빨강.
 - 테스트: `FormatterRoundTripTests.Html_AdjacentListItemsWithDifferentMarkers_KeepEachMarker` 2건(본문·셀), 수정 빼면 2건 빨강.
+
+### 검증 — 명령 × 선택 상태 행렬 (상류 `CommandMatrixTests`)
+
+- 모든 명령(키 약 50·공개 API 약 80·상태마다 우클릭 메뉴의 모든 항목)을 선택 상태 31개(캐럿·범위·셀 블록·선택된 그림·표 등)에서
+  하나의 문서로 돌린다. 확인하는 것: 바뀌면 실행 취소 한 단계이고 Undo/Redo가 그대로 되돌리고 다시 함, 안 바뀌면 단계도 수정 표시도
+  없음, 읽기 전용에서 아무것도 안 바뀜, 표·그림을 끈 편집기에 어떤 길로도 안 들어옴, 문서·캐럿이 없거나 화면 밖인 편집기와 이벤트
+  처리기에서 문서를 바꾸는 호스트에서 예외·구조 깨짐 없음. 상류 2026-12-18 감사의 행렬을 이 컨트롤로 옮겼다(테스트 13건, 약 50초). OS 클립보드를 쓰는 명령(잘라내기·붙여넣기 약 400케이스)은
+  다른 프로세스와의 경합으로 UI 스레드가 막히는 일이 있어 기본에서 빼고 `RICHEDITOR_MATRIX_CLIPBOARD=1`일 때만 돈다(그렇게 돌려 통과).
+- 결과: 이 레포만의 결함은 없었다 — 12-18 감사 백포트(#104·#105)가 이미 덮었다. 반증: 그 백포트의 가드 셋을 빼면 행렬 셋이 빨강.
+- 키는 이벤트 인자 없이 같은 처리기를 타도록 `HandleKeyDown`/`HandleCharacter`(internal)로 뗐다 — 동작 변경 없음.
+- 상류 #129(창보다 짧은 문서가 편집기 여백만큼 스크롤)는 여기선 연속 캔버스가 내용 높이라 경로가 없다 — `ShortDocumentScrollTests`로 고정.
 
 ## [1.4.1] - 2026-12-05
 
