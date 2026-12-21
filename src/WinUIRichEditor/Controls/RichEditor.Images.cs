@@ -417,7 +417,7 @@ public partial class RichEditor
         container.Insert(idx + 1, blk);
         UpdateParents(Document);
 
-        _selectedInline = null;
+        ClearObjectSelection();
         _selectedBlock = blk;
         CollapseSelectionToCaret();
         RelayoutToViewport();

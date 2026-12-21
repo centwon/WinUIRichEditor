@@ -295,7 +295,8 @@ public partial class RichEditor : ContentControl
         // A new document starts a new history; undo and redo, which swap documents through this property too, keep
         // theirs. A host that opened a file by assigning it left the previous file's edits undoable, so Ctrl+Z
         // brought the OLD file back into the new one, for the next save to write (upstream round 35; measured here too).
-        if (!ed._applyingHistory) ed._undo.Clear();
+        // It is also newer than any async load still running, which used to finish later and replace it (as upstream).
+        if (!ed._applyingHistory) { ed._undo.Clear(); ed._documentLoadGeneration++; }
         ed.OnDocumentAssigned();
         ed.SyncPageSetupOnDocumentChanged(); // apply the loaded doc's page setup (or adopt current into it)
         ed.RelayoutToViewport();

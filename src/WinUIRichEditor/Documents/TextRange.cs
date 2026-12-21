@@ -149,28 +149,33 @@ public class TextRange
             return;
         }
 
-        // Remove every top-level block (paragraphs, images, tables) strictly between the
-        // start and end paragraphs' top-level blocks, so a drag selection that spans an
-        // image or table deletes those too.
-        var startTop = TopLevelBlockOf(doc, sp);
-        var endTop = TopLevelBlockOf(doc, ep);
-        int si = startTop != null ? doc.Blocks.IndexOf(startTop) : -1;
-        int ei = endTop != null ? doc.Blocks.IndexOf(endTop) : -1;
-        if (si >= 0 && ei >= 0 && ei > si)
+        // Both ends in ONE block list — the document's top level, or a single table cell: the blocks strictly between
+        // them (a spanned image, table or divider too) go, and the two halves join below. The test used to be "is it a
+        // top-level block?", which read two paragraphs of the SAME cell as crossing the grid: they never joined, and
+        // what lay between them stayed (upstream has the same rule).
+        var siblings = SharedContainer(sp, ep);
+        if (siblings != null)
         {
-            for (int i = ei - 1; i > si; i--) doc.Blocks.RemoveAt(i);
+            for (int i = siblings.IndexOf(ep) - 1, first = siblings.IndexOf(sp); i > first; i--) siblings.RemoveAt(i);
+        }
+        else
+        {
+            // The range crosses a cell boundary. Merging would move text across the grid (the end cell's remainder used
+            // to land in the start cell), so the structure stays: the whole top-level blocks between the two ends'
+            // top-level blocks go, and the covered paragraphs that remain are cleared below.
+            var startTop = TopLevelBlockOf(doc, sp);
+            var endTop = TopLevelBlockOf(doc, ep);
+            int si = startTop != null ? doc.Blocks.IndexOf(startTop) : -1;
+            int ei = endTop != null ? doc.Blocks.IndexOf(endTop) : -1;
+            if (si >= 0 && ei > si)
+                for (int i = ei - 1; i > si; i--) doc.Blocks.RemoveAt(i);
         }
 
         // Each paragraph's own part. The offsets are each paragraph's own, so the order does not matter, and a host
         // whose part takes an inline table removes the table with its cells, whatever was deleted in them first.
         foreach (var c in parts) DeleteInParagraph(c.Paragraph, c.From, c.To);
 
-        // Merging is only meaningful between two top-level paragraphs. When either endpoint
-        // is a table cell, merging would move text across the grid (the end cell's remainder
-        // used to land in the start cell) — instead keep the structure: the covered paragraphs
-        // (cells) between the endpoints were cleared above.
-        if (!ReferenceEquals(sp, ep) && doc.Blocks.Contains(sp) && doc.Blocks.Contains(ep))
-            MergeParagraphs(sp, ep, doc);
+        if (siblings != null) MergeParagraphs(sp, ep, siblings);
 
         _end = new TextPointer(sp, _start.Offset);
     }
@@ -187,12 +192,12 @@ public class TextRange
         var doc = GetFlowDocument(sp);
         if (doc != null)
         {
+            if (SharedContainer(sp, ep) != null) return false; // they join
             var startTop = TopLevelBlockOf(doc, sp);
             var endTop = TopLevelBlockOf(doc, ep);
             int si = startTop != null ? doc.Blocks.IndexOf(startTop) : -1;
             int ei = endTop != null ? doc.Blocks.IndexOf(endTop) : -1;
             if (si >= 0 && ei > si + 1) return false; // whole blocks between the two
-            if (!ReferenceEquals(sp, ep) && doc.Blocks.Contains(sp) && doc.Blocks.Contains(ep)) return false; // they join
         }
         foreach (var c in Covered()) if (c.From < c.To) return false;
         return true;
@@ -423,7 +428,12 @@ public class TextRange
         CoalesceRuns(p); // removing a run can leave its former neighbours adjacent with equal formatting
     }
 
-    private void MergeParagraphs(Paragraph target, Paragraph source, FlowDocument doc)
+    // The link of the zero-length run a text move plants at its drop point, to find that point again after the moved
+    // text is deleted (RichEditor.PerformTextDrop). A merge keeps this run, unlike any other empty one.
+    internal const string PositionMarkerUri = "winuirich:drop-marker";
+
+    // Joins `source` into `target`, both in `container`, and drops it from that list.
+    private static void MergeParagraphs(Paragraph target, Paragraph source, IList<Block> container)
     {
         bool targetHasAnyInline = target.Inlines.Count > 0;
         foreach (var inline in source.Inlines)
@@ -431,14 +441,31 @@ public class TextRange
             // An emptied second paragraph keeps a zero-length format run (the first run a delete empties stays, like
             // Word's paragraph mark). Carried onto a target that already has inlines it became a dead run there, and
             // took over the target's format once the target was emptied in turn (upstream #115/#117).
-            if (targetHasAnyInline && inline is Run er && string.IsNullOrEmpty(er.Text)) continue;
+            // The drop marker is empty too, and is the only record of where a move lands: skipped with the rest, a
+            // selection dropped further on in its own last paragraph was deleted and never put back.
+            if (targetHasAnyInline && inline is Run er && string.IsNullOrEmpty(er.Text)
+                && er.NavigateUri != PositionMarkerUri) continue;
             inline.Parent = target;
             target.Inlines.Add(inline);
         }
         source.Inlines.Clear();
 
-        RemoveParagraphFromDocument(doc, source);
+        container.Remove(source);
         CoalesceRuns(target); // the boundary runs may now be adjacent with identical formatting
+    }
+
+    // The block list that directly holds both paragraphs, `first` before `second`: the document's top level or one
+    // table cell, at any depth. Null for one paragraph, for two in different lists, and for the wrong order.
+    private static IList<Block>? SharedContainer(Paragraph first, Paragraph second)
+    {
+        if (ReferenceEquals(first, second) || !ReferenceEquals(first.Parent, second.Parent)) return null;
+        IList<Block>? list = first.Parent switch
+        {
+            FlowDocument d => d.Blocks,
+            TableCell tc => tc.Blocks,
+            _ => null
+        };
+        return list != null && list.IndexOf(first) is var i and >= 0 && list.IndexOf(second) > i ? list : null;
     }
 
     // Merges adjacent <see cref="Run"/>s that share all formatting into one, so an edit (paragraph
@@ -472,20 +499,6 @@ public class TextRange
         && a.TextDecorations == b.TextDecorations
         && string.Equals(a.Tag, b.Tag, StringComparison.Ordinal);
 
-    private void RemoveParagraphFromDocument(FlowDocument doc, Paragraph p)
-    {
-        if (doc.Blocks.Remove(p)) return;
-
-        // Inside a cell the paragraph must STAY: a cell's block list is never empty (it always holds at
-        // least one paragraph), so removing it would strand the caret. Emptying it to a placeholder run
-        // is the in-cell equivalent of the removal above.
-        if (TopLevelBlockOf(doc, p) != null)
-        {
-            p.Inlines.Clear();
-            p.Inlines.Add(new Run { Text = "", Parent = p });
-        }
-    }
-
     // The top-level Block in the document that contains the given paragraph: the paragraph itself if it
     // is a top-level block, otherwise the block it lives under at ANY depth.
     private Block? TopLevelBlockOf(FlowDocument doc, Paragraph p)
@@ -496,10 +509,10 @@ public class TextRange
     }
 
     // Whether `b` contains paragraph `p` anywhere beneath it: b itself, a table cell's blocks at any
-    // nesting depth, or an inline table hanging off a paragraph's inlines. Both callers used to look
-    // exactly one level deep (a TOP-LEVEL table's cells), so a paragraph in a nested or inline table
-    // read as "not in this document": TopLevelBlockOf returned null, which made Delete() skip removing
-    // the top-level blocks a selection spanned, and RemoveParagraphFromDocument silently did nothing.
+    // nesting depth, or an inline table hanging off a paragraph's inlines. It used to look exactly one
+    // level deep (a TOP-LEVEL table's cells), so a paragraph in a nested or inline table read as "not in
+    // this document": TopLevelBlockOf returned null, which made Delete() skip removing the top-level
+    // blocks a selection spanned.
     // Membership must agree with BlockWalk.Paragraphs on order and on which cells count, so it comes from
     // the same walk. (This was a third copy of the recursion, and the roadmap's note that "these workers
     // may have more copies" was written after one of them was found a level short.)

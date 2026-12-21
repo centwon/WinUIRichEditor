@@ -338,7 +338,7 @@ public partial class RichEditor
     private bool TrySelectTableBlock(Point pt)
     {
         if (!OnTableSelectBorder(pt, out var tb) || tb == null) return false;
-        _selectedInline = null;
+        ClearObjectSelection(); // all of it: an inline table left selected is what Delete then removed
         _selectedBlock = tb;
         EndDragSelect();
         CollapseSelectionToCaret();

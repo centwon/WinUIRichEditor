@@ -1085,8 +1085,7 @@ public partial class RichEditor
         container.Insert(idx + 1, tb);
         UpdateParents(Document);
 
-        _selectedInline = null;
-        _selectedInlineTable = null;
+        ClearObjectSelection();
         _selectedBlock = tb;
         CollapseSelectionToCaret();
         _tableRowHeights.Remove(tb);

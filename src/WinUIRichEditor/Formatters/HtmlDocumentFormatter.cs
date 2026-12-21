@@ -108,6 +108,7 @@ public static class HtmlDocumentFormatter
     // Per-parse memo for HasBlockOrMedia: the naive Descendants().Any() per node is O(n²) on deep
     // documents (Word/Docs HTML nests hard); the memoized child recursion is O(n) total.
     [ThreadStatic] private static Dictionary<HtmlNode, bool>? _blockOrMediaMemo;
+    [ThreadStatic] private static ImportCellBudget? _cellBudget; // the parse's, shared by all its tables
 
     // A normalized bold/normal weight: HTML parsing only ever needs the two states, and the WinRT
     // FontWeight struct can't be a default parameter value, so we carry default(FontWeight) around and
@@ -141,9 +142,10 @@ public static class HtmlDocumentFormatter
         _allowTempFileImages = allowTempFileImages;
         _prefetchedRemoteImages = null;
         _blockOrMediaMemo = null; // fresh memo per parse
+        _cellBudget = new ImportCellBudget();
         var doc = LoadHtmlDoc(ref html);
         try { return Finish(BuildDocument(doc, html)); }
-        finally { _blockOrMediaMemo = null; } // don't retain the DOM past the parse
+        finally { _blockOrMediaMemo = null; _cellBudget = null; } // don't retain the DOM past the parse
     }
 
     // The reader writes every heading's bold and size onto its runs (HeadingSize, from the <h1>..<h6> it
@@ -174,8 +176,9 @@ public static class HtmlDocumentFormatter
         _allowTempFileImages = allowTempFileImages;
         _prefetchedRemoteImages = prefetched;
         _blockOrMediaMemo = null; // fresh memo per parse
+        _cellBudget = new ImportCellBudget();
         try { return Finish(BuildDocument(doc, html)); }
-        finally { _prefetchedRemoteImages = null; _blockOrMediaMemo = null; }
+        finally { _prefetchedRemoteImages = null; _blockOrMediaMemo = null; _cellBudget = null; }
     }
 
     // Excel's CF_HTML fragment markers can sit inside the <table>, leaving orphan <tr>/<td> with no
@@ -893,7 +896,7 @@ public static class HtmlDocumentFormatter
             }
         }
         if (colCount == 0) return null;
-        colCount = TableBlock.ImportColumns(R, colCount);
+        colCount = (_cellBudget ??= new ImportCellBudget()).Columns(R, colCount, cellNodes.Sum(row => (long)row.Count));
 
         var tb = new TableBlock(R, colCount);
         var colNodes = node.Descendants("col")
@@ -1638,7 +1641,10 @@ public static class HtmlDocumentFormatter
         // that produce no inline, and it has to: foreign HTML is full of empty <p>/<div> used for
         // spacing, and keeping those adds a blank line to every web paste. The marker separates
         // "this document's blank line" from "that page's layout scaffolding".
-        if (p.Inlines.Count == 0) extraAttr += " data-are-empty=\"1\"";
+        // Blank is what writes nothing, not only what holds nothing: a blank line made in the editor holds an empty
+        // run, and asked by the count alone every one of them went out unmarked and was dropped on the way back.
+        bool blank = IsBlank(p);
+        if (blank) extraAttr += " data-are-empty=\"1\"";
         sb.Append($"<{tag}{extraAttr} style=\"{pStyle}\">");
         // `first` tells an inline table it OPENS this paragraph: an HTML parser closes the <p>
         // when the <table> starts, so on import there is no pending paragraph and the marker's
@@ -1656,7 +1662,7 @@ public static class HtmlDocumentFormatter
         // across it as the same 16px as between any two paragraphs (round 9; ported 2026-09-24). The <br> gives it
         // a line everywhere else — it is what contenteditable editors emit — and the reader drops it when the
         // marker is present, so one blank line does not become two.
-        if (p.Inlines.Count == 0) sb.Append("<br/>");
+        if (blank) sb.Append("<br/>");
         sb.Append($"</{tag}>");
         if (newlineAfter) sb.Append('\n');
     }
@@ -1664,6 +1670,8 @@ public static class HtmlDocumentFormatter
     // An inline the reader gets nothing back from: an empty run (at most an empty <b></b>), or a picture with no image.
     private static bool EmitsNothing(Inline inline)
         => inline is Run { Text: null or "" } || (inline is InlineImage im && im.RawBytes == null && im.Image == null);
+
+    private static bool IsBlank(Paragraph p) => p.Inlines.All(EmitsNothing);
 
     // Whether a cell paragraph has to go out as its own element. The bare-inline form is kept for plain
     // cell text — it is what makes a one-line cell come back as one line, and its whitespace rules were
@@ -1749,7 +1757,8 @@ public static class HtmlDocumentFormatter
                 bool needsElementForm = cell.Blocks.Count(b => b is Paragraph) > 1 || cell.Blocks.Any(b => b is ImageBlock);
                 foreach (var cblk in cell.Blocks)
                 {
-                    if (cblk is Paragraph cpara && (needsElementForm || NeedsOwnElement(cpara)))
+                    // A blank paragraph beside another block (a nested table, a divider) has no bare form either.
+                    if (cblk is Paragraph cpara && (needsElementForm || NeedsOwnElement(cpara) || (cell.Blocks.Count > 1 && IsBlank(cpara))))
                     {
                         if (cpara.IsListItem) cellLists.Sync(cpara.ListType, cpara.ListMarker, cpara.ListLevel);
                         else cellLists.CloseAll();

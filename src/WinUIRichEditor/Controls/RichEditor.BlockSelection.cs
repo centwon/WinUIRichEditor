@@ -225,6 +225,7 @@ public partial class RichEditor
 
         void SelectObject(ImageBlock? block, (Paragraph p, InlineImage img)? inline)
         {
+            ClearObjectSelection(); // an inline table selected before too
             _selectedBlock = block;
             _selectedInline = inline;
             EndDragSelect();

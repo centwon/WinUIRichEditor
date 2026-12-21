@@ -1072,6 +1072,15 @@ internal sealed class RtfParser
         _nestRow.Remove(depth);
     }
 
+    private readonly ImportCellBudget _cellBudget = new(); // shared by the document's tables
+
+    private static long CellsIn(List<List<TableCell>> rows)
+    {
+        long n = 0;
+        foreach (var r in rows) n += r.Count;
+        return n;
+    }
+
     // Builds the table from the rows' \cellx GEOMETRY, which is where a horizontal merge lives: a merged
     // span is one cell whose boundary jumps several columns. The column grid is the union of every row's
     // boundaries, and a cell's colspan is the number of grid columns its boundary swallows. This reads
@@ -1095,7 +1104,7 @@ internal sealed class RtfParser
         // Within the import bounds (TableBlock.ImportColumns): a run of \cellx made 1,500 columns — and every row
         // padded out to them — from a few KB (upstream round 35; measured here too). Cells past the grid kept are
         // not placed, by the `start >= grid.Count` below.
-        int keep = TableBlock.ImportColumns(rows.Count, grid.Count);
+        int keep = _cellBudget.Columns(rows.Count, grid.Count, CellsIn(rows));
         if (grid.Count > keep) grid.RemoveRange(keep, grid.Count - keep);
 
         // Per row: where each emitted cell starts in the grid and how many columns it spans.
@@ -1197,14 +1206,14 @@ internal sealed class RtfParser
     // Builds a rectangular TableBlock from accumulated rows. Shared by the top-level table (FinalizeTable,
     // which then applies the merge flags) and by nested tables, whose \cellx widths live in an ignorable
     // group we don't read — those pass cellx: null and come out at the default column width.
-    private static TableBlock? BuildTable(List<List<TableCell>> rows, List<int>? cellx)
+    private TableBlock? BuildTable(List<List<TableCell>> rows, List<int>? cellx)
     {
         if (rows.Count == 0) return null;
         if (rows.Count > TableBlock.ImportRows(rows.Count)) rows = rows.GetRange(0, TableBlock.ImportRows(rows.Count)); // upstream #115
         int cols = 0;
         foreach (var r in rows) if (r.Count > cols) cols = r.Count;
         if (cols == 0) return null;
-        cols = TableBlock.ImportColumns(rows.Count, cols); // cells past it are not placed (the `c < cols` below)
+        cols = _cellBudget.Columns(rows.Count, cols, CellsIn(rows)); // cells past it are not placed (the `c < cols` below)
 
         var tb = new TableBlock(rows.Count, cols);
         tb.Cells.Clear();

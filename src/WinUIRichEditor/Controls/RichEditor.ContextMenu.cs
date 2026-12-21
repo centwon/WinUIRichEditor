@@ -207,11 +207,11 @@ public partial class RichEditor
         switch (kind)
         {
             case ContextMenuKind.BlockImage:
-                _selectedInline = null; _selectedBlock = hitBlockImage; CollapseSelectionToCaret(); InvalidateCanvas();
+                ClearObjectSelection(); _selectedBlock = hitBlockImage; CollapseSelectionToCaret(); InvalidateCanvas();
                 return BuildImageMenu(hitBlockImage, null);
 
             case ContextMenuKind.InlineImage:
-                _selectedBlock = null; _selectedInline = hitInlineImage; CollapseSelectionToCaret(); InvalidateCanvas();
+                ClearObjectSelection(); _selectedInline = hitInlineImage; CollapseSelectionToCaret(); InvalidateCanvas();
                 return BuildImageMenu(null, hitInlineImage!.Value.img);
 
             // A table held whole by its border names no cell: the cell items (셀 선택, rows, columns, merge, cell

@@ -262,16 +262,15 @@ public partial class RichEditor
     }
 
     // ---- shared doc-space <-> physical-screen mapping -----------------------
-    // DocToView folds in zoom + the paged page stack; the scroll offset places it in the viewport;
-    // TransformToVisual(null) + rasterization scale reach physical window coordinates; ClientToScreen of
+    // DocToView folds in zoom + the paged page stack and gives a point on the canvas; TransformToVisual(null)
+    // takes that to the window, scroll offset included (the canvas is the ScrollViewer's content, so subtracting
+    // the offset here as well counted it twice), and the rasterization scale to pixels; ClientToScreen of
     // the active top-level window adds the on-screen client origin (valid while this window is
     // focused/active — for background automation queries the origin degrades to client-relative).
     private Point DocPointToScreen(Point d)
     {
         var cv = DocToView(d);
-        double ex = cv.X - _scroll.HorizontalOffset;
-        double ey = cv.Y - _scroll.VerticalOffset;
-        var tl = _canvas.TransformToVisual(null).TransformPoint(new Point(ex, ey));
+        var tl = _canvas.TransformToVisual(null).TransformPoint(cv);
         double scale = _canvas.XamlRoot?.RasterizationScale ?? 1.0;
         var (ox, oy) = ClientOriginOnScreen();
         return new Point(ox + tl.X * scale, oy + tl.Y * scale);
@@ -284,9 +283,7 @@ public partial class RichEditor
         var (ox, oy) = ClientOriginOnScreen();
         var winPt = new Point((screen.X - ox) / scale, (screen.Y - oy) / scale);
         var inv = _canvas.TransformToVisual(null).Inverse;
-        if (inv == null) return null;
-        var local = inv.TransformPoint(winPt);
-        return new Point(local.X + _scroll.HorizontalOffset, local.Y + _scroll.VerticalOffset);
+        return inv?.TransformPoint(winPt);
     }
 
     internal Rect DocRectToScreen(Rect r)
