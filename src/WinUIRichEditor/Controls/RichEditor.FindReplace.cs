@@ -157,7 +157,9 @@ public partial class RichEditor
         if (ComparePositions(ms, me) > 0) (ms, me) = (me, ms);
         bool selMatches = HasSelection && ms.Paragraph is { } mp && ReferenceEquals(mp, me.Paragraph)
             && me.Offset - ms.Offset == query.Length && string.Compare(BuildPlain(mp), ms.Offset, query, 0, query.Length, cmp) == 0;
-        if (selMatches)
+        if (selMatches && AlreadyReads(BuildPlain(ms.Paragraph!), ms.Offset, query, NormalizeLineBreaks(replacement ?? string.Empty)))
+            (_selStart, _selEnd) = (ms, me); // no edit; on from its end, whichever way it was selected
+        else if (selMatches)
         {
             PushUndo(null);
             ReplaceSelectionText(replacement);
@@ -169,20 +171,28 @@ public partial class RichEditor
         return FindNext(query, matchCase);
     }
 
-    /// <summary>Replaces every occurrence in the document. Returns the number of replacements made.</summary>
+    /// <summary>Replaces every occurrence in the document. Returns the number of occurrences; one that already
+    /// reads as the replacement is counted and left as it is.</summary>
     public int ReplaceAll(string query, string replacement, bool matchCase)
     {
         if (!AllowFindReplace || IsReadOnly || Document == null || string.IsNullOrEmpty(query)) return 0;
         var paras = AllParagraphs();
         var cmp = matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-        // Nothing to replace: no undo step and no "modified" flag (both came from the checkpoint below).
-        if (!paras.Exists(p => IndexOfWhole(BuildPlain(p), query, 0, cmp) >= 0)) return 0;
+        // The model's line break is '\n', as typing normalizes (see ReplaceSelectionText).
+        string normalized = NormalizeLineBreaks(replacement ?? string.Empty);
+        // Nothing to replace, or every occurrence already reads as the replacement: no undo step and no "modified" flag
+        // (both came from the checkpoint below). They are counted all the same, as Word does.
+        int found = 0;
+        if (!paras.Exists(p =>
+            {
+                string plain = BuildPlain(p);
+                for (int i = IndexOfWhole(plain, query, 0, cmp); i >= 0; i = IndexOfWhole(plain, query, i + query.Length, cmp), found++)
+                    if (!AlreadyReads(plain, i, query, normalized)) return true;
+                return false;
+            })) return found;
         PushUndo(null);
         // A selected object or cell block would stay selected around text that moved under it (upstream #117).
         ClearObjectSelection();
-        // The model's line break is '\n', as typing normalizes (see ReplaceSelectionText).
-        string normalized = replacement ?? string.Empty;
-        normalized = NormalizeLineBreaks(normalized);
         // One pass per paragraph over its own text. This used to find each match from the document's start again -
         // rebuilding the paragraph list and every paragraph's text per match - quadratic in the matches (upstream #115).
         // Only a query holding an object character (U+FFFC) can remove an inline table, whose cell paragraphs then
@@ -200,8 +210,11 @@ public partial class RichEditor
                 int idx = IndexOfWhole(plain, query, searchFrom, cmp);
                 if (idx < 0) break;
                 int at = idx + delta;
-                DeleteLocalText(p, at, query.Length);
-                if (normalized.Length > 0) TryInsertTextCore(p, normalized, at);
+                if (!AlreadyReads(plain, idx, query, normalized))
+                {
+                    DeleteLocalText(p, at, query.Length);
+                    if (normalized.Length > 0) TryInsertTextCore(p, normalized, at);
+                }
                 delta += normalized.Length - query.Length;
                 lastPara = p;
                 lastOff = at + normalized.Length;
@@ -227,6 +240,11 @@ public partial class RichEditor
         RaiseStatusChanged(); // flush the pending TextChanged/SelectionChanged (FindCore doesn't raise)
         return count;
     }
+
+    // Whether the occurrence of `query` at `idx` already is the replacement. Replacing it would only delete its letters and
+    // type them again, in the format of the text before them.
+    private static bool AlreadyReads(string text, int idx, string query, string replacement)
+        => replacement.Length == query.Length && string.CompareOrdinal(text, idx, replacement, 0, replacement.Length) == 0;
 
     private bool FindCore(string query, bool matchCase, bool backwards, bool wrap, int fromPi, int fromOff)
     {

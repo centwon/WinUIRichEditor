@@ -536,6 +536,32 @@ public class ReviewLeftovers20261222RtfTests
     private static FlowDocument Read(string s) { Assert.True(RtfDocumentFormatter.TryParse(s, out var d, out var e), e?.ToString()); return d!; }
     private static TableBlock Cell(params Block[] bs) { var t = new TableBlock(1, 1); t.Cells[0][0].Blocks.Clear(); t.Cells[0][0].Blocks.AddRange(bs); return t; }
 
+    // The paragraph after a table (nested, or inline in the paragraph itself), in a cell at either depth.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void LastParagraphOfACell_KeepsItsFormat_AfterATable_TwoCycles(bool inline, bool deeper)
+    {
+        var tail = P("tail");
+        tail.TextAlignment = TextAlignment.Center;
+        tail.Indent = 40;
+        tail.LineSpacing = 2;
+        if (inline) tail.Inlines.Insert(0, new InlineTable { Table = Cell(P("in")) });
+        var tb = inline ? Cell(tail) : Cell(P("head"), Cell(P("in")), tail);
+        var d = Doc(P("x"), deeper ? Cell(P("outer"), tb) : tb, P("y"));
+        for (int i = 0; i < 2; i++)
+        {
+            d = Trip(d);
+            var cell = d.Blocks.OfType<TableBlock>().Single().Cells[0][0];
+            if (deeper) cell = cell.Blocks.OfType<TableBlock>().Single().Cells[0][0];
+            var last = Assert.IsType<Paragraph>(cell.Blocks[^1]);
+            Assert.Equal(("tail", TextAlignment.Center, 40.0, 2.0), (T(last), last.TextAlignment, last.Indent, last.LineSpacing));
+            Assert.Single(cell.Blocks.OfType<TableBlock>());
+        }
+    }
+
     [Fact] public void PardEach() => Assert.Equal("one|two", Shape(Read(@"{\rtf1\ansi\pard\qc one\par\pard two\par}").Blocks));
     [Fact] public void AlignmentCarriesAcrossPar() => Assert.Equal(TextAlignment.Center, ((Paragraph)Read(@"{\rtf1\ansi\pard\qc one\par two\par}").Blocks[1]).TextAlignment);
     [Fact] public void Listtext_IsNotBodyText() => Assert.Equal("item", Shape(Read(@"{\rtf1\ansi\pard{\listtext\'b7\tab}item\par}").Blocks));
