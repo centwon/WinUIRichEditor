@@ -157,12 +157,13 @@ public partial class RichEditor
         if (ComparePositions(ms, me) > 0) (ms, me) = (me, ms);
         bool selMatches = HasSelection && ms.Paragraph is { } mp && ReferenceEquals(mp, me.Paragraph)
             && me.Offset - ms.Offset == query.Length && string.Compare(BuildPlain(mp), ms.Offset, query, 0, query.Length, cmp) == 0;
-        if (selMatches && AlreadyReads(BuildPlain(ms.Paragraph!), ms.Offset, query, NormalizeLineBreaks(replacement ?? string.Empty)))
+        string normalized = NormalizeLineBreaks(replacement ?? string.Empty);
+        if (selMatches && AlreadyReads(BuildPlain(ms.Paragraph!), ms.Offset, query, normalized))
             (_selStart, _selEnd) = (ms, me); // no edit; on from its end, whichever way it was selected
         else if (selMatches)
         {
             PushUndo(null);
-            ReplaceSelectionText(replacement);
+            ReplaceSelectionText(normalized);
             // The replacement changes the paragraph's height; when it lives in a cell the enclosing
             // tables' cached row heights must go too (RelayoutToViewport doesn't clear them).
             InvalidateCaretTableMeasure();

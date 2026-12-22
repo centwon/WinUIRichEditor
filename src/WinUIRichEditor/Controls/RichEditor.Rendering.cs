@@ -112,7 +112,13 @@ public partial class RichEditor
         else
         {
             // The region is physical (zoom-scaled); the walk works in logical doc space. ±1 avoids seams.
-            DrawContentWalk(ds, region.Top / z - 1, region.Bottom / z + 1);
+            // Tightly spaced text above the region can reach down into it: start from that paragraph.
+            double top = region.Top / z - 1, from = top;
+            var map = EnsureBlockLayout(_layoutWidth);
+            for (int i = BlockIndexAtY(map, top) - 1; i >= 0 && map[i].block is Paragraph above
+                 && map[i].top + TextBottom(above, map[i].height) > top; i--)
+                from = map[i].top + map[i].height;
+            DrawContentWalk(ds, from, region.Bottom / z + 1);
             FlushOutsideChrome(ds);
         }
         DrawTableDrawRubberBand(ds); // "draw table" overlay, on top of content

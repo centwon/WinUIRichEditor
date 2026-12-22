@@ -692,16 +692,32 @@ public partial class RichEditor : ContentControl
         // character will get — a heading's preset (as EmptyLineHeight), else the default.
         // Uniform spacing ignores inline object sizes (DirectWrite), so a proportional paragraph holding
         // an image/table taller than the box keeps content-driven spacing — the line grows to the object.
-        double lh = ResolveLineHeight(p, maxRunPt, maxRunPt > 0 ? maxRunPt : EmptyLinePt(p));
+        double basePt = maxRunPt > 0 ? maxRunPt : EmptyLinePt(p);
+        double lh = ResolveLineHeight(p, maxRunPt, basePt);
         bool fixedHeight = double.IsNaN(p.LineSpacing) && !double.IsNaN(p.LineHeight);
         if (!double.IsNaN(lh) && lh > 0 && (fixedHeight || maxObjectH <= lh))
         {
             layout.LineSpacingMode = CanvasLineSpacingMode.Uniform;
             layout.LineSpacing = LayoutDip(lh);
-            layout.LineSpacingBaseline = LayoutDip(lh) * (float)BaselineFraction;
+            // In a line shorter than its text the baseline stays where 100 % puts it: a share of the shorter box
+            // lifted the glyphs out of its top, and the first line of a document, a page or a cell has nothing
+            // above it to rise into — 80 % cut 8 of a 30 pt line's 36 rows. They reach below the box instead, as in
+            // the Avalonia control (see TextBottom). The distance between lines does not change.
+            layout.LineSpacingBaseline = LayoutDip(Math.Max(lh, PtToPx(basePt))) * (float)BaselineFraction;
         }
 
         return layout;
+    }
+
+    // How far down a paragraph's text reaches from its top, given its height: past its own box when the line is
+    // shorter than the text (see LineSpacingBaseline in CreateLayout).
+    private double TextBottom(Paragraph p, double height)
+    {
+        double pt = 0;
+        foreach (var inline in p.Inlines)
+            if (inline is Run { Text.Length: > 0 } r) pt = Math.Max(pt, DrawnRunSize(r, DefaultFontSize));
+        double lh = ResolveLineHeight(p, pt, pt);
+        return pt > 0 && lh > 0 ? height + Math.Max(0, PtToPx(pt) * NaturalLineFactor - lh) : height;
     }
 
     // DirectWrite is handed a float: a line height of 1e308 (a font size a file states as 1e308 × the spacing ratio,
