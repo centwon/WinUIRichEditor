@@ -458,7 +458,7 @@ public partial class RichEditor
         if (_gesture.ResizingImage != null || _gesture.ResizingInline != null) { TryResizeImage(SurfacePoint(vpos)); return; }
         if (_gesture.DraggedObject != null) { DragObjectMoved(pt, s.Ctrl); return; }
         if (_gesture.IsTextDrag) { DragTextMoved(pt); return; }
-        UpdateHoverCursor(pt, s.Ctrl, s.Alt || s.Shift);
+        UpdateHoverCursor(pt, s.Alt || s.Shift);
         if (!_gesture.IsSelecting) return;
         var tp = GetPositionFromPoint(pt);
         if (tp == null) return;
@@ -520,12 +520,11 @@ public partial class RichEditor
     // ProtectedCursor is set on the editor (this control); it resolves up the tree for the inner canvas.
     private InputSystemCursorShape _cursorShape = InputSystemCursorShape.IBeam;
 
-    private void UpdateHoverCursor(Point pt, bool ctrl, bool bypassLink = false)
+    private void UpdateHoverCursor(Point pt, bool bypassLink = false)
     {
-        // Hand cursor over a hyperlink: always in a read-only viewer (plain click opens — browser
-        // convention); with Ctrl held when editable (Ctrl+click opens — Word convention).
+        // Hand cursor over a hyperlink a plain click would open, in a viewer and in the editor alike (as upstream).
         // Not with Alt or Shift held, which a click then does not open (upstream #115).
-        if ((ctrl || IsReadOnly) && !bypassLink && LinkAtPoint(pt)) { SetCursorShape(InputSystemCursorShape.Hand); return; }
+        if (!bypassLink && LinkAtPoint(pt)) { SetCursorShape(InputSystemCursorShape.Hand); return; }
         // Same order as the press: a selected picture's handle before a table boundary under it.
         var grip = IsReadOnly ? ResizeGrip.None : SelectedGripAt(pt).grip;
         if (grip != ResizeGrip.None) { SetCursorShape(GripCursor(grip)); return; }
@@ -1114,7 +1113,8 @@ public partial class RichEditor
     private void InsertTextCore(string text, bool typed)
     {
         if (Document == null || IsReadOnly || _caret.Paragraph == null) return;
-        text = NormalizeLineBreaks(text);
+        if (string.IsNullOrEmpty(text) && !HasSelection) return; // nothing to insert, nothing to replace: no undo step
+        text = NormalizeLineBreaks(text ?? "");
         PushUndo(typed && text.Length == 1 && !HasSelection && text != "\n" ? "type" : null);
         if (HasSelection) DeleteSelectionCore();
         int preCaret = _caret.Offset;
@@ -1461,19 +1461,21 @@ public partial class RichEditor
         if (_caret.Paragraph is { } cp && FindCell(cp) is { } loc)
         {
             var stages = new List<(Paragraph s, int so, Paragraph e, int eo)>();
-            void AddRange(IEnumerable<Paragraph> paras)
-            {
-                Paragraph? first = null, last = null;
-                foreach (var q in paras) { first ??= q; last = q; }
-                if (first != null && last != null)
-                    stages.Add((first, 0, last, GetParagraphLength(last)));
-            }
+            void Add(Paragraph first, Paragraph last) => stages.Add((first, 0, last, GetParagraphLength(last)));
 
+            // A cell ends where its content does in POSITION order (CellContentEnds): with text after an inline table in
+            // its last line, the stage ended inside that table's last cell and left the text out.
             var (ar, ac) = loc.tb.AnchorOf(loc.r, loc.c);
-            AddRange(ParagraphsInBlocks(loc.tb.Cells[ar][ac].Blocks)); // 1: the cell's content
+            if (CellContentEnds(loc.tb.Cells[ar][ac]) is { } own) Add(own.first, own.last); // 1: the cell's content
             for (TableBlock? t = loc.tb; t != null; t = EnclosingTableOf(t)) // 2..: each enclosing table
-                AddRange(ParagraphsInBlocks(new[] { (Block)t }));
-            AddRange(CaretParagraphs());                               // last: the whole document (see below)
+            {
+                var cells = t.LogicalCells().ToList();
+                if (cells.Count > 0 && CellContentEnds(cells[0].cell) is { } head && CellContentEnds(cells[^1].cell) is { } tail)
+                    Add(head.first, tail.last);
+            }
+            var whole = CaretParagraphs();                             // last: the whole document (see below)
+            if (whole.Count > 0) Add(whole[0], whole[^1]);
+            if (stages.Count == 0) return;
 
             bool Eq((Paragraph s, int so, Paragraph e, int eo) st)
             {
@@ -1565,6 +1567,7 @@ public partial class RichEditor
         ClearObjectSelection();
         _coalesceKey = null;
         RelayoutToViewport();
+        UpdateDesiredX();
         RestartBlink();
         SyncIme();
         InvalidateCanvas();
@@ -1579,6 +1582,7 @@ public partial class RichEditor
         RelayoutToViewport();
         RestartBlink();
         SyncIme();
+        UpdateDesiredX(); // the next Up/Down goes by where the edit left the caret, not by the click before it
         ScrollCaretIntoView();
         CheckImageLimit();
         RaiseStatusChanged();
@@ -1588,13 +1592,9 @@ public partial class RichEditor
     // content re-measures the row (the per-table rowH cache is otherwise only cleared on document change).
     private void InvalidateCaretTableMeasure()
     {
-        object? cur = _caret.Paragraph?.Parent;
-        while (cur != null)
-        {
-            if (cur is TableBlock tb) { _tableRowHeights.Remove(tb); cur = tb.Parent; }
-            else if (cur is TableCell tc) cur = tc.Parent;
-            else break;
-        }
+        // Through inline tables too (InvalidateTableMeasure): the walk stopped at one, so the row of the cell holding it
+        // kept its height while the inline table grew over the next row.
+        if (_caret.Paragraph?.Parent is TableCell { Parent: TableBlock tb }) InvalidateTableMeasure(tb);
     }
 
     // ---- caret navigation -------------------------------------------------
@@ -2041,18 +2041,22 @@ public partial class RichEditor
 
         var trect = TableDocRect(tb);
 
-        // (b) Adjacent row, same column. Skip merge-covered slots.
-        for (int tr = down ? r + 1 : r - 1; tr >= 0 && tr < tb.Rows; tr += down ? 1 : -1)
+        // (b) Adjacent row, same column: the cell drawn there, which for a covered slot is its merge's anchor. (Covered
+        // slots were skipped, and with them a row merged across.) The caret's own cell, when it spans rows, is passed.
+        var own = tb.AnchorOf(r, c);
+        for (int step = down ? r + 1 : r - 1; step >= 0 && step < tb.Rows; step += down ? 1 : -1)
         {
-            if (tb.IsCovered(tr, c)) continue;
-            if (trect is { } rc && CellHitInRow(tb, rc, tr, c, down) is { } hit)
+            var at = tb.AnchorOf(step, c);
+            if (at == own) continue;
+            var (tr, tc) = at;
+            if (trect is { } rc && CellHitInRow(tb, rc, tr, tc, down) is { } hit)
             {
                 _caret = hit; ApplyArrowSelection(shift); return true;
             }
             // No geometry (nested table): land at the start/end of the target cell.
             if (trect == null)
             {
-                var cell = tb.Cells[tr][c];
+                var cell = tb.Cells[tr][tc];
                 var para = down ? FirstCellPara(cell) : LastCellPara(cell);
                 if (para == null) return false;
                 _caret = new TextPointer(para, down ? 0 : GetParagraphLength(para));

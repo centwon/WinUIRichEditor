@@ -151,7 +151,12 @@ public partial class RichEditor
     {
         if (!AllowFindReplace || IsReadOnly || Document == null || string.IsNullOrEmpty(query)) return false;
         var cmp = matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-        bool selMatches = HasSelection && string.Equals(new TextRange(_selStart, _selEnd).GetText(), query, cmp);
+        // A match as Find makes one: in the paragraph's own text, where a picture is a character. The range's text leaves
+        // pictures out, so "foo[picture]bar" passed for "foobar" and the picture went with it.
+        TextPointer ms = _selStart, me = _selEnd;
+        if (ComparePositions(ms, me) > 0) (ms, me) = (me, ms);
+        bool selMatches = HasSelection && ms.Paragraph is { } mp && ReferenceEquals(mp, me.Paragraph)
+            && me.Offset - ms.Offset == query.Length && string.Compare(BuildPlain(mp), ms.Offset, query, 0, query.Length, cmp) == 0;
         if (selMatches)
         {
             PushUndo(null);
@@ -302,6 +307,7 @@ public partial class RichEditor
         _selStart = new TextPointer(p, start);
         _selEnd = new TextPointer(p, start + length);
         _caret = new TextPointer(p, start + length);
+        UpdateDesiredX();
         RestartBlink();
         SyncIme();
         ScrollCaretIntoView();
@@ -324,9 +330,11 @@ public partial class RichEditor
 
     // Scrolls the host so the caret is within the viewport — vertically always, horizontally when the
     // (zoomed/paged) canvas is wider than the viewport (used by find and caret navigation).
-    private void ScrollCaretIntoView()
+    private void ScrollCaretIntoView() => ScrollPointerIntoView(_caret);
+
+    private void ScrollPointerIntoView(TextPointer at)
     {
-        if (CaretToDocPoint(_caret) is not { } cp) return;
+        if (CaretToDocPoint(at) is not { } cp) return;
         // Paged mode stacks pages with gaps; DocToView also folds in the zoom scale.
         var v = DocToView(new Point(cp.X, cp.Y));
         const double margin = 24;

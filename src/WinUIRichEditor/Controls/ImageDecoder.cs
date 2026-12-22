@@ -28,7 +28,8 @@ internal static unsafe class ImageDecoder
     private const int WICBitmapDitherTypeNone = 0, WICBitmapPaletteTypeCustom = 0;
 
     /// <summary>Decodes <paramref name="encoded"/> to the smallest size that covers <paramref name="boxWidth"/> ×
-    /// <paramref name="boxHeight"/> pixels, keeping the aspect ratio and never enlarging (see <see cref="CoverBox"/>).
+    /// <paramref name="boxHeight"/> pixels, keeping the aspect ratio and never enlarging (see <see cref="CoverBox"/>),
+    /// within <see cref="MaxBitmapSide"/>.
     /// Returns null for bytes WIC can't decode. <c>Natural</c> is the source size, so a caller knows whether a
     /// bigger request could ever get more detail.</summary>
     public static (byte[] Pixels, int Width, int Height, int NaturalWidth, int NaturalHeight)? Decode(
@@ -77,6 +78,10 @@ internal static unsafe class ImageDecoder
         }
     }
 
+    /// <summary>The longest side a Direct2D bitmap can have (feature level 11, the software device included). Above it
+    /// CreateFromBytes throws, and a long scroll capture stayed a "loading" box for good.</summary>
+    internal const int MaxBitmapSide = 16384;
+
     /// <summary>The smallest size with the source's aspect ratio that covers the box on BOTH axes, never above
     /// the source. A picture is drawn stretched into its rect, which need not have the source's proportions (a
     /// resize handle, an <c>&lt;img width height&gt;</c>); fitting INSIDE the box left one axis short, and the
@@ -87,6 +92,7 @@ internal static unsafe class ImageDecoder
         boxW = Math.Max(1, boxW);
         boxH = Math.Max(1, boxH);
         double s = Math.Max((double)boxW / natW, (double)boxH / natH);
+        s = Math.Min(s, (double)MaxBitmapSide / Math.Max(natW, natH));
         if (s >= 1) return (natW, natH);
         // Ceiling: rounding down would land a pixel short of the box and read as "needs more" again. The
         // epsilon keeps an exact fit (200/4000 × 4000) from rounding up past it on floating-point noise.

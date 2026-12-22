@@ -308,8 +308,8 @@ public class FormatterRoundTripTests
     [InlineData("<span>a</span>   <span>b</span>", "a b")]  // collapses to one
     [InlineData("<span>a</span> ", "a")]                     // trailing: padding, not content
     [InlineData("<span>a</span> <span></span>", "a")]        // separator with nothing after it
-    [InlineData("<span>a</span> <br/>", "a\n")]              // bare space before a break is padding
-    [InlineData("<span>a</span>&nbsp;<br/>", "a \n")]        // one we meant to keep is written &nbsp;
+    [InlineData("<span>a</span> <br/>b", "a\nb")]            // bare space before a break is padding
+    [InlineData("<span>a</span>&nbsp;<br/>b", "a \nb")]      // one we meant to keep is written &nbsp;
     public void Html_WhitespaceBetweenInlineSiblings_IsASeparatorButNeverTrailingContent(string html, string expected)
     {
         var back = HtmlDocumentFormatter.ParseHtml(html);

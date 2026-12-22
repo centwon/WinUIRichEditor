@@ -525,6 +525,7 @@ public partial class RichEditor
             double slice = br[i + 1] - br[i] - 0.01;
             local = local > slice ? System.Math.Max(0, slice - 6) : System.Math.Max(0, local);
         }
+        else if (i > 0) local = System.Math.Max(0, local); // the last page's top margin is that page's, not the one before
         return new Point(v.X - (viewContentLeft - DocContentLeft), br[i] + local);
     }
 

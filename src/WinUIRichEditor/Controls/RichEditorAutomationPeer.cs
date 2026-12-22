@@ -42,13 +42,8 @@ internal sealed partial class RichEditorAutomationPeer : FrameworkElementAutomat
     public void SetValue(string value)
     {
         if (_owner.IsReadOnly || !_owner.IsEnabled) return; // a disabled control takes no input from assistive tech either (upstream #115)
-        // One <p> per line so a multi-line value keeps its breaks; each line is HTML-encoded so '<'/'&'
-        // stay literal. Mirrors GetPlainText (joins paragraphs with '\n'), so the value round-trips.
-        var sb = new System.Text.StringBuilder();
-        // Every line-break character ends a line, as in what is typed or pasted (RichEditor.NormalizeLineBreaks).
-        foreach (var line in RichEditor.NormalizeLineBreaks(value ?? string.Empty).Split('\n'))
-            sb.Append("<p>").Append(System.Net.WebUtility.HtmlEncode(line)).Append("</p>");
-        _owner.LoadHtml(sb.ToString());
+        // A paragraph per line. Mirrors GetPlainText (joins paragraphs with '\n'), so the value round-trips.
+        _owner.AutomationSetText(value ?? string.Empty);
     }
 
     // Raised by the owner when IsReadOnly toggles, so assistive tech learns the control's editability
@@ -125,13 +120,13 @@ internal sealed partial class RichEditorAutomationPeer : FrameworkElementAutomat
                     break;
                 case TextUnit.Word:
                     _start = WordStart(text, _start);
-                    _end = WordEnd(text, Math.Max(_start, Math.Min(_end, text.Length)));
+                    _end = WordEnd(text, _start); // ONE unit, from its start: measured from the old end, each call took in one more
                     break;
                 case TextUnit.Line:
                 case TextUnit.Paragraph:
                 case TextUnit.Format:
                     _start = LineStart(text, _start);
-                    _end = LineEnd(text, Math.Max(_start, _end));
+                    _end = LineEnd(text, _start);
                     break;
                 default: // Page / Document
                     _start = 0;
@@ -180,11 +175,14 @@ internal sealed partial class RichEditorAutomationPeer : FrameworkElementAutomat
             string text = Text;
             Clamp(text);
             // Standard approximation: collapse to start, step unit boundaries, then span one unit.
-            int pos = _start, moved = 0, dir = Math.Sign(count);
+            // From the start of the unit it is in: stepping back from mid-line stopped at that line's own start.
+            int pos = UnitStart(text, _start, unit), moved = 0, dir = Math.Sign(count);
             for (int i = 0; i < Math.Abs(count); i++)
             {
                 int next = StepUnit(text, pos, unit, dir);
-                if (next == pos) break;
+                // The end of the text begins no unit (but an empty last line's). Counted as a move, the expansion below went
+                // back to the last unit, and a reader walking the document line by line never got to the end.
+                if (next == pos || (dir > 0 && (UnitStart(text, next, unit) <= pos || (unit == TextUnit.Character && next == text.Length)))) break;
                 pos = next;
                 moved += dir;
             }
@@ -228,7 +226,15 @@ internal sealed partial class RichEditorAutomationPeer : FrameworkElementAutomat
         public void AddToSelection() { /* single-selection control */ }
         public void RemoveFromSelection() { /* single-selection control */ }
 
-        public void ScrollIntoView(bool alignToTop) => _peer._owner.AutomationSelect(_start, _start);
+        public void ScrollIntoView(bool alignToTop) => _peer._owner.AutomationScrollTo(alignToTop ? _start : _end);
+
+        private static int UnitStart(string text, int pos, TextUnit unit) => unit switch
+        {
+            TextUnit.Character => pos,
+            TextUnit.Word => WordStart(text, pos),
+            TextUnit.Page or TextUnit.Document => 0,
+            _ => LineStart(text, pos),
+        };
 
         // One unit-boundary step from pos in the given direction; returns pos when already at the edge.
         private static int StepUnit(string text, int pos, TextUnit unit, int dir)
@@ -250,6 +256,8 @@ internal sealed partial class RichEditorAutomationPeer : FrameworkElementAutomat
         private static int WordStart(string t, int i)
         {
             i = Math.Clamp(i, 0, t.Length);
+            static bool IsGap(char ch) => char.IsWhiteSpace(ch) && ch != '\n';
+            if (i == t.Length || IsGap(t[i])) while (i > 0 && IsGap(t[i - 1])) i--; // the gap after a word is that word's (WordEnd)
             while (i > 0 && IsWordChar(t[i - 1])) i--;
             return i;
         }

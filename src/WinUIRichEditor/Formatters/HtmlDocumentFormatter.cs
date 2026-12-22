@@ -26,13 +26,16 @@ public static class HtmlDocumentFormatter
     private static readonly HashSet<string> BlockOrMedia = new(StringComparer.OrdinalIgnoreCase)
     {
         "div","p","table","ul","ol","li","img","h1","h2","h3","h4","h5","h6",
-        "section","article","figure","figcaption","header","footer","main","aside","tr","blockquote","hr","pre"
+        "section","article","figure","figcaption","header","footer","main","aside","tr","blockquote","hr","pre",
+        // Without these a <dl> ran together ("TermDefinition"), as did two <address> or <center> lines.
+        "dl","dt","dd","address","center","nav","form","fieldset","legend","details","summary"
     };
 
     private static readonly HashSet<string> BlockLeaf = new(StringComparer.OrdinalIgnoreCase)
     {
         "p","h1","h2","h3","h4","h5","h6","li","blockquote","div","section","article",
-        "figure","figcaption","header","footer","main","aside","pre","caption"
+        "figure","figcaption","header","footer","main","aside","pre","caption",
+        "dl","dt","dd","address","center","nav","form","fieldset","legend","details","summary"
     };
 
     // Shared across all parses: a new HttpClient per <img> leaks sockets. Auto-redirect and cookies are disabled, and
@@ -377,7 +380,11 @@ public static class HtmlDocumentFormatter
         bool pendingSpace = false;
         void Flush()
         {
-            if (current != null && current.Inlines.Count > 0) flow.Blocks.Add(current);
+            if (current != null)
+            {
+                DropClosingBreak(current);
+                if (current.Inlines.Count > 0) flow.Blocks.Add(current);
+            }
             current = null;
             pendingSpace = false; // never carries across a block boundary
         }
@@ -446,7 +453,18 @@ public static class HtmlDocumentFormatter
                     continue;
                 }
                 Flush();
+                // A caption is text on its own line over the table (under it with caption-side:bottom); it was dropped.
+                var caption = child.ChildNodes.FirstOrDefault(n => n.Name.Equals("caption", StringComparison.OrdinalIgnoreCase));
+                bool below = caption != null && (ReadStyleValue(caption, "caption-side") ?? ReadStyleValue(child, "caption-side"))?.StartsWith("bottom", StringComparison.OrdinalIgnoreCase) == true;
+                void WalkCaption()
+                {
+                    var holder = child.OwnerDocument.CreateElement("div");
+                    holder.AppendChild(caption!.CloneNode(true));
+                    WalkBlocks(holder, flow, linkUri, inherited);
+                }
+                if (caption != null && !below) WalkCaption();
                 if (tbl != null) flow.Blocks.Add(tbl);
+                if (caption != null && below) WalkCaption();
             }
             else if (name == "img")
             {
@@ -591,6 +609,7 @@ public static class HtmlDocumentFormatter
                 // A marked paragraph carries a <br> so outside renderers give it a line; that <br> is the blank
                 // line's rendering, not its content, and reading it back would turn one blank line into two.
                 if (markedEmpty) p.Inlines.Clear();
+                else if (name != "pre") DropClosingBreak(p);
                 if (p.Inlines.Count > 0 || markedEmpty)
                     flow.Blocks.Add(p);
             }
@@ -680,6 +699,7 @@ public static class HtmlDocumentFormatter
             // side could merge into one list on the second and lose a marker (fuzz seed 8178, 2026-09-24).
             bool markedEmpty = Attr(child, "data-are-empty") == "1";
             if (markedEmpty) p.Inlines.Clear();
+            else DropClosingBreak(p);
             if (p.Inlines.Count > 0 || markedEmpty) flow.Blocks.Add(p);
 
             // A sublist nested INSIDE the item (the shape most other producers emit) still follows it.
@@ -688,11 +708,21 @@ public static class HtmlDocumentFormatter
         }
     }
 
+    // A <br> that ends its block makes no line of its own: "text<br>" is one line in every browser, and "<div><br></div>" —
+    // how contenteditable editors and mail programs write a blank line — is one blank line. Kept as a break it was one line
+    // more each time. The writer says a break that really ends a paragraph with a second <br/> (EmitClosingBreak).
+    private static void DropClosingBreak(Paragraph p)
+    {
+        if (p.Inlines.Count == 0 || p.Inlines[^1] is not Run { Text: "\n" } br) return;
+        p.Inlines.RemoveAt(p.Inlines.Count - 1);
+        if (p.Inlines.Count == 0) { br.Text = ""; p.Inlines.Add(br); } // nothing else in it: a blank line
+    }
+
     private static string? ReadStyleValue(HtmlNode node, string prop)
     {
         var style = Attr(node, "style");
         if (string.IsNullOrEmpty(style)) return null;
-        var m = System.Text.RegularExpressions.Regex.Match(style, prop + @"\s*:\s*([^;]+)",
+        var m = System.Text.RegularExpressions.Regex.Match(style, @"(?<![\w-])" + prop + @"\s*:\s*([^;]+)",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         return m.Success ? m.Groups[1].Value.Trim() : null;
     }
@@ -711,7 +741,7 @@ public static class HtmlDocumentFormatter
     // patterns alone outnumber, so a paste re-parsed them per style attribute.
     private static readonly System.Text.RegularExpressions.Regex RxTr = new("<tr[\\s>]", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     private static readonly System.Text.RegularExpressions.Regex RxTable = new("<table", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-    private static readonly System.Text.RegularExpressions.Regex RxTextAlign = new("text-align\\s*:\\s*(left|center|right|justify)");
+    private static readonly System.Text.RegularExpressions.Regex RxTextAlign = new("(?<![\\w-])text-align\\s*:\\s*(left|center|right|justify)");
     private static readonly System.Text.RegularExpressions.Regex RxCssSpace = new("[ \t\r\n\f\v]+");
     private static readonly System.Text.RegularExpressions.Regex RxFontWeight = new(@"(?<![\w-])font-weight\s*:\s*([^;]+)");
     // Anchored at a declaration start ("--x-text-decoration:underline" or a font name holding the words is not one), with
@@ -723,10 +753,12 @@ public static class HtmlDocumentFormatter
     // quoted name was the text colour (2026-11-08, upstream same day).
     private static readonly System.Text.RegularExpressions.Regex RxColor = new("(?:^|;)\\s*color\\s*:\\s*([^;]+)");
     private static readonly System.Text.RegularExpressions.Regex RxBackground = new("(?:^|;)\\s*background(?:-color)?\\s*:\\s*([^;]+)");
-    private static readonly System.Text.RegularExpressions.Regex RxFontFamily = new("font-family\\s*:\\s*([^;]+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-    private static readonly System.Text.RegularExpressions.Regex RxFontSize = new("font-size\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)\\s*(px|pt|rem|em|%)?");
-    private static readonly System.Text.RegularExpressions.Regex RxMarginLeft = new("margin-left\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)\\s*(px|pt)?");
-    private static readonly System.Text.RegularExpressions.Regex RxPaddingLeft = new("padding-left\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)\\s*(px|pt)?");
+    private static readonly System.Text.RegularExpressions.Regex RxFontFamily = new("(?<![\\w-])font-family\\s*:\\s*([^;]+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    // The property itself, not one ending in its name: Word writes mso-bidi-font-size and mso-fareast-font-family for
+    // other scripts beside (or without) the real one, and the first match won.
+    private static readonly System.Text.RegularExpressions.Regex RxFontSize = new("(?<![\\w-])font-size\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)\\s*(px|pt|rem|em|%)?");
+    private static readonly System.Text.RegularExpressions.Regex RxMarginLeft = new("(?<![\\w-])margin-left\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)\\s*(px|pt)?");
+    private static readonly System.Text.RegularExpressions.Regex RxPaddingLeft = new("(?<![\\w-])padding-left\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)\\s*(px|pt)?");
 
     private static double HeadingSize(string name, out FontWeight weight)
     {
@@ -777,6 +809,7 @@ public static class HtmlDocumentFormatter
         if (ReadBackground(node) is { } bg) p.Background = bg;
         if (ReadIndentPx(node) is > 0 and var ind) p.Indent = ind;
         if (name == "blockquote") p.IsQuote = true;
+        if (name == "center") p.TextAlignment = TextAlignment.Center;
         if (ReadAlign(node) is var al && al != TextAlignment.Left) p.TextAlignment = al;
         ApplyLineHeightStyle(node, p);
         ApplyMarginMarker(node, p);
@@ -899,15 +932,21 @@ public static class HtmlDocumentFormatter
         colCount = (_cellBudget ??= new ImportCellBudget()).Columns(R, colCount, cellNodes.Sum(row => (long)row.Count));
 
         var tb = new TableBlock(R, colCount);
-        var colNodes = node.Descendants("col")
-            .Where(co => co.Ancestors("table").FirstOrDefault() == node)
-            .ToList();
-        if (colNodes.Count > 0)
+        // One width per column: a <col> (or a <colgroup> without one) stands for `span` of them. Counted as one, every
+        // width right of it went to the wrong column — Excel writes equal neighbours that way.
+        var colWidths = new List<double>();
+        foreach (var co in node.Descendants().Where(n => (n.Name == "col" || (n.Name == "colgroup" && !n.ChildNodes.Any(k => k.Name == "col")))
+                                                         && n.Ancestors("table").FirstOrDefault() == node))
+        {
+            double cw = ReadPx(co, "width", "width");
+            for (int n = Math.Clamp(co.GetAttributeValue("span", 1), 1, MaxTableColumns); n > 0 && colWidths.Count < colCount; n--) colWidths.Add(cw);
+        }
+        if (colWidths.Count > 0)
         {
             tb.ColumnWidths.Clear();
             for (int c = 0; c < colCount; c++)
             {
-                double cw = c < colNodes.Count ? ReadPx(colNodes[c], "width", "width") : 0;
+                double cw = c < colWidths.Count ? colWidths[c] : 0;
                 tb.ColumnWidths.Add(cw > 0 ? cw : 100);
             }
         }
@@ -922,7 +961,7 @@ public static class HtmlDocumentFormatter
                 cell.Background = ReadBackground(td);
                 cell.VerticalAlignment = ReadCellVAlign(td);
                 var cellFlow = new FlowDocument();
-                WalkBlocks(td, cellFlow);
+                WalkBlocks(td, cellFlow, inherited: InheritedTextStyle.FromBlockLeaf(td, "td")); // the cell's own bold, colour, size
                 cell.Blocks.Clear();
                 foreach (var b in cellFlow.Blocks) cell.Blocks.Add(b);
                 if (cell.Blocks.Count == 0) cell.Blocks.Add(new Paragraph { Inlines = { new Run { Text = "" } } });
@@ -997,8 +1036,11 @@ public static class HtmlDocumentFormatter
             var (natW, natH) = ImageInfo.GetPixelSize(bytes);
             // Unknown natural size with no declared size -> NaN (= "natural", resolved at render): this
             // also makes the icon test below fail, so an unsized image becomes a block, not a 0px icon.
-            double w = (!double.IsNaN(declW) && declW > 0) ? declW : (natW > 0 ? natW : double.NaN);
-            double h = (!double.IsNaN(declH) && declH > 0) ? declH : (natH > 0 ? natH : double.NaN);
+            // ONE of the two declared is "scale to this": the other follows the proportions (as upstream). Taking the
+            // natural size for it stretched a 3000 x 2000 photo shown 300 wide to 300 x 2000.
+            bool hasW = declW > 0, hasH = declH > 0, hasNat = natW > 0 && natH > 0; // NaN > 0 is false
+            double w = hasW ? declW : !hasNat ? double.NaN : hasH ? declH * natW / natH : natW;
+            double h = hasH ? declH : !hasNat ? double.NaN : hasW ? declW * natH / natW : natH;
             return (bytes, w, h, alt);
         }
         catch (Exception ex) { RichEditorDiagnostics.Report(ex); return (null, 0, 0, null); }
@@ -1224,9 +1266,24 @@ public static class HtmlDocumentFormatter
 
     private static void ParseInlines(HtmlNode node, Paragraph p, FontWeight weight = default, FontStyle style = FontStyle.Normal, Color? color = null, string? uri = null, double baseSize = 10, bool inLink = false, Color? background = null, string? family = null, bool underline = false, bool strike = false, bool pre = false, bool ownColor = false, string? tag = null)
     {
+        // A block inside inline content (the <p>s or <div>s of one <li>) starts and ends a line. The item is one paragraph
+        // here, so that is a soft break; read straight through, "first" and "second" became "firstsecond".
+        bool afterBlock = false;
         foreach (var child in node.ChildNodes)
+        {
+            bool block = StartsLine(child.Name);
+            if (afterBlock && child.Name == "#text" && IsCollapsibleWhitespace(child.InnerText)) continue; // layout between blocks
+            int before = p.Inlines.Count;
             ParseInlineNode(child, p, weight, style, color, uri, baseSize, inLink, background, family, underline, strike, pre, ownColor, tag);
+            if (p.Inlines.Count == before) continue;
+            if (before > 0 && (block || afterBlock) && p.Inlines[before - 1] is not Run { Text: "\n" })
+                p.Inlines.Insert(before, new Run { Text = "\n" });
+            afterBlock = block;
+        }
     }
+
+    private static bool StartsLine(string name)
+        => BlockOrMedia.Contains(name) && !(name.ToLowerInvariant() is "img" or "ul" or "ol" or "li" or "hr");
 
     // Parses ONE node as inline content, applying the node's OWN tag/style formatting before descending
     // into its children. Split out of ParseInlines so WalkBlocks can feed a formatted inline element that
@@ -1657,6 +1714,7 @@ public static class HtmlDocumentFormatter
             EmitInline(sb, p.Inlines[i], opens, i == p.Inlines.Count - 1, tag[0] == 'h' ? p.HeadingLevel : 0);
             if (!EmitsNothing(p.Inlines[i])) opens = false;
         }
+        EmitClosingBreak(sb, p);
         // The marker tells only THIS reader about the blank line. An element with no content has zero height, so
         // in a browser the author's blank line (or blank list item) was invisible — upstream measured the gap
         // across it as the same 16px as between any two paragraphs (round 9; ported 2026-09-24). The <br> gives it
@@ -1665,6 +1723,18 @@ public static class HtmlDocumentFormatter
         if (blank) sb.Append("<br/>");
         sb.Append($"</{tag}>");
         if (newlineAfter) sb.Append('\n');
+    }
+
+    // A soft break at the very end of a paragraph is a line the author made (the caret sits on it), but a <br/> that ends its
+    // block shows none, here or in a browser (DropClosingBreak): a second one makes the first count.
+    private static void EmitClosingBreak(StringBuilder sb, Paragraph p)
+    {
+        for (int i = p.Inlines.Count - 1; i >= 0; i--)
+        {
+            if (EmitsNothing(p.Inlines[i])) continue;
+            if (p.Inlines[i] is Run { Text: { } t } && t.EndsWith('\n')) sb.Append("<br/>");
+            return;
+        }
     }
 
     // An inline the reader gets nothing back from: an empty run (at most an empty <b></b>), or a picture with no image.
@@ -1775,6 +1845,7 @@ public static class HtmlDocumentFormatter
                             EmitInline(sb, plain.Inlines[i], opens, i == plain.Inlines.Count - 1);
                             if (!EmitsNothing(plain.Inlines[i])) opens = false;
                         }
+                        EmitClosingBreak(sb, plain);
                     }
                     else if (cblk is ImageBlock cib && (cib.RawBytes != null || cib.Image != null))
                     { cellLists.CloseAll(); AppendImgTag(sb, cib.RawBytes, cib.MimeType, cib.RawBytes == null ? cib.Image : null, cib.Width, cib.Height, cib.AltText); }

@@ -26,9 +26,12 @@ public partial class RichEditor
 
     // Set by any mutation (PushUndo) or a wholesale Document swap; cleared when flushed as TextChanged.
     private bool _textChangedPending;
+    /// <summary>Counts edits and document swaps, so an asynchronous save can tell whether one came in meanwhile.</summary>
+    internal int EditStamp { get; private set; }
     private void MarkTextChanged()
     {
         _textChangedPending = true;
+        EditStamp++;
         _paraIndexMap = null;    // a mutation may reorder/add/remove paragraphs (see ComparePositions)
         InvalidateBlockLayout(); // block heights/positions may change (see EnsureBlockLayout)
         SetModified(true);
@@ -339,12 +342,43 @@ public partial class RichEditor
     {
         if (Document == null) return;
         if (end < start) (start, end) = (end, start);
+        ClearObjectSelection(); // Delete would have taken the picture still selected, not the text just selected
         _selStart = AutomationPointerAt(start);
         _selEnd = AutomationPointerAt(end);
         _caret = new TextPointer(_selEnd.Paragraph, _selEnd.Offset);
         ScrollCaretIntoView();
         InvalidateCanvas();
         RaiseStatusChanged();
+    }
+
+    // Brings an offset into view and leaves the caret and the selection where they are.
+    internal void AutomationScrollTo(int offset)
+    {
+        if (Document != null) ScrollPointerIntoView(AutomationPointerAt(offset));
+    }
+
+    // Replaces the whole content with plain lines, as an edit: undoable, "modified", and the text as given. It went through
+    // LoadHtml — a load, which clears the undo history and the modified flag, and HTML folds runs of spaces and tabs.
+    internal void AutomationSetText(string value)
+    {
+        if (IsReadOnly) return;
+        if (Document == null) Document = new FlowDocument();
+        PushUndo(null);
+        ClearObjectSelection();
+        Document.Blocks.Clear();
+        Paragraph? last = null;
+        foreach (var line in NormalizeLineBreaks(value).Split('\n'))
+        {
+            last = new Paragraph();
+            last.Inlines.Add(new Run { Text = line });
+            Document.Blocks.Add(last);
+        }
+        UpdateParents(Document);
+        MarkTextChanged();
+        _tableRowHeights.Clear();
+        _caret = new TextPointer(last, GetParagraphLength(last));
+        CollapseSelectionToCaret();
+        AfterEdit();
     }
 
     // ---- automation geometry (TextPattern bounding rects / point hit) ------------------------------

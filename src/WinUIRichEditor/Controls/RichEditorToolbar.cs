@@ -61,8 +61,30 @@ public partial class RichEditorToolbar : UserControl
         var choices = Target?.FontFamilyChoices;
         if (choices == null || choices.Count == 0) return;
         foreach (var f in choices)
-            _font.Items.Add(new ComboBoxItem { Content = f, FontFamily = SafeFontFamily(f) });
+        {
+            var item = new ComboBoxItem { Content = f, FontFamily = SafeFontFamily(f) };
+            ReapplyOnRepick(_font, item, ci => Target?.SetRunFontFamily((string)ci.Content));
+            _font.Items.Add(item);
+        }
         if (prev != null) { _suppress = true; try { SelectByContent(_font, prev); } finally { _suppress = false; } }
+    }
+
+    // Picking the item already shown applies it again: over a selection that mixes values the box shows the caret's, and
+    // that one could not be given to the rest; on a heading it restores the bold and size the user changed
+    // (HeadingStyle.Retype). SelectionChanged cannot see that pick: the selection does not change. The press records
+    // whether the item was ALREADY the selected one and the release applies only then, so picking a different item is
+    // applied once, by SelectionChanged.
+    private static void ReapplyOnRepick(ComboBox combo, ComboBoxItem item, Action<ComboBoxItem> apply)
+    {
+        bool shown = false;
+        item.AddHandler(UIElement.PointerPressedEvent,
+            new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => shown = ReferenceEquals(combo.SelectedItem, item)), true);
+        item.AddHandler(UIElement.PointerReleasedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) =>
+        {
+            if (!shown) return;
+            shown = false;
+            apply(item);
+        }), true);
     }
 
     private static FontFamily SafeFontFamily(string name)
@@ -455,6 +477,7 @@ public partial class RichEditorToolbar : UserControl
             var size = MakeCombo(86, Loc("FontSize")); _size = size;
             foreach (var s in FontSizes) size.Items.Add(new ComboBoxItem { Content = PtText(s), Tag = s });
             size.SelectionChanged += (_, _) => { if (!_suppress && size.SelectedItem is ComboBoxItem ci && ci.Tag is double v) Target?.SetFontSize(v); };
+            foreach (var item in size.Items.OfType<ComboBoxItem>()) ReapplyOnRepick(size, item, ci => Target?.SetFontSize((double)ci.Tag));
             Add(size);
 
             if (normal)
@@ -464,22 +487,7 @@ public partial class RichEditorToolbar : UserControl
                 heading.Items.Add(new ComboBoxItem { Content = Loc("BodyText"), Tag = 0 });
                 for (int i = 1; i <= 6; i++) heading.Items.Add(new ComboBoxItem { Content = Loc("Heading" + i), Tag = i });
                 heading.SelectionChanged += (_, _) => { if (!_suppress && heading.SelectedItem is ComboBoxItem ci) Target?.SetHeading((int)ci.Tag); };
-                // Re-picking the level already shown re-applies it — that restores a heading's bold and size
-                // after the user changed them (HeadingStyle.Retype). SelectionChanged cannot see that pick: the
-                // selection does not change. The press records whether the item was ALREADY the selected one and
-                // the release applies only then, so picking a different level is applied once, by SelectionChanged.
-                bool reapply = false;
-                foreach (var item in heading.Items.OfType<ComboBoxItem>())
-                {
-                    item.AddHandler(UIElement.PointerPressedEvent,
-                        new Microsoft.UI.Xaml.Input.PointerEventHandler((s, _) => reapply = ReferenceEquals(heading.SelectedItem, s)), true);
-                    item.AddHandler(UIElement.PointerReleasedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((s, _) =>
-                    {
-                        if (!reapply || s is not ComboBoxItem ci) return;
-                        reapply = false;
-                        Target?.SetHeading((int)ci.Tag);
-                    }), true);
-                }
+                foreach (var item in heading.Items.OfType<ComboBoxItem>()) ReapplyOnRepick(heading, item, ci => Target?.SetHeading((int)ci.Tag));
                 Add(heading);
 
                 var align = MakeCombo(96, Loc("Alignment")); _align = align;
@@ -734,7 +742,9 @@ public partial class RichEditorToolbar : UserControl
         bool committing = false;
         void Commit()
         {
-            if (committing) return;
+            // Left as it was shown: a click in and out changes nothing — not even a selection mixing spacings, where the
+            // box shows only the caret's.
+            if (committing || _spacingBox?.Text == _spacingShown) return;
             committing = true;
             try { ApplySpacingPercent(CurrentSpacingPercent(), onlyIfChanged: true); }
             finally { committing = false; }
@@ -805,33 +815,43 @@ public partial class RichEditorToolbar : UserControl
             Background = ClearBrush, BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(2),
             VerticalAlignment = VerticalAlignment.Center, HorizontalContentAlignment = HorizontalAlignment.Center,
         };
-        b.Click += (_, _) => ApplySpacingPercent(CurrentSpacingPercent() + delta);
+        b.Click += (_, _) =>
+        {
+            int cur = CurrentSpacingPercent();
+            if (delta < 0 && cur <= 100) return; // below the box's own floor already (90% in a file): a step down went UP to it
+            ApplySpacingPercent(cur + delta);
+        };
         return b;
     }
 
-    // The percentage currently shown in the spacing box (digits only); 100 when empty/unparsable.
+    // The percentage in the spacing box, rounded to a whole one; 100 when empty/unparsable. (Read by its digits alone,
+    // "112.5%" was 1125.)
     private int CurrentSpacingPercent()
     {
-        var sb = new System.Text.StringBuilder();
-        foreach (char c in _spacingBox?.Text ?? "") if (char.IsDigit(c)) sb.Append(c);
-        return int.TryParse(sb.ToString(), out int p) && p > 0 ? p : 100;
+        var m = System.Text.RegularExpressions.Regex.Match(_spacingBox?.Text ?? "", @"[0-9]+(?:[.,][0-9]+)?");
+        return m.Success && double.TryParse(m.Value.Replace(',', '.'), System.Globalization.NumberStyles.AllowDecimalPoint,
+            System.Globalization.CultureInfo.InvariantCulture, out double p) && p >= 0.5 ? (int)Math.Round(Math.Min(p, 1e6)) : 100;
     }
 
-    // Clamps a line-spacing %, reflects it in the box, and applies it to the caret paragraph.
+    private string? _spacingShown; // what Sync last put in the box
+
+    private void ShowSpacing(int pct)
+    {
+        _spacingShown = pct + "%";
+        if (_spacingBox != null) _spacingBox.Text = _spacingShown;
+    }
+
+    // Clamps a line-spacing %, reflects it in the box, and applies it to the selected paragraphs.
     // onlyIfChanged (the box's own commit): leaving the box with the value it already showed — a click in and out —
     // pushed an undo step and marked the document modified (upstream #116). The steppers and presets always apply.
     private void ApplySpacingPercent(int pct, bool onlyIfChanged = false)
     {
+        // Before the clamp: a file's 90% is below what the box takes, and leaving it alone must not make it 100%. All the
+        // selected paragraphs, not the caret's: the value it shows can still be new to the others.
+        if (onlyIfChanged && Target?.SelectionShowsLineSpacing(pct) == true) { ShowSpacing(pct); return; }
         pct = Math.Clamp(pct, 100, 1000);
-        if (_spacingBox != null) _spacingBox.Text = pct + "%";
-        if (Target is not { } rt) return;
-        if (onlyIfChanged)
-        {
-            double ls = rt.GetCaretFormat().LineSpacing;
-            int cur = (int)Math.Round((double.IsNaN(ls) || ls <= 0 ? RichEditor.DefaultLineSpacing : ls) * 100);
-            if (cur == pct) return;
-        }
-        rt.SetLineSpacing(pct / 100.0);
+        ShowSpacing(pct);
+        Target?.SetLineSpacing(pct / 100.0);
     }
 
     // ---- caret-state reflection -------------------------------------------
@@ -900,9 +920,7 @@ public partial class RichEditorToolbar : UserControl
             // overwrite while the user is editing the field.
             if (_spacingBox != null && _spacingBox.FocusState == FocusState.Unfocused)
             {
-                double ls = f.LineSpacing;
-                int pct = (int)Math.Round((double.IsNaN(ls) || ls <= 0 ? RichEditor.DefaultLineSpacing : ls) * 100);
-                _spacingBox.Text = pct + "%";
+                ShowSpacing(RichEditor.ShownSpacingPercent(f.LineSpacing));
             }
 
             if (_undo != null) _undo.IsEnabled = rt.CanUndo;
@@ -1032,7 +1050,9 @@ public partial class RichEditorToolbar : UserControl
         ToolTipService.SetToolTip(b, tip);
         ApplyToggleCheckedStyle(b);
         // Drive on click; Sync() owns IsChecked, so don't react to Checked/Unchecked (would double-toggle).
-        b.Click += (_, _) => { if (!_suppress) act(); };
+        // Even when the command changed nothing (underline on a link, which is always drawn underlined): the click itself
+        // flips the button, and with no status event after it the button stayed wrong.
+        b.Click += (_, _) => { if (!_suppress) { act(); Sync(); } };
         return NoFocus(b);
     }
 

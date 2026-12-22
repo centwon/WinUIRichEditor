@@ -76,6 +76,10 @@ internal sealed class ImageCache
     private bool NeedsMore(object key, CanvasBitmap bmp, int w, int h)
         => !_atSourceSize.Contains(key) && Smaller(bmp, w, h);
 
+    // Whether a bigger request would decode the same pixels again: the source's own size, or the longest a bitmap can be.
+    private static bool NoMoreToGet((byte[] Pixels, int Width, int Height, int NaturalWidth, int NaturalHeight) d)
+        => (d.Width == d.NaturalWidth && d.Height == d.NaturalHeight) || Math.Max(d.Width, d.Height) >= ImageDecoder.MaxBitmapSide;
+
     private static (int w, int h) Target(int w, int h)
         => ((int)Math.Ceiling(Math.Max(1, w) * Headroom), (int)Math.Ceiling(Math.Max(1, h) * Headroom));
 
@@ -98,7 +102,7 @@ internal sealed class ImageCache
         }
         Unretire(key); // its recorded size is stale; the next Prune measures it again
         _decoded[key] = result; // null = undecodable: cached so it isn't retried every frame
-        if (decoded is { } full && full.Width == full.NaturalWidth && full.Height == full.NaturalHeight) _atSourceSize.Add(key);
+        if (decoded is { } full && NoMoreToGet(full)) _atSourceSize.Add(key);
         else _atSourceSize.Remove(key);
         OnReady?.Invoke();
     }
@@ -134,7 +138,7 @@ internal sealed class ImageCache
             if (ImageDecoder.Decode(rawBytes, pixelWidth, pixelHeight) is { } d)
             {
                 result = CreateBitmap(CanvasDevice.GetSharedDevice(), d.Pixels, d.Width, d.Height);
-                full = d.Width == d.NaturalWidth && d.Height == d.NaturalHeight;
+                full = NoMoreToGet(d);
             }
         }
         catch (Exception ex) { RichEditorDiagnostics.Report(ex); }

@@ -157,6 +157,8 @@ public partial class RichEditor
         if (off > 0 && off < len)
         {
             _caret = new TextPointer(p, off);
+            CollapseSelectionToCaret();
+            ClearObjectSelection(); // an insert goes after a selected object: the copy landed beside its original
             InsertBlockAtCaret(moving); // head | moving | tail
         }
         else
