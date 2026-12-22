@@ -2063,12 +2063,7 @@ internal sealed class RtfWriter
                 // \itapN = nesting depth; modern readers use it to tell table paragraphs from body text.
                 _body.Append(@"\pard\intbl\itap").Append(depth);
                 // Only the merge anchor carries content; a vertically covered slot emits an empty cell.
-                if (ar == row && WriteCellContent(tb.Cells[row][ac], depth))
-                {
-                    // A nested table leaves \itap at ITS depth, so re-declare this cell's own before
-                    // closing — otherwise the reader books this cell into the deeper table.
-                    _body.Append(@"\pard\intbl\itap").Append(depth);
-                }
+                if (ar == row) WriteCellContent(tb.Cells[row][ac], depth);
                 _body.Append(depth == 1 ? @"\cell" : @"\nestcell");
             }
             if (depth == 1)
@@ -2086,10 +2081,10 @@ internal sealed class RtfWriter
 
     // Everything a cell can hold: several paragraphs (separated by \par), block images, dividers, and
     // tables — nested ones and the inline tables living in a cell paragraph, both written one \itap
-    // deeper. Returns true when it wrote such a table, so the caller can re-declare this cell's depth.
-    private bool WriteCellContent(TableCell cell, int depth)
+    // deeper. It ends at this cell's own depth, in its last paragraph: a \pard before \cell took that one's properties.
+    private void WriteCellContent(TableCell cell, int depth)
     {
-        bool first = true, wroteNested = false;
+        bool first = true;
 
         // A nested table leaves \itap at ITS depth and consumes the paragraph properties. Anything this
         // cell writes afterwards has to re-open the cell's own level first, or Word books that text into
@@ -2152,7 +2147,6 @@ internal sealed class RtfWriter
                     {
                         CloseBeforeNested();
                         WriteTable(it.Table, depth + 1);
-                        wroteNested = true;
                         ReopenCell(cpara); // the rest of this paragraph belongs to THIS cell, not the inner table
                     }
                     else if (inline is Run r && !string.IsNullOrEmpty(r.Text)) WriteRun(r);
@@ -2164,7 +2158,6 @@ internal sealed class RtfWriter
             {
                 CloseBeforeNested();
                 WriteTable(nested, depth + 1);
-                wroteNested = true;
                 ReopenCell();
             }
             else if (blk is ImageBlock cib && PictBytes(cib.RawBytes, cib.MimeType, cib.Image) is { } cbpic)
@@ -2177,7 +2170,6 @@ internal sealed class RtfWriter
                 NextLine(); // no per-cell rule in this subset; the break keeps blocks separated
             }
         }
-        return wroteNested;
     }
 
     // "\trowd" + the per-cell properties and \cellx boundaries for one row. Built as a string because
