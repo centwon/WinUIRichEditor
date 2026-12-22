@@ -1393,6 +1393,11 @@ public partial class RichEditor
         if (container == null) return;
         int idx = container.IndexOf(p);
         if (idx < 0) return;
+        // Taken before the split: a new line goes on in the format of the text it leaves (Word, HWP). A heading's next
+        // line is body text, and the heading left empty keeps its own preset.
+        bool heading = HeadingStyle.IsHeading(p.HeadingLevel);
+        var below = heading ? new Run { Text = "" } : EmptyRunInCaretFormat();
+        var above = heading ? HeadingStyle.EmptyRun(p.HeadingLevel) : (Run)below.Clone();
         int insertAt = SplitInlinesAt(p, _caret.Offset);
         // Full paragraph-format inheritance (list marker style, line spacing, quote, margins…) — the
         // old hand-picked copy dropped ListMarker (a ◦/"a)" list changed glyph after Enter) and
@@ -1410,13 +1415,24 @@ public partial class RichEditor
         // The text carried into the new body paragraph leaves the heading's format behind; a heading left
         // empty keeps it on its empty run, so typing there still writes heading text.
         HeadingStyle.Retype(np, p.HeadingLevel, 0, DefaultFontSize);
-        if (np.Inlines.Count == 0) np.Inlines.Add(new Run { Text = "" });
-        if (p.Inlines.Count == 0) p.Inlines.Add(HeadingStyle.EmptyRun(p.HeadingLevel));
+        if (np.Inlines.Count == 0) np.Inlines.Add(below);
+        if (p.Inlines.Count == 0) p.Inlines.Add(above);
         np.Parent = p.Parent;
         container.Insert(idx + 1, np);
         _caret = new TextPointer(np, 0);
         CollapseSelectionToCaret();
         if (Document != null) UpdateParents(Document);
+    }
+
+    // The empty run on a line Enter opens: the format text typed at the caret takes, without its link (nor the blue an
+    // HTML import writes on a link's run).
+    private Run EmptyRunInCaretFormat()
+    {
+        var run = CaretFormatRun() is { } typed ? (Run)typed.Clone() : new Run();
+        run.Text = "";
+        run.NavigateUri = null;
+        if (TypingSource(_caret.Paragraph!, _caret.Offset).Run is { NavigateUri: not (null or "") } && Equals(run.Foreground, Microsoft.UI.Colors.Blue)) run.Foreground = null;
+        return run;
     }
 
     // Splits the run containing offset so offset lands on an inline boundary; returns that inline index.
