@@ -300,6 +300,8 @@ public partial class RichEditor : ContentControl
         ed.OnDocumentAssigned();
         ed.SyncPageSetupOnDocumentChanged(); // apply the loaded doc's page setup (or adopt current into it)
         ed.RelayoutToViewport();
+        // Shown from its top, where the caret is: the view stayed where the previous document had been scrolled to.
+        if (!ed._applyingHistory) ed._scroll.ChangeView(0, 0, null, disableAnimation: true);
         ed.MarkTextChanged();      // wholesale content swap flushes as TextChanged
         // Before DocumentChanged, so its handlers read the new document's value — as upstream. It was set after the
         // event, in RaiseStatusChanged (1.4.0 audit).

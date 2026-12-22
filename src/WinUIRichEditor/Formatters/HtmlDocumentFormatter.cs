@@ -519,7 +519,19 @@ public static class HtmlDocumentFormatter
                 // arrives as content and never reaches this branch.
                 pendingSpace = false;
                 current ??= new Paragraph();
-                current.Inlines.Add(new Run { Text = "\n" });
+                // The break belongs to the text around it, and takes its formatting: plain, it cut that text into three runs,
+                // and the caret at the start of the line below read — and typed — at the default size.
+                current.Inlines.Add(new Run
+                {
+                    Text = "\n",
+                    FontWeight = NormalizeWeight(inh.Weight),
+                    FontStyle = inh.Style,
+                    FontSize = inh.Size,
+                    FontFamily = inh.Family,
+                    TextDecorations = MakeDecorations(inh.Underline, inh.Strike),
+                    NavigateUri = linkUri,
+                    Foreground = hasLink ? Colors.Blue : inh.Color
+                });
             }
             else if (name == "#text")
             {
@@ -1277,9 +1289,11 @@ public static class HtmlDocumentFormatter
             ParseInlineNode(child, p, weight, style, color, uri, baseSize, inLink, background, family, underline, strike, pre, ownColor, tag);
             if (p.Inlines.Count == before) continue;
             if (before > 0 && (block || afterBlock) && p.Inlines[before - 1] is not Run { Text: "\n" })
-                p.Inlines.Insert(before, new Run { Text = "\n" });
+                p.Inlines.Insert(before, Break());
             afterBlock = block;
         }
+
+        Run Break() => new() { Text = "\n", FontWeight = NormalizeWeight(weight), FontStyle = style, Foreground = color, FontSize = baseSize, NavigateUri = uri, Background = background, FontFamily = family, TextDecorations = MakeDecorations(underline, strike), Tag = tag };
     }
 
     private static bool StartsLine(string name)
@@ -1309,7 +1323,12 @@ public static class HtmlDocumentFormatter
 
             string name = child.Name.ToLowerInvariant();
 
-            if (name == "br") { p.Inlines.Add(new Run { Text = "\n" }); return; }
+            if (name == "br")
+            {
+                // With the formatting of the text around it (see WalkBlocks).
+                p.Inlines.Add(new Run { Text = "\n", FontWeight = NormalizeWeight(cw), FontStyle = cs, Foreground = cc, FontSize = sz, NavigateUri = cu, Background = cbg, FontFamily = cfam, TextDecorations = MakeDecorations(cunder, cstrike), Tag = ctag });
+                return;
+            }
             if (name == "ul" || name == "ol") return;
             // The block walk skips these, but a paragraph's own content came through here, and a page's <script>
             // or <style> inside it landed in the document as text (upstream round 35; measured here too).
