@@ -711,13 +711,16 @@ public partial class RichEditor : ContentControl
 
     // How far down a paragraph's text reaches from its top, given its height: past its own box when the line is
     // shorter than the text (see LineSpacingBaseline in CreateLayout).
-    private double TextBottom(Paragraph p, double height)
+    private double TextBottom(Paragraph p, double height) => height + ReachesPastItsLines(p);
+
+    // How far a paragraph's text can reach past the boxes of its lines; 0 when they hold it.
+    private double ReachesPastItsLines(Paragraph p)
     {
         double pt = 0;
         foreach (var inline in p.Inlines)
             if (inline is Run { Text.Length: > 0 } r) pt = Math.Max(pt, DrawnRunSize(r, DefaultFontSize));
         double lh = ResolveLineHeight(p, pt, pt);
-        return pt > 0 && lh > 0 ? height + Math.Max(0, PtToPx(pt) * NaturalLineFactor - lh) : height;
+        return pt > 0 && lh > 0 ? Math.Max(0, PtToPx(pt) * NaturalLineFactor - lh) : 0;
     }
 
     // DirectWrite is handed a float: a line height of 1e308 (a font size a file states as 1e308 × the spacing ratio,
