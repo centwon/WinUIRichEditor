@@ -603,6 +603,9 @@ public partial class RichEditor
             FillTableCellsFromTsv(cellLoc.tb, cellLoc.r, cellLoc.c, lines);
             return;
         }
+        // Any other selection is replaced, as every paste replaces it (as upstream): the block went in after it and the
+        // selected text stayed.
+        if (HasSelection) DeleteSelectionCore();
         if (_caret.Paragraph is { } caretP && TableNesting.DepthAt(caretP) >= TableNesting.Max)
         {
             InsertPlainNoUndo(text);

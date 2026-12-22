@@ -63,11 +63,22 @@ public partial class RichEditor
     // follow). The snapshot still precedes the first mutation because each Resize* pushes before it writes.
     // The arm is the gesture's (_gesture.UndoPending), so it ends with the resize.
 
-    private void PushDragUndoOnce()
+    // True on the move that pushed the step: the caller tells the host once it has written (UndoAvailableAfterWrite).
+    private bool PushDragUndoOnce()
     {
-        if (!_gesture.UndoPending) return;
+        if (!_gesture.UndoPending) return false;
         _gesture.UndoPending = false;
         PushUndo(null);
+        return true;
+    }
+
+    // A resize's first write made the edit undoable, and the toolbar's Undo button reads CanUndo on StatusChanged: without
+    // this it stayed grey until the release (upstream's stayed grey until the next caret move, its PR #130). StatusChanged
+    // alone — not RaiseStatusChanged, whose TextChanged flush would hand a host the first move's widths and leave nothing
+    // pending for the release, which flushes it with the widths the drag ended on.
+    private void UndoAvailableAfterWrite(bool pushed)
+    {
+        if (pushed) StatusChanged?.Invoke(this, EventArgs.Empty);
     }
 
     // Records each column's right-edge and each row's bottom-edge grab band. Called from DrawNestedTable
@@ -140,7 +151,7 @@ public partial class RichEditor
     private void ResizeColumn(Point pt)
     {
         if (_gesture.ResizingColumnTable is not { } tb) return;
-        PushDragUndoOnce(); // snapshot before the first actual write
+        bool pushed = PushDragUndoOnce(); // snapshot before the first actual write
         const double minW = 20;
         double diff = pt.X - _colResizeStartX;
         EnsureColumnWidths(tb);
@@ -173,6 +184,7 @@ public partial class RichEditor
         // move during a drag re-measure every table in the document.
         InvalidateTableMeasure(tb);
         RelayoutToViewport();
+        UndoAvailableAfterWrite(pushed);
     }
 
     // How far an internal column boundary may move, given the two adjacent columns' start widths.
@@ -266,12 +278,13 @@ public partial class RichEditor
     private void ResizeRow(Point pt)
     {
         if (_gesture.ResizingRowTable is not { } tb) return;
-        PushDragUndoOnce(); // snapshot before the first actual write
+        bool pushed = PushDragUndoOnce(); // snapshot before the first actual write
         EnsureRowHeights(tb);
         double diff = pt.Y - _rowResizeStartY;
         tb.RowHeights[_resizingRowIndex] = Math.Max(20, _initRowH + diff);
         InvalidateTableMeasure(tb); // this table + ancestor hosts only (see ResizeColumn)
         RelayoutToViewport();
+        UndoAvailableAfterWrite(pushed);
     }
 
     private bool EndRowResize(PointerStep s)
@@ -325,7 +338,7 @@ public partial class RichEditor
     private bool TrySelectTableBlock(Point pt)
     {
         if (!OnTableSelectBorder(pt, out var tb) || tb == null) return false;
-        _selectedInline = null;
+        ClearObjectSelection(); // all of it: an inline table left selected is what Delete then removed
         _selectedBlock = tb;
         EndDragSelect();
         CollapseSelectionToCaret();

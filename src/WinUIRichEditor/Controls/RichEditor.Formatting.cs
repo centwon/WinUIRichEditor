@@ -29,9 +29,11 @@ public partial class RichEditor
     {
         if (IsReadOnly) return;
         if (_painterFmt != null) { CancelFormatPainter(); return; }
-        var p = HasSelection ? _selStart.Paragraph : _caret.Paragraph;
+        // The selection's first character, whichever way it was made: from a backward one, the character after it was taken.
+        var from = !HasSelection ? _caret : ComparePositions(_selStart, _selEnd) <= 0 ? _selStart : _selEnd;
+        var p = from.Paragraph;
         if (p == null) return;
-        int off = HasSelection ? _selStart.Offset : _caret.Offset;
+        int off = from.Offset;
         var src = RunAtOffset(p, off) ?? RunAtOffset(p, Math.Max(0, off - 1)) ?? TypingSource(p, off).Run;
         if (src == null) return;
         _painterFmt = (src.FontWeight, src.FontStyle, src.TextDecorations, src.FontSize, src.FontFamily, src.Foreground, src.Background);
@@ -234,6 +236,12 @@ public partial class RichEditor
         AfterFormat();
     }
 
+    // The line spacing the toolbar's box shows for a paragraph, in percent (unset = the default).
+    internal static int ShownSpacingPercent(double lineSpacing)
+        => (int)Math.Round((double.IsNaN(lineSpacing) || lineSpacing <= 0 ? DefaultLineSpacing : lineSpacing) * 100);
+
+    internal bool SelectionShowsLineSpacing(int percent) => SelectedParagraphs().All(p => ShownSpacingPercent(p.LineSpacing) == percent);
+
     // The paragraphs the current selection intersects (or the caret paragraph when collapsed). A
     // rectangular table-cell block selection yields every paragraph in the selected cells (the same cells
     // the renderer tints), not the row-major linear span — so paragraph formatting matches the highlight.
@@ -248,15 +256,10 @@ public partial class RichEditor
             yield break;
         }
         if (!HasSelection) { if (_caret.Paragraph != null) yield return _caret.Paragraph; yield break; }
-        TextPointer s = _selStart, e = _selEnd;
-        if (s.CompareTo(e) > 0) (s, e) = (e, s);
-        bool inRange = false;
-        foreach (var p in AllParagraphs())
-        {
-            if (ReferenceEquals(p, s.Paragraph)) inRange = true;
-            if (inRange) yield return p;
-            if (ReferenceEquals(p, e.Paragraph)) break;
-        }
+        // The paragraphs the range covers, as character formatting takes them (PositionOrder). Walked from the start's
+        // to the end's in document order, a selection from an inline table's cell to the text after it found nothing,
+        // and one that began after the table took its cells in.
+        foreach (var c in new TextRange(_selStart, _selEnd).Covered()) yield return c.Paragraph;
     }
 
     /// <summary>Toggles blockquote styling on the selected paragraphs (or the caret paragraph). When the
@@ -479,7 +482,7 @@ public partial class RichEditor
 
     // The runs a resolved target covers, with their paragraphs (a heading's bold is forced per paragraph),
     // read WITHOUT touching the document — ApplyPropertyValue would split runs before the undo checkpoint.
-    // A range is walked in the paragraph order ApplyPropertyValue uses; a cell block is every run of every
+    // A range is the parts ApplyPropertyValue covers; a cell block is every run of every
     // selected cell, as ApplyStyleToCellRange styles them. A run whose covered part holds no visible
     // character (empty, or only line breaks) gets no say in a toggle.
     private IEnumerable<(Run Run, Paragraph Para)> TargetRuns(StyleTarget t)
@@ -496,28 +499,20 @@ public partial class RichEditor
         }
         else if (t.Range is { } range)
         {
-            var (s, e) = (range.Start, range.End);
-            bool inRange = false;
-            foreach (var p in AllParagraphs())
+            foreach (var part in range.Covered())
             {
-                if (ReferenceEquals(p, s.Paragraph)) inRange = true;
-                if (inRange)
+                var (p, a, b) = (part.Paragraph, part.From, part.To);
+                int pos = 0;
+                foreach (var inl in p.Inlines)
                 {
-                    int a = ReferenceEquals(p, s.Paragraph) ? s.Offset : 0;
-                    int b = ReferenceEquals(p, e.Paragraph) ? e.Offset : int.MaxValue;
-                    int pos = 0;
-                    foreach (var inl in p.Inlines)
+                    int len = InlineLen(inl);
+                    if (inl is Run run && len > 0 && pos < b && pos + len > a)
                     {
-                        int len = InlineLen(inl);
-                        if (inl is Run run && len > 0 && pos < b && pos + len > a)
-                        {
-                            int from = Math.Max(a, pos) - pos, to = Math.Min(b, pos + len) - pos;
-                            if (run.Text!.AsSpan(from, to - from).Trim('\n').Length > 0) yield return (run, p);
-                        }
-                        pos += len;
+                        int from = Math.Max(a, pos) - pos, to = Math.Min(b, pos + len) - pos;
+                        if (run.Text!.AsSpan(from, to - from).Trim('\n').Length > 0) yield return (run, p);
                     }
+                    pos += len;
                 }
-                if (ReferenceEquals(p, e.Paragraph)) break;
             }
         }
     }

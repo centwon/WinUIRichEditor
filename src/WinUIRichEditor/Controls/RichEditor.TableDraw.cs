@@ -65,6 +65,7 @@ public partial class RichEditor
         // point is clamped to the content's bottom — where the table goes.
         var at = ClampDocPoint(docPt);
         if (GetPositionFromPoint(at) is { } pos) { _caret = pos; CollapseSelectionToCaret(); }
+        ClearObjectSelection(); // an insert goes after a selected object, not where the table was drawn
         _tableDrawStart = at;
         _tableDrawCurrent = at;
         InvalidateCanvas();

@@ -26,7 +26,7 @@ internal static class DemoContent
         "<td><p style=\"background-color:#fff2cc;margin-left:20px\">문단 배경 + 들여쓰기</p></td></tr>" +
         "</table>" +
         "<p>하이퍼링크: <a href=\"https://github.com/microsoft/Win2D\">Win2D 저장소</a> — " +
-        "편집 모드에서는 Ctrl+클릭, 읽기 전용에서는 일반 클릭으로 열립니다.</p>" +
+        "클릭하면 열립니다(Alt+클릭은 글자 안에 캐럿).</p>" +
         "<p style=\"text-align:center\">가운데 정렬 문단 — Win2D <b>CanvasTextLayout</b> 렌더.</p>" +
         "<p style=\"text-align:right\">오른쪽 정렬.</p>" +
         "<blockquote>인용 블록입니다. 왼쪽에 회색 막대가 보여야 합니다.</blockquote>" +

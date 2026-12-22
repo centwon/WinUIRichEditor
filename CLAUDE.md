@@ -2,11 +2,12 @@
 
 WinUI 3 + Win2D 리치텍스트 에디터 컨트롤. `AvaloniaRichEditor`(WPF `RichTextBox`/`FlowDocument`를 순수
 C# + Avalonia `TextLayout`로 바닥부터 이식한 에디터)를 포팅해 시작했고, **2026-07-31 `1.0.0` 게시로
-공개 API가 동결**됐다(SemVer, 표면은 `PublicAPI.Shipped.txt`가 추적). 현재 **`1.3.0`**(2026-10-17,
-`TextForeground`→`DefaultForeground` 개명 하나를 1.x의 SemVer 예외로 기록 — 나머지는 추가만).
+공개 API가 동결**됐다(SemVer, 표면은 `PublicAPI.Shipped.txt`가 추적). NuGet 최신 **`1.4.1`**(2026-12-05),
+main에 미릴리스 변경(다음 1.5.0). 1.x에서 제거는 1.3.0의 `TextForeground`→`DefaultForeground` 개명 하나뿐이고
+SemVer 예외로 기록했다 — 나머지는 추가만.
 
 **상류와의 관계**: 이제 포팅-원본이 아니라 **대등한 수렴 peer**다
-(`C:\Users\centw\source\repos\AvaloniaRichEditor`). 양방향으로 개선을 주고받는다(최근 상류 PR #26~#44).
+(`C:\Users\centw\source\repos\AvaloniaRichEditor`). 양방향으로 개선을 주고받는다(최근 1.4.1 뒤 상류 #115~#126 대조).
 공유 설계(포매터·문서 모델·편집 규칙)를 건드릴 때는 **원본을 먼저 대조할 것** — 대개 그쪽이 이미 같은
 문제를 겪었다. 공개 표면 대조는 **눈대중 말고 원본 `PublicAPI.Shipped.txt`와 기계적으로** 할 것
 (눈대중 한 번이 플래그 9개 중 8개를 놓친 적이 있다).
@@ -81,9 +82,9 @@ dotnet build samples/WinUIRichEditor.Demo/WinUIRichEditor.Demo.csproj   # exe �
 4. **반증** — 수정을 되돌려 새 테스트가 **빨강이 되는지** 확인. 공허한 테스트를 여러 번 잡았다.
 5. **AOT 동등성 스윕**(`tools/fault-sweep.ps1`) — **AOT는 렌더돼도 동등하지 않을 수 있다**. 1.1.0이
    그래서 깨진 채 나갔다(줄 메트릭). 게시 전 생략 금지.
-6. **실기 확인** — 컨트롤 계층(포커스·캐럿·포인터)은 자동 검증이 없어 사람이 봐야 한다.
-   이것이 1.3 최우선 항목(상호작용 테스트 인프라)인 이유다 — 1.2.0에서도 포인터 순서 회귀 하나를
-   좌표 테스트가 놓치고 실기가 잡았다.
+6. **실기 확인** — 포인터 순서는 이제 컨트롤 테스트(`ControlPointerSequenceTests` 등)가 재현하지만,
+   프레임워크의 라우팅·히트테스트·포커스·창 전환은 여전히 사람이 봐야 한다. 1.2.0의 포인터 순서 회귀도,
+   #109(다른 창이 앞으로 와도 끌기가 이어짐)도 실기가 잡았다.
 
 ⚠️ **자기 변경분이 가장 위험하다.** 이 프로젝트에서 고친 결함의 상당수가 같은 세션에 새로 넣은
 코드였다(캐럿 수정 하나가 결함 셋을 파생시켰다). 큰 변경 뒤에는 그 변경분부터 감사할 것.

@@ -121,10 +121,10 @@ public partial class RichEditor
     }
 
     // Moves (or, with copy, duplicates) the selected content to `drop`. The move deletes the selection
-    // first; a zero-length MARKER run planted at the drop point survives that deletion (empty runs are
-    // neither removed by DeleteInParagraph nor merged by CoalesceRuns while their format is unique, and
-    // paragraph merges move inlines rather than discard them), so the drop position is recovered after
-    // the offsets shift. One undo step restores both halves.
+    // first; a zero-length MARKER run planted at the drop point survives that deletion (DeleteInParagraph
+    // removes no empty run, CoalesceRuns merges none whose format is unique, and a paragraph merge, which
+    // drops empty runs, keeps this one — see TextRange.PositionMarkerUri), so the drop position is recovered
+    // after the offsets shift. One undo step restores both halves.
     private void PerformTextDrop(TextPointer drop, bool copy)
     {
         if (Document == null || !HasSelection) { InvalidateCanvas(); return; }
@@ -147,12 +147,13 @@ public partial class RichEditor
         }
 
         var markerPara = drop.Paragraph!;
-        var marker = new Run { Text = "", NavigateUri = "winuirich:drop-marker" }; // unique format → never coalesced
+        var marker = new Run { Text = "", NavigateUri = TextRange.PositionMarkerUri }; // unique format → never coalesced
         int mIdx = SplitInlinesAt(markerPara, Math.Clamp(drop.Offset, 0, GetParagraphLength(markerPara)));
         marker.Parent = markerPara;
         markerPara.Inlines.Insert(mIdx, marker);
 
         new TextRange(_selStart, _selEnd).Delete();
+        _tableRowHeights.Clear(); // the text may leave a cell the caret does not end up in (AfterEdit re-measures its own only)
         UpdateParents(Document);
 
         // Relocate the marker (its paragraph may have been merged into the selection-start paragraph).
@@ -168,11 +169,15 @@ public partial class RichEditor
             }
             if (host != null) break;
         }
-        if (host == null) { AfterEdit(); return; } // defensive: content deleted; undo restores everything
-        host.Inlines.Remove(marker);
-        if (host.Inlines.Count == 0) host.Inlines.Add(new Run { Text = "", Parent = host });
-
-        _caret = new TextPointer(host, hostOff);
+        if (host != null)
+        {
+            host.Inlines.Remove(marker);
+            if (host.Inlines.Count == 0) host.Inlines.Add(new Run { Text = "", Parent = host });
+            _caret = new TextPointer(host, hostOff);
+        }
+        // The drop point is gone, which no known case reaches: the text goes back where it came from. Returning here
+        // is what turned a lost marker into lost text.
+        else _caret = new TextPointer(s.Paragraph, s.Offset);
         CollapseSelectionToCaret();
         InsertDocumentAtCaret(content);
         AfterEdit();

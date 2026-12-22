@@ -458,7 +458,7 @@ public partial class RichEditor
         if (_gesture.ResizingImage != null || _gesture.ResizingInline != null) { TryResizeImage(SurfacePoint(vpos)); return; }
         if (_gesture.DraggedObject != null) { DragObjectMoved(pt, s.Ctrl); return; }
         if (_gesture.IsTextDrag) { DragTextMoved(pt); return; }
-        UpdateHoverCursor(pt, s.Ctrl, s.Alt || s.Shift);
+        UpdateHoverCursor(pt, s.Alt || s.Shift);
         if (!_gesture.IsSelecting) return;
         var tp = GetPositionFromPoint(pt);
         if (tp == null) return;
@@ -520,12 +520,11 @@ public partial class RichEditor
     // ProtectedCursor is set on the editor (this control); it resolves up the tree for the inner canvas.
     private InputSystemCursorShape _cursorShape = InputSystemCursorShape.IBeam;
 
-    private void UpdateHoverCursor(Point pt, bool ctrl, bool bypassLink = false)
+    private void UpdateHoverCursor(Point pt, bool bypassLink = false)
     {
-        // Hand cursor over a hyperlink: always in a read-only viewer (plain click opens — browser
-        // convention); with Ctrl held when editable (Ctrl+click opens — Word convention).
+        // Hand cursor over a hyperlink a plain click would open, in a viewer and in the editor alike (as upstream).
         // Not with Alt or Shift held, which a click then does not open (upstream #115).
-        if ((ctrl || IsReadOnly) && !bypassLink && LinkAtPoint(pt)) { SetCursorShape(InputSystemCursorShape.Hand); return; }
+        if (!bypassLink && LinkAtPoint(pt)) { SetCursorShape(InputSystemCursorShape.Hand); return; }
         // Same order as the press: a selected picture's handle before a table boundary under it.
         var grip = IsReadOnly ? ResizeGrip.None : SelectedGripAt(pt).grip;
         if (grip != ResizeGrip.None) { SetCursorShape(GripCursor(grip)); return; }
@@ -826,15 +825,20 @@ public partial class RichEditor
     // ---- keyboard ---------------------------------------------------------
     private void OnEditorCharacterReceived(UIElement sender, CharacterReceivedRoutedEventArgs e)
     {
+        if (HandleCharacter(e.Character)) e.Handled = true;
+    }
+
+    // The character handler minus its event args (see HandleKeyDown): true when the character was typed.
+    internal bool HandleCharacter(char ch)
+    {
         // While a CoreTextEditContext composition is active, TextUpdating owns the text; otherwise (incl.
         // plain English and IME-committed characters in WinUI 3 desktop) characters arrive here.
-        if (_composing) return;
-        if (IsReadOnly || _caret.Paragraph == null) return;
-        char ch = e.Character;
-        if (ch < ' ' && ch != '\t') return; // control chars handled in KeyDown
+        if (_composing) return false;
+        if (IsReadOnly || _caret.Paragraph == null) return false;
+        if (ch < ' ' && ch != '\t') return false; // control chars handled in KeyDown
         ClearObjectSelection(); // typing dismisses an image selection
         TypeText(ch.ToString());
-        e.Handled = true;
+        return true;
     }
 
     // ---- drag & drop ------------------------------------------------------
@@ -953,63 +957,70 @@ public partial class RichEditor
     {
         if (e.Key == VirtualKey.Control && DropPreviewActive) OnDragModifierChanged(); // copy mark follows Ctrl
         if (_composing) return; // let the IME consume keys while a composition is active
-        if (e.Key == VirtualKey.Escape && _pendingTableDraw != null) { CancelTableDraw(); e.Handled = true; return; }
-        bool shift = Shift, ctrl = Ctrl, alt = Alt;
+        if (HandleKeyDown(e.Key, Shift, Ctrl, Alt)) e.Handled = true;
+    }
+
+    // The key handler minus its event args, which have no public constructor: true when the key is used up. The
+    // modifier state is passed in (the handler reads the live keyboard), so a test drives the same path a key takes —
+    // CommandMatrixTests runs every shortcut through it.
+    internal bool HandleKeyDown(VirtualKey key, bool shift, bool ctrl, bool alt)
+    {
+        if (_composing) return false;
+        if (key == VirtualKey.Escape && _pendingTableDraw != null) { CancelTableDraw(); return true; }
         // AltGr arrives as Ctrl+Alt. When this layout makes a character of it (German AltGr+2 = ², Polish
         // AltGr+C = ć), it is typing: leave the key unhandled so CharacterReceived inserts it, instead of running a
         // Ctrl+Alt shortcut (the heading keys took ² and ³) or the object Copy below (which took ć). See AltGrKeys.
-        if (AltGrKeys.IsTyping(ctrl, alt, () => AltGrKeys.TextForCtrlAlt(e.Key, shift))) return;
+        if (AltGrKeys.IsTyping(ctrl, alt, () => AltGrKeys.TextForCtrlAlt(key, shift))) return false;
 
-        if (HandleObjectSelectionKey(e.Key, ctrl, shift)) { e.Handled = true; return; }
+        if (HandleObjectSelectionKey(key, ctrl, shift)) return true;
 
-        if (_caret.Paragraph == null) return;
+        if (_caret.Paragraph == null) return false;
 
         // Ctrl + arrows/Home/End/Back/Delete: word- and document-level navigation/deletion (handled before
         // the plain-key switch so the modified forms don't fall through to single-character movement).
         if (ctrl)
         {
-            switch (e.Key)
+            switch (key)
             {
-                case VirtualKey.Home: GoToDocEdge(true, shift); e.Handled = true; return;
-                case VirtualKey.End: GoToDocEdge(false, shift); e.Handled = true; return;
-                case VirtualKey.Left: WordMove(false, shift); e.Handled = true; return;
-                case VirtualKey.Right: WordMove(true, shift); e.Handled = true; return;
-                case VirtualKey.Back: if (!IsReadOnly) { WordDelete(false); e.Handled = true; } return;
-                case VirtualKey.Delete: if (!IsReadOnly) { WordDelete(true); e.Handled = true; } return;
+                case VirtualKey.Home: GoToDocEdge(true, shift); return true;
+                case VirtualKey.End: GoToDocEdge(false, shift); return true;
+                case VirtualKey.Left: WordMove(false, shift); return true;
+                case VirtualKey.Right: WordMove(true, shift); return true;
+                case VirtualKey.Back: if (!IsReadOnly) { WordDelete(false); return true; } return false;
+                case VirtualKey.Delete: if (!IsReadOnly) { WordDelete(true); return true; } return false;
                 case VirtualKey.Number0:
                 case (VirtualKey)0x60: // NumberPad0
-                    FitToWidth(); e.Handled = true; return;
+                    FitToWidth(); return true;
             }
         }
 
         // Command shortcuts (Word-standard) via the central table — a single source shared with the context
         // menu and toolbar hints. All command shortcuts are Ctrl-modified, so this runs before the plain-key
         // navigation switch. Ctrl+nav (word/doc movement) above already returned.
-        if (ctrl && RichEditorShortcuts.TryMatch(ctrl, shift, alt, e.Key, out var sid))
+        if (ctrl && RichEditorShortcuts.TryMatch(ctrl, shift, alt, key, out var sid))
         {
             RunShortcut(sid);
-            e.Handled = true;
-            return;
+            return true;
         }
 
-        if (TryCellBlockKey(e.Key, shift, ctrl, alt)) { e.Handled = true; return; }
+        if (TryCellBlockKey(key, shift, ctrl, alt)) return true;
 
-        switch (e.Key)
+        switch (key)
         {
-            case VirtualKey.Left: MoveCaretLeft(shift); e.Handled = true; break;
-            case VirtualKey.Right: MoveCaretRight(shift); e.Handled = true; break;
-            case VirtualKey.Up: MoveCaretVertical(false, shift); e.Handled = true; break;
-            case VirtualKey.Down: MoveCaretVertical(true, shift); e.Handled = true; break;
-            case VirtualKey.Home: MoveToLineEdge(false, shift); e.Handled = true; break;
-            case VirtualKey.End: MoveToLineEdge(true, shift); e.Handled = true; break;
-            case VirtualKey.PageUp: MovePage(false, shift); e.Handled = true; break;
-            case VirtualKey.PageDown: MovePage(true, shift); e.Handled = true; break;
-            case VirtualKey.Back: if (!IsReadOnly) { Backspace(); e.Handled = true; } break;
-            case VirtualKey.Delete: if (!IsReadOnly) { DeleteForward(); e.Handled = true; } break;
-            case VirtualKey.Enter: if (!IsReadOnly) { InsertParagraphBreak(shift); e.Handled = true; } break;
-            case VirtualKey.Tab: if (!IsReadOnly) { HandleTab(shift); e.Handled = true; } break;
-            case VirtualKey.F3: if (AllowFindReplace && FindAgain(shift)) e.Handled = true; break;
-            default: break;
+            case VirtualKey.Left: MoveCaretLeft(shift); return true;
+            case VirtualKey.Right: MoveCaretRight(shift); return true;
+            case VirtualKey.Up: MoveCaretVertical(false, shift); return true;
+            case VirtualKey.Down: MoveCaretVertical(true, shift); return true;
+            case VirtualKey.Home: MoveToLineEdge(false, shift); return true;
+            case VirtualKey.End: MoveToLineEdge(true, shift); return true;
+            case VirtualKey.PageUp: MovePage(false, shift); return true;
+            case VirtualKey.PageDown: MovePage(true, shift); return true;
+            case VirtualKey.Back: if (!IsReadOnly) { Backspace(); return true; } return false;
+            case VirtualKey.Delete: if (!IsReadOnly) { DeleteForward(); return true; } return false;
+            case VirtualKey.Enter: if (!IsReadOnly) { InsertParagraphBreak(shift); return true; } return false;
+            case VirtualKey.Tab: if (!IsReadOnly) { HandleTab(shift); return true; } return false;
+            case VirtualKey.F3: return AllowFindReplace && FindAgain(shift);
+            default: return false;
         }
     }
 
@@ -1102,7 +1113,8 @@ public partial class RichEditor
     private void InsertTextCore(string text, bool typed)
     {
         if (Document == null || IsReadOnly || _caret.Paragraph == null) return;
-        text = NormalizeLineBreaks(text);
+        if (string.IsNullOrEmpty(text) && !HasSelection) return; // nothing to insert, nothing to replace: no undo step
+        text = NormalizeLineBreaks(text ?? "");
         PushUndo(typed && text.Length == 1 && !HasSelection && text != "\n" ? "type" : null);
         if (HasSelection) DeleteSelectionCore();
         int preCaret = _caret.Offset;
@@ -1449,19 +1461,21 @@ public partial class RichEditor
         if (_caret.Paragraph is { } cp && FindCell(cp) is { } loc)
         {
             var stages = new List<(Paragraph s, int so, Paragraph e, int eo)>();
-            void AddRange(IEnumerable<Paragraph> paras)
-            {
-                Paragraph? first = null, last = null;
-                foreach (var q in paras) { first ??= q; last = q; }
-                if (first != null && last != null)
-                    stages.Add((first, 0, last, GetParagraphLength(last)));
-            }
+            void Add(Paragraph first, Paragraph last) => stages.Add((first, 0, last, GetParagraphLength(last)));
 
+            // A cell ends where its content does in POSITION order (CellContentEnds): with text after an inline table in
+            // its last line, the stage ended inside that table's last cell and left the text out.
             var (ar, ac) = loc.tb.AnchorOf(loc.r, loc.c);
-            AddRange(ParagraphsInBlocks(loc.tb.Cells[ar][ac].Blocks)); // 1: the cell's content
+            if (CellContentEnds(loc.tb.Cells[ar][ac]) is { } own) Add(own.first, own.last); // 1: the cell's content
             for (TableBlock? t = loc.tb; t != null; t = EnclosingTableOf(t)) // 2..: each enclosing table
-                AddRange(ParagraphsInBlocks(new[] { (Block)t }));
-            AddRange(CaretParagraphs());                               // last: the whole document (see below)
+            {
+                var cells = t.LogicalCells().ToList();
+                if (cells.Count > 0 && CellContentEnds(cells[0].cell) is { } head && CellContentEnds(cells[^1].cell) is { } tail)
+                    Add(head.first, tail.last);
+            }
+            var whole = CaretParagraphs();                             // last: the whole document (see below)
+            if (whole.Count > 0) Add(whole[0], whole[^1]);
+            if (stages.Count == 0) return;
 
             bool Eq((Paragraph s, int so, Paragraph e, int eo) st)
             {
@@ -1553,6 +1567,7 @@ public partial class RichEditor
         ClearObjectSelection();
         _coalesceKey = null;
         RelayoutToViewport();
+        UpdateDesiredX();
         RestartBlink();
         SyncIme();
         InvalidateCanvas();
@@ -1567,6 +1582,7 @@ public partial class RichEditor
         RelayoutToViewport();
         RestartBlink();
         SyncIme();
+        UpdateDesiredX(); // the next Up/Down goes by where the edit left the caret, not by the click before it
         ScrollCaretIntoView();
         CheckImageLimit();
         RaiseStatusChanged();
@@ -1576,13 +1592,9 @@ public partial class RichEditor
     // content re-measures the row (the per-table rowH cache is otherwise only cleared on document change).
     private void InvalidateCaretTableMeasure()
     {
-        object? cur = _caret.Paragraph?.Parent;
-        while (cur != null)
-        {
-            if (cur is TableBlock tb) { _tableRowHeights.Remove(tb); cur = tb.Parent; }
-            else if (cur is TableCell tc) cur = tc.Parent;
-            else break;
-        }
+        // Through inline tables too (InvalidateTableMeasure): the walk stopped at one, so the row of the cell holding it
+        // kept its height while the inline table grew over the next row.
+        if (_caret.Paragraph?.Parent is TableCell { Parent: TableBlock tb }) InvalidateTableMeasure(tb);
     }
 
     // ---- caret navigation -------------------------------------------------
@@ -2029,18 +2041,22 @@ public partial class RichEditor
 
         var trect = TableDocRect(tb);
 
-        // (b) Adjacent row, same column. Skip merge-covered slots.
-        for (int tr = down ? r + 1 : r - 1; tr >= 0 && tr < tb.Rows; tr += down ? 1 : -1)
+        // (b) Adjacent row, same column: the cell drawn there, which for a covered slot is its merge's anchor. (Covered
+        // slots were skipped, and with them a row merged across.) The caret's own cell, when it spans rows, is passed.
+        var own = tb.AnchorOf(r, c);
+        for (int step = down ? r + 1 : r - 1; step >= 0 && step < tb.Rows; step += down ? 1 : -1)
         {
-            if (tb.IsCovered(tr, c)) continue;
-            if (trect is { } rc && CellHitInRow(tb, rc, tr, c, down) is { } hit)
+            var at = tb.AnchorOf(step, c);
+            if (at == own) continue;
+            var (tr, tc) = at;
+            if (trect is { } rc && CellHitInRow(tb, rc, tr, tc, down) is { } hit)
             {
                 _caret = hit; ApplyArrowSelection(shift); return true;
             }
             // No geometry (nested table): land at the start/end of the target cell.
             if (trect == null)
             {
-                var cell = tb.Cells[tr][c];
+                var cell = tb.Cells[tr][tc];
                 var para = down ? FirstCellPara(cell) : LastCellPara(cell);
                 if (para == null) return false;
                 _caret = new TextPointer(para, down ? 0 : GetParagraphLength(para));

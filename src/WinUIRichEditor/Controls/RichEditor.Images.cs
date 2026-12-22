@@ -52,19 +52,21 @@ public partial class RichEditor
         if (img.Width == w && img.Height == h) return; // already: no undo step that undoes nothing
         PushUndo(null);
         img.Width = w; img.Height = h;
+        _tableRowHeights.Clear(); // the picture may be in a cell the caret is not in
         AfterEdit();
     }
 
     // "½/⅓/¼": scales a block image by a factor of its CURRENT displayed size (matches the original).
     private void ScaleBlockImage(ImageBlock img, double factor)
     {
-        var nat = NaturalImageSize(img.RawBytes);
-        double baseW = img.Width > 0 ? img.Width : nat?.w ?? 0;
-        double baseH = img.Height > 0 ? img.Height : nat?.h ?? 0;
+        // The size it is drawn at: with only a width declared, the height came from the natural size and the picture was
+        // stretched by the command.
+        var (baseW, baseH) = BlockImageDims(img);
         if (baseW <= 0 || baseH <= 0) return;
         PushUndo(null);
         img.Width = Math.Max(8, baseW * factor);
         img.Height = Math.Max(8, baseH * factor);
+        _tableRowHeights.Clear();
         AfterEdit();
     }
 
@@ -115,6 +117,7 @@ public partial class RichEditor
         else if (imageElement is InlineImage ii) { oldBytes = ii.RawBytes; ii.SetImageData(bytes, mime); }
         else return;
         if (oldBytes != null) _images.Invalidate(oldBytes);
+        _tableRowHeights.Clear(); // a picture with no declared size takes the new one's
         ClearLayoutCacheFor(imageElement);
         AfterEdit();
     }
@@ -371,7 +374,7 @@ public partial class RichEditor
         if (anchor == null) return;
 
         PushUndo(null);
-        double w = src.Width, h = src.Height;
+        var (w, h) = BlockImageDims(src); // a picture with no declared size has none to copy: it came out 16 × 16
         // Inside a cell the cap must be the CELL's content width — the document width would let a 240px
         // inline image spill out of a narrow cell box. ParagraphWrapWidth is the single source both the
         // draw and the caret walks already use for exactly this question.
@@ -383,7 +386,7 @@ public partial class RichEditor
 
         container.Remove(src);
         if (atEnd) anchor.Inlines.Add(inl); else anchor.Inlines.Insert(0, inl);
-        if (ReferenceEquals(_selectedBlock, src)) _selectedBlock = null;
+        ClearObjectSelection();
         UpdateParents(Document);
 
         int off = 0;
@@ -417,9 +420,10 @@ public partial class RichEditor
         container.Insert(idx + 1, blk);
         UpdateParents(Document);
 
-        _selectedInline = null;
+        ClearObjectSelection();
         _selectedBlock = blk;
         CollapseSelectionToCaret();
+        _tableRowHeights.Clear(); // in a cell, the row holding it grew
         RelayoutToViewport();
         RestartBlink();
         InvalidateCanvas();

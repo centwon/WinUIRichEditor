@@ -216,7 +216,7 @@ public partial class RichEditor
     /// here) reflows to the control width; a concrete size wraps text to that paper's content width.</summary>
     public static readonly DependencyProperty PageSizeProperty = DependencyProperty.Register(
         nameof(PageSize), typeof(RichEditorPageSize), typeof(RichEditor),
-        new PropertyMetadata(RichEditorPageSize.Continuous, OnLayoutAffectingChanged));
+        new PropertyMetadata(RichEditorPageSize.Continuous, OnPaperChanged));
 
     /// <summary>Gets or sets the paper size. Default <see cref="RichEditorPageSize.Continuous"/>.</summary>
     public RichEditorPageSize PageSize
@@ -241,7 +241,7 @@ public partial class RichEditor
     /// <summary>Page orientation. Landscape swaps the paper's width and height. No effect for Continuous.</summary>
     public static readonly DependencyProperty PageOrientationProperty = DependencyProperty.Register(
         nameof(PageOrientation), typeof(RichEditorPageOrientation), typeof(RichEditor),
-        new PropertyMetadata(RichEditorPageOrientation.Portrait, OnLayoutAffectingChanged));
+        new PropertyMetadata(RichEditorPageOrientation.Portrait, OnPaperChanged));
 
     /// <summary>Gets or sets the page orientation. Default Portrait.</summary>
     public RichEditorPageOrientation PageOrientation
@@ -287,7 +287,8 @@ public partial class RichEditor
     /// header, footer and page number are drawn. Four sides, as Word, HWP and RTF have them; part of the
     /// document's <see cref="Documents.PageSetup"/>, so it is saved with the document and applied on load. Only
     /// meaningful for a concrete paper size. A margin that leaves no page to write on (negative, NaN, or two
-    /// sides swallowing the paper) is refused: the editor keeps the last usable margins.</summary>
+    /// sides swallowing the paper) is refused: the editor keeps the last usable margins. Changing the paper size or
+    /// orientation to one the margins do not fit puts them back to <see cref="Documents.PageSetup.DefaultMargin"/>.</summary>
     public static readonly DependencyProperty PageMarginProperty = DependencyProperty.Register(
         nameof(PageMargin), typeof(Documents.PageMargins), typeof(RichEditor),
         new PropertyMetadata(Documents.PageSetup.DefaultMargin, OnPageMarginChanged));
@@ -312,6 +313,18 @@ public partial class RichEditor
             ed.SetValue(PageMarginProperty, e.OldValue); // re-enters with the old (usable) value
             return;
         }
+        OnLayoutAffectingChanged(d, e);
+    }
+
+    // The other half of that refusal: a margin is usable only for a paper, and the paper changes too. 80 mm margins fit
+    // A4 and leave A5 a content box of negative width, which threw out of the page draw and out of SavePdf. The margins
+    // then become the default, as a file holding such a pair reads (DocumentSerializer.ReadMargin). Before the relayout,
+    // which must not run on them. A setup being applied (a load, undo) sets its own margins after the paper.
+    private static void OnPaperChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        var ed = (RichEditor)d;
+        var (w, h) = Documents.PageSetup.PaperMillimetres(ed.PageSize, ed.PageOrientation);
+        if (!Documents.PageSetup.IsUsableMargin(ed.PageMargin, w, h)) ed.PageMargin = Documents.PageSetup.DefaultMargin;
         OnLayoutAffectingChanged(d, e);
     }
 
@@ -512,6 +525,7 @@ public partial class RichEditor
             double slice = br[i + 1] - br[i] - 0.01;
             local = local > slice ? System.Math.Max(0, slice - 6) : System.Math.Max(0, local);
         }
+        else if (i > 0) local = System.Math.Max(0, local); // the last page's top margin is that page's, not the one before
         return new Point(v.X - (viewContentLeft - DocContentLeft), br[i] + local);
     }
 

@@ -513,12 +513,12 @@ public partial class RichEditor
             // names space, tab and Enter. The key inserts four spaces and InsertText auto-links only a single
             // typed whitespace, so Tab never linked (measured). The link joins the spaces' undo group: their
             // checkpoint was taken before either.
-            var tabPara = _caret.Paragraph;
-            int tabAt = _caret.Offset;
-            InsertText("    ");
-            if (AutoLinkOnType && tabPara != null)
+            const string tab = "    ";
+            InsertText(tab);
+            // Where the spaces went in, asked after they did: over a selection the caret was at its far end.
+            if (AutoLinkOnType && _caret.Paragraph is { } tabPara && _caret.Offset >= tab.Length)
             {
-                TryAutoLink(tabPara, tabAt);
+                TryAutoLink(tabPara, _caret.Offset - tab.Length);
                 AfterEdit(); // the link changes the paragraph's layout (underline, colour)
             }
             return;
@@ -1053,7 +1053,7 @@ public partial class RichEditor
         container.Remove(tb);
         if (atEnd) anchor.Inlines.Add(it);
         else anchor.Inlines.Insert(0, it);
-        if (ReferenceEquals(_selectedBlock, tb)) _selectedBlock = null;
+        ClearObjectSelection();
         UpdateParents(Document);
 
         int off = 0;
@@ -1085,11 +1085,10 @@ public partial class RichEditor
         container.Insert(idx + 1, tb);
         UpdateParents(Document);
 
-        _selectedInline = null;
-        _selectedInlineTable = null;
+        ClearObjectSelection();
         _selectedBlock = tb;
         CollapseSelectionToCaret();
-        _tableRowHeights.Remove(tb);
+        InvalidateTableMeasure(tb); // and the tables around it: in a cell, the row holding it grew or shrank
         RelayoutToViewport();
         RestartBlink();
         InvalidateCanvas();

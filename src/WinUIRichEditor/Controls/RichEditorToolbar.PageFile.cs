@@ -350,6 +350,8 @@ public partial class RichEditorToolbar
         // Format follows the chosen extension: .flow = ZIP package, .html/.htm = HTML, .rtf = RTF,
         // .pdf = rasterized pages (the control's SavePdf engine; output-only), else JSON.
         var ext = file.FileType.ToLowerInvariant();
+        var doc = Target.Document;
+        int stamp = Target.EditStamp;
         if (ext == ".flow")
         {
             using var ms = new MemoryStream();
@@ -370,7 +372,9 @@ public partial class RichEditorToolbar
             await FileIO.WriteTextAsync(file, await Target.ToJsonAsync());
         // PDF is an output-only rendering (not reloadable), so it doesn't count as "saving" the
         // document — the dirty flag stays. The document formats clear it.
-        if (ext != ".pdf") Target.MarkSaved();
+        // Not with an edit made (or another document opened) while the file was being written: that is not in the file, and
+        // marked saved, closing lost it without a question.
+        if (ext != ".pdf" && Target is { } t && ReferenceEquals(t.Document, doc) && t.EditStamp == stamp) t.MarkSaved();
     }
 
     private async Task ImportAsync()
@@ -427,23 +431,45 @@ public partial class RichEditorToolbar
         // its bytes are read as Latin1 (one char per byte), whatever mark precedes them.
         if (RtfDocumentFormatter.LooksLikeRtf(text))
         {
-            string rtf = encoding is UTF8Encoding ? System.Text.Encoding.Latin1.GetString(bytes, bom, bytes.Length - bom) : text;
+            string rtf = encoding is not System.Text.UnicodeEncoding ? System.Text.Encoding.Latin1.GetString(bytes, bom, bytes.Length - bom) : text;
             if (RtfDocumentFormatter.TryParse(rtf, out var rtfDoc, out var rtfError))
                 Target.LoadDocument(rtfDoc);
             else
                 System.Diagnostics.Debug.WriteLine($"Import failed: {rtfError}");
         }
-        else if (text.TrimStart().StartsWith("<", StringComparison.Ordinal)) Target.LoadHtml(text);
+        else if (text.TrimStart().StartsWith("<", StringComparison.Ordinal)) await Target.LoadHtmlAsync(text); // its web pictures too, as a paste (AllowRemoteImagesOnPaste)
         else await Target.LoadJsonAsync(text);
     }
 
-    // The encoding a byte-order mark names, and the mark's length; UTF-8 when there is none (what every
-    // exporter here writes).
+    // The encoding a byte-order mark names, and the mark's length. With none: UTF-8 (what every exporter here writes) when
+    // the bytes are that, else the one an HTML file names, else the system's own — Word's "Web page" in Korean Windows is
+    // CP949, and read as UTF-8 every Hangul letter was a replacement mark.
     private static (System.Text.Encoding encoding, int bom) TextEncodingOf(byte[] b)
     {
         if (b.Length >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) return (new UTF8Encoding(false), 3);
         if (b.Length >= 2 && b[0] == 0xFF && b[1] == 0xFE) return (System.Text.Encoding.Unicode, 2);
         if (b.Length >= 2 && b[0] == 0xFE && b[1] == 0xFF) return (System.Text.Encoding.BigEndianUnicode, 2);
-        return (new UTF8Encoding(false), 0);
+        if (System.Text.Unicode.Utf8.IsValid(b)) return (new UTF8Encoding(false), 0);
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        var named = System.Text.RegularExpressions.Regex.Match(System.Text.Encoding.Latin1.GetString(b, 0, Math.Min(b.Length, 4096)),
+            @"charset\s*=\s*[""']?\s*([\w.:-]+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (named.Success)
+        {
+            string name = named.Groups[1].Value.ToLowerInvariant();
+            // As browsers read them: "euc-kr" and its aliases mean the CP949 superset, "iso-8859-1" means Windows-1252.
+            int? page = name switch
+            {
+                "euc-kr" or "ks_c_5601-1987" or "ks_c_5601" or "ksc5601" or "cp949" or "ms949" or "windows-949" or "x-windows-949" => 949,
+                "iso-8859-1" or "latin1" or "us-ascii" => 1252,
+                "utf-8" or "utf8" or "utf-16" or "unicode" => null, // it is not
+                _ => 0,
+            };
+            try
+            {
+                if (page is { } cp) return (cp > 0 ? System.Text.Encoding.GetEncoding(cp) : System.Text.Encoding.GetEncoding(name), 0);
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException) { } // a name nobody knows: the system's
+        }
+        return (System.Text.Encoding.GetEncoding(0), 0);
     }
 }

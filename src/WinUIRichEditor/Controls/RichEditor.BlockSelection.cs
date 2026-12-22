@@ -225,6 +225,7 @@ public partial class RichEditor
 
         void SelectObject(ImageBlock? block, (Paragraph p, InlineImage img)? inline)
         {
+            ClearObjectSelection(); // an inline table selected before too
             _selectedBlock = block;
             _selectedInline = inline;
             EndDragSelect();
@@ -296,7 +297,7 @@ public partial class RichEditor
         var resizingImage = _gesture.ResizingImage;
         var resizingInline = _gesture.ResizingInline;
         if (resizingImage == null && resizingInline == null) return false;
-        PushDragUndoOnce(); // snapshot before the first actual write
+        bool pushed = PushDragUndoOnce(); // snapshot before the first actual write
         double min = resizingImage != null ? 24 : 16;
         double w = _resizeStartW, h = _resizeStartH;
         if (_resizeGrip != ResizeGrip.Bottom)
@@ -321,6 +322,7 @@ public partial class RichEditor
             _tableRowHeights.Clear(); // an inline image may live in a table cell — re-measure rows
         }
         RelayoutToViewport();
+        UndoAvailableAfterWrite(pushed);
         return true;
     }
 

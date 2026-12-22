@@ -63,7 +63,7 @@ public class ControlCommandFuzzTests
     // Which check failed matters as much as what it found: "the caret points at a paragraph not in the
     // document" right after a command is that command's defect, and the same message after the history
     // walk's Undo is the history's.
-    private static void Check(RichEditor ed, string phase)
+    internal static void Check(RichEditor ed, string phase)
     {
         try { CheckEditor(ed); }
         catch (InvalidOperationException ex) { throw new InvalidOperationException($"[{phase}] {ex.Message}", ex); }

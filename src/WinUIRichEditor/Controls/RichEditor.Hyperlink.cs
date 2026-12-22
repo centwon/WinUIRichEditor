@@ -10,11 +10,34 @@ namespace WinUIRichEditor.Controls;
 // ContentDialog (context menu "Edit Link..."). Opening a link launches the system handler.
 public partial class RichEditor
 {
-    /// <summary>Applies a hyperlink to the selection (or the caret word); pass null/empty to remove it.</summary>
+    /// <summary>Applies a hyperlink to the selection; pass null/empty to remove it. With nothing selected it changes
+    /// the whole link the caret is in, else the caret's word.</summary>
     public void SetHyperlink(string? url)
     {
         var u = string.IsNullOrWhiteSpace(url) ? null : url.Trim();
-        ApplyStyleToSelection(r => r.NavigateUri = u);
+        ApplyStyleToSelection(r => r.NavigateUri = u, CaretLinkRange() is { } link ? new StyleTarget(null, link, false) : null);
+    }
+
+    // The whole link the caret is in (CurrentLinkUri's rule: the character before the caret), across the runs its
+    // formatting splits it into; null with a selection or outside a link. Removing or changing a link of several words
+    // touched only the word at the caret and left the rest linked to the old address.
+    private TextRange? CaretLinkRange()
+    {
+        if (HasSelection || CellBlockSelection() != null || _caret.Paragraph is not { } p || CurrentLinkUri() is not { Length: > 0 } uri) return null;
+        int at = Math.Max(0, _caret.Offset - 1), pos = 0, start = -1;
+        foreach (var inl in p.Inlines)
+        {
+            int len = InlineLen(inl);
+            if (len == 0) continue;
+            if (inl is Run r && r.NavigateUri == uri) { if (start < 0) start = pos; }
+            else
+            {
+                if (start >= 0 && at < pos) break;
+                start = -1;
+            }
+            pos += len;
+        }
+        return start >= 0 ? new TextRange(new TextPointer(p, start), new TextPointer(p, pos)) : null;
     }
 
     /// <summary>The target of the link under <paramref name="point"/>, or null when there is no link there.
@@ -49,7 +72,7 @@ public partial class RichEditor
         return RunAtOffset(p, _caret.Offset > 0 ? _caret.Offset - 1 : 0)?.NavigateUri;
     }
 
-    /// <summary>Opens a dialog to set/edit the hyperlink on the selection (or caret word). The dialog
+    /// <summary>Opens a dialog to set/edit the hyperlink on the selection (or the link or word at the caret). The dialog
     /// offers OK (apply), Remove (clear), and Cancel.</summary>
     public async Task EditHyperlinkAsync()
     {
@@ -104,7 +127,7 @@ public partial class RichEditor
     {
         var u = url.Trim();
         if (u.Length == 0) return;
-        bool blank = ResolveStyleTarget().Pending;
+        bool blank = CaretLinkRange() == null && ResolveStyleTarget().Pending;
         SetHyperlink(u);          // blank: arms the link for the text typed next
         if (blank) InsertText(u); // …which is the address
     }
