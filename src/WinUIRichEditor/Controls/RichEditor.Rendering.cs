@@ -138,7 +138,7 @@ public partial class RichEditor
     // in the page margin, and the cell's content-box left inside a cell, which has no margin to sit in —
     // unclamped it would straddle the cell border.
     private void DrawParagraphContent(CanvasDrawingSession ds, Paragraph p, CanvasTextLayout layout,
-        double px, double y, double pw, double h, double leftLimit, int orderedStart)
+        double px, double y, double pw, double h, double leftLimit, int orderedStart, bool drawText = true)
     {
         // Fill and quote bar go down BEFORE the run backgrounds and the text, or they paint over them.
         if (p.Background is { } bg)
@@ -159,7 +159,7 @@ public partial class RichEditor
             DrawListMarkers(ds, p, layout, BuildPlain(p), px, y, ref orderedIndex);
         }
 
-        ds.DrawTextLayout(layout, (float)px, (float)y, EffectiveTextColor);
+        if (drawText) ds.DrawTextLayout(layout, (float)px, (float)y, EffectiveTextColor);
         DrawInlineObjects(ds, p, layout, px, y);
         DrawCompositionUnderline(ds, p, layout, px, y);
         DrawCaret(ds, p, layout, px, y);
@@ -182,8 +182,10 @@ public partial class RichEditor
     // and the loop stops past the clip, so a draw pass costs O(visible) with no per-block advance work at
     // all for off-screen content (the map froze positions at the last relayout). Hit-test rects for
     // inline objects/tables record as they draw and persist until relayout (see ClearRecordedGeometry).
-    private void DrawContentWalk(CanvasDrawingSession ds, double clipTop, double clipBottom)
+    // `page`: the bounds are one page's slice, and text that reaches past them is left for FlushPageEdgeText.
+    private void DrawContentWalk(CanvasDrawingSession ds, double clipTop, double clipBottom, bool page = false)
     {
+        _pageEdgeText.Clear();
         if (Document == null) return;
         double width = _layoutWidth;
         const double listIndent = 10;
@@ -200,7 +202,10 @@ public partial class RichEditor
                 double pWidth = Math.Max(10, width - 20 - px - paragraph.MarginRight);
                 var layout = BuildTextLayout(paragraph, pWidth);
                 // leftLimit 0: at the top level the quote bar sits 10px out in the page margin.
-                DrawParagraphContent(ds, paragraph, layout, px, y, pWidth, h, leftLimit: 0, orderedStart);
+                bool atEdge = page && ReachesPastItsLines(paragraph) is > 0 and var reach
+                    && (y - reach < clipTop || y + h + reach > clipBottom);
+                DrawParagraphContent(ds, paragraph, layout, px, y, pWidth, h, leftLimit: 0, orderedStart, drawText: !atEdge);
+                if (atEdge) _pageEdgeText.Add(d => DrawLinesOnPage(d, paragraph, layout, px, y, pWidth, clipTop, clipBottom));
             }
             else if (block is ImageBlock img)
             {
@@ -228,6 +233,48 @@ public partial class RichEditor
                 DrawTableSelectionChrome(ds, tb, startX, y, tl);
             }
         }
+    }
+
+    // The paragraphs at the edges of the page being drawn whose text reaches past its line boxes (spacing under 120 %).
+    // The page's content clip ends exactly at the box of its last line, so that line lost its bottom, what was cut showed
+    // at the top of the next page when the paragraph went on there, and a page's first line lost what rises above it.
+    // Their text is drawn after the walk instead, under the paper's clip and without the lines of the other pages.
+    private readonly List<Action<CanvasDrawingSession>> _pageEdgeText = new();
+
+    private void FlushPageEdgeText(CanvasDrawingSession ds, Rect clip, System.Numerics.Matrix3x2 docToPage)
+    {
+        if (_pageEdgeText.Count == 0) return;
+        using (ds.CreateLayer(1f, clip))
+        {
+            var saved = ds.Transform;
+            ds.Transform = docToPage * saved;
+            foreach (var draw in _pageEdgeText) draw(ds);
+            ds.Transform = saved;
+        }
+        _pageEdgeText.Clear();
+    }
+
+    // Win2D draws a layout whole, so the lines of the other pages are made transparent — in a layout of its own: the
+    // cached one is shared by every page and by the hit tests.
+    private void DrawLinesOnPage(CanvasDrawingSession ds, Paragraph p, CanvasTextLayout layout, double px, double y, double width,
+        double pageTop, double pageBottom)
+    {
+        CanvasTextLayout? own = null;
+        try
+        {
+            int start = 0;
+            double top = y;
+            foreach (var line in LineMetricsOf(layout, GetParagraphLength(p)))
+            {
+                double bottom = top + line.Height;
+                if ((bottom <= pageTop || top >= pageBottom) && line.CharacterCount > 0)
+                    (own ??= CreateLayout(p, width)).SetColor(start, line.CharacterCount, Colors.Transparent);
+                start += line.CharacterCount;
+                top = bottom;
+            }
+            ds.DrawTextLayout(own ?? layout, (float)px, (float)y, EffectiveTextColor);
+        }
+        finally { own?.Dispose(); }
     }
 
     private static readonly Color DeskColor = Color.FromArgb(255, 0xDA, 0xDA, 0xDA);
@@ -276,9 +323,12 @@ public partial class RichEditor
                 ds.Transform = System.Numerics.Matrix3x2.CreateTranslation(
                     (float)(viewContentLeft - DocContentLeft),
                     (float)(viewContentTop - breaks[i])) * saved; // map this page's doc-top to the content box
-                DrawContentWalk(ds, breaks[i] + SliceEdge, breaks[i] + sliceH - SliceEdge);
+                DrawContentWalk(ds, breaks[i] + SliceEdge, breaks[i] + sliceH - SliceEdge, page: true);
                 ds.Transform = saved;
             }
+            FlushPageEdgeText(ds, new Rect(viewContentLeft, pageTop, PaperContentWidth, PaperHeight),
+                System.Numerics.Matrix3x2.CreateTranslation(
+                    (float)(viewContentLeft - DocContentLeft), (float)(viewContentTop - breaks[i])));
             // A selected picture's or table's border lies OUTSIDE it, and one on the content box's edge lost that side
             // to the content clip. Drawn here under the PAPER's clip instead (see FlushOutsideChrome).
             // Clipped to the paper, but only down to a little past this page's slice: below it is the room a moved object

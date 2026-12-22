@@ -273,7 +273,7 @@ public class ControlHostSurfaceTests
 
     // Cut = copy + delete as one undo step, the cut text on the in-app clipboard; a viewer cuts nothing.
     [Fact]
-    public void Cut_CopiesAndDeletes_AsOneUndoStep_AndNotInAViewer() => UiThread.Run(() =>
+    public void Cut_CopiesAndDeletes_AsOneUndoStep_AndNotInAViewer() => UiThread.RunAsync(async () =>
     {
         var ed = Editor();
         var p = (Paragraph)ed.Document!.Blocks[0];
@@ -281,7 +281,7 @@ public class ControlHostSurfaceTests
         ED.GetField("_selEnd", NP)!.SetValue(ed, new TextPointer(p, 3));
         ED.GetField("_caret", NP)!.SetValue(ed, new TextPointer(p, 3));
 
-        ed.CutAsync().GetAwaiter().GetResult();
+        await ed.CutAsync(); // never blocked on: with the clipboard busy its retry comes back on this thread
         Assert.Equal("ad", ed.GetPlainText().Trim());
         var clip = (FlowDocument)ED.GetField("_internalClipboardDoc", NP)!.GetValue(ed)!;
         Assert.Equal("bc", string.Concat(clip.Blocks.OfType<Paragraph>().SelectMany(q => q.Inlines).OfType<Run>().Select(r => r.Text)));
@@ -293,7 +293,7 @@ public class ControlHostSurfaceTests
         var vp = (Paragraph)viewer.Document!.Blocks[0];
         ED.GetField("_selStart", NP)!.SetValue(viewer, new TextPointer(vp, 1));
         ED.GetField("_selEnd", NP)!.SetValue(viewer, new TextPointer(vp, 3));
-        viewer.CutAsync().GetAwaiter().GetResult();
+        await viewer.CutAsync();
         Assert.Equal("abcd", viewer.GetPlainText().Trim());
     });
 

@@ -194,12 +194,12 @@ public class SelectionEditRulesTests
     [InlineData(0, 2, 2, 2, "columns")]
     [InlineData(0, 0, 2, 2, "table")]
     [InlineData(0, 0, 1, 1, "contents")]
-    public void CuttingACellBlock_TakesWholeRowsColumnsOrTheTable(int r0, int c0, int r1, int c1, string kind) => UiThread.Run(() =>
+    public void CuttingACellBlock_TakesWholeRowsColumnsOrTheTable(int r0, int c0, int r1, int c1, string kind) => UiThread.RunAsync(async () =>
     {
         var t = Grid(3, 3);
         var ed = Editor(P("before"), t, P("after"));
         Select(ed, t.Cells[r0][c0].Para, 0, t.Cells[r1][c1].Para, 1);
-        ed.CutAsync().GetAwaiter().GetResult();
+        await ed.CutAsync(); // never blocked on: with the clipboard busy its retry comes back on this thread
         switch (kind)
         {
             case "rows":
