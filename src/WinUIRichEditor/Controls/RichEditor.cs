@@ -210,6 +210,9 @@ public partial class RichEditor : ContentControl
         _images.OnReleased += ScheduleDeviceTrim;
 
         SetupInput();
+        // An editor a host gives no document starts with an empty one, as WPF's RichTextBox: with none there is no caret, so
+        // it took no typing at all. Loaded, not assigned: it is not a change to save.
+        LoadDocument(new FlowDocument());
     }
 
     // Disposing a CanvasBitmap releases the texture, but the driver keeps the memory it staged the upload
@@ -296,7 +299,8 @@ public partial class RichEditor : ContentControl
         // theirs. A host that opened a file by assigning it left the previous file's edits undoable, so Ctrl+Z
         // brought the OLD file back into the new one, for the next save to write (upstream round 35; measured here too).
         // It is also newer than any async load still running, which used to finish later and replace it (as upstream).
-        if (!ed._applyingHistory) { ed._undo.Clear(); ed._documentLoadGeneration++; }
+        // The typing run ends with it: the next keystroke joined the old document's run and made no undo step of its own.
+        if (!ed._applyingHistory) { ed._undo.Clear(); ed._coalesceKey = null; ed._documentLoadGeneration++; }
         ed.OnDocumentAssigned();
         ed.SyncPageSetupOnDocumentChanged(); // apply the loaded doc's page setup (or adopt current into it)
         ed.RelayoutToViewport();

@@ -152,13 +152,15 @@ internal sealed class RtfParser
         public double FontSize;   // points; 0 = use the run default
         public int Color;         // index into _colors; -1 = default (black)
         public int Highlight;     // index into _colors (\highlightN); -1 = none
+        public int Shade;         // index into _colors (\chcbpatN, the fill Word writes for any other colour); -1 = none
+        public bool Hidden, Deleted; // \v (hidden text), \deleted (a tracked deletion): not part of the text
         public int Font;          // index into _fontNames (\fN); -1 = default font
         public string? LinkUrl;   // hyperlink applied to runs inside a \fldrslt group; null = none
         public Dest Dest;
         public int UnicodeSkip;   // chars to swallow after a \uN (set by \ucN)
     }
 
-    private State _st = new() { Color = -1, Highlight = -1, Font = -1, UnicodeSkip = 1 };
+    private State _st = new() { Color = -1, Highlight = -1, Shade = -1, Font = -1, UnicodeSkip = 1 };
     private readonly Stack<State> _stack = new();
 
     private readonly FlowDocument _doc = new();
@@ -402,7 +404,13 @@ internal sealed class RtfParser
             case "fs": FlushRun(); _st.FontSize = (p ?? 24) / 2.0; break;
             case "cf": FlushRun(); _st.Color = p ?? -1; break;
             case "highlight": FlushRun(); _st.Highlight = p ?? -1; break;
-            case "plain": FlushRun(); _st.Bold = _st.Italic = _st.Underline = _st.Strike = false; _st.FontSize = 0; _st.Color = -1; _st.Highlight = -1; _st.Font = -1; break;
+            case "chcbpat": FlushRun(); _st.Shade = p ?? -1; break;
+            // Text Word does not show: it came in as body text, pastes included.
+            case "v": FlushRun(); _st.Hidden = p != 0; break;
+            case "deleted": FlushRun(); _st.Deleted = p != 0; break;
+            // Index and contents entries: marks in the text whose own text is for the index.
+            case "xe": case "tc": case "tcn": FlushRun(); _st.Dest = Dest.Skip; break;
+            case "plain": FlushRun(); _st.Bold = _st.Italic = _st.Underline = _st.Strike = false; _st.FontSize = 0; _st.Color = -1; _st.Highlight = -1; _st.Shade = -1; _st.Hidden = _st.Deleted = false; _st.Font = -1; break;
 
             // \fN: inside \fonttbl it BEGINS a font definition; in body text it selects that font for
             // the following run. Pending bytes flush first so they decode with the PREVIOUS font's charset.
@@ -704,7 +712,8 @@ internal sealed class RtfParser
                 break;
             case "nonshppict": _st.Dest = Dest.Skip; break;
             case "pict":
-                if (_st.Dest == Dest.Normal)
+                if (_st.Hidden || _st.Deleted) _st.Dest = Dest.Skip;
+                else if (_st.Dest == Dest.Normal)
                 {
                     FlushRun();
                     _st.Dest = Dest.Pict;
@@ -1007,6 +1016,7 @@ internal sealed class RtfParser
     {
         FlushBytes();
         if (_run.Length == 0) return;
+        if (_st.Hidden || _st.Deleted) { _run.Clear(); return; }
         // Page chrome banks its text instead of discarding it. This is the ONE place that has to know,
         // because FlushRun is called from everywhere — every group close, every font/bold change — and a
         // header whose text was already collected would otherwise be thrown away by the first of those.
@@ -1043,9 +1053,10 @@ internal sealed class RtfParser
             var col = _colors[_st.Color];
             if (col.A != 0) r.Foreground = col;
         }
-        if (_st.Highlight >= 0 && _st.Highlight < _colors.Count)
+        int fill = _st.Highlight > 0 ? _st.Highlight : _st.Shade; // Word draws the highlight over the shading
+        if (fill >= 0 && fill < _colors.Count)
         {
-            var bg = _colors[_st.Highlight];
+            var bg = _colors[fill];
             if (bg.A != 0) r.Background = bg;
         }
         return r;
@@ -2295,6 +2306,13 @@ internal sealed class RtfWriter
     private int ColorIndex(Color? c, bool blackIsDefault = true)
     {
         if (c is not { } col) return 0;
+        // RTF colours have no alpha: a translucent one goes as it looks on white. (Dropped, a faint grey was a black fill.)
+        if (col.A == 0 && !blackIsDefault) return 0; // a clear fill is none
+        if (col.A is > 0 and < 255)
+        {
+            byte OnWhite(byte v) => (byte)Math.Round(255 + (v - 255) * (col.A / 255.0));
+            col = Color.FromArgb(255, OnWhite(col.R), OnWhite(col.G), OnWhite(col.B));
+        }
         // Black is the default text colour ??no \cf needed (matches the model default where a null
         // foreground also renders black). Highlights pass blackIsDefault: false — index 0 means
         // "no highlight" there, so a black highlight must get a real colour-table entry.

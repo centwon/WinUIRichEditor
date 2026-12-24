@@ -834,6 +834,7 @@ public partial class RichEditorToolbar : UserControl
     }
 
     private string? _spacingShown; // what Sync last put in the box
+    private int _spacingDocument;  // the document it was read from (RichEditor.DocumentLoadGeneration)
 
     private void ShowSpacing(int pct)
     {
@@ -917,9 +918,12 @@ public partial class RichEditorToolbar : UserControl
             if (_align != null) SelectByTag(_align, f.Align);
 
             // Spacing box shows the caret paragraph's current % (unset = the HWP default 160%). Don't
-            // overwrite while the user is editing the field.
-            if (_spacingBox != null && _spacingBox.FocusState == FocusState.Unfocused)
+            // overwrite while the user is editing the field - unless the document changed under it: a value typed for the old
+            // one was applied to the new one when the box lost the focus.
+            int document = rt.DocumentLoadGeneration;
+            if (_spacingBox != null && (_spacingBox.FocusState == FocusState.Unfocused || document != _spacingDocument))
             {
+                _spacingDocument = document;
                 ShowSpacing(RichEditor.ShownSpacingPercent(f.LineSpacing));
             }
 

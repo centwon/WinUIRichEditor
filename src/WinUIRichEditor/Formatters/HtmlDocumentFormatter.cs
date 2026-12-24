@@ -1034,7 +1034,9 @@ public static class HtmlDocumentFormatter
                 // the copied page chose. Local file images are about this machine; a network share is never read,
                 // whatever the flags say (upstream round 34; measured here: a 21 s connect attempt).
                 if (uri.IsUnc) return (null, 0, 0, null);
-                var path = uri.LocalPath;
+                // Only a path on one of this machine's drives, before anything touches it (IsTempPath does too).
+                var path = System.IO.Path.GetFullPath(uri.LocalPath);
+                if (path.Length < 3 || !char.IsAsciiLetter(path[0]) || path[1] != ':' || path[2] != '\\') return (null, 0, 0, null);
                 // Even when local files are blocked (the paste default), allow paths under %TEMP% — when the
                 // caller takes the paste exemption: Word/HWP CF_HTML reference the pictures the COPY itself
                 // just wrote there, and refusing them silently drops every image pasted from those apps.

@@ -42,13 +42,28 @@ public partial class RichEditor
         return nat;
     }
 
-    // "Original size": resets a block image to its natural pixel size (capped to the content width).
+    // A block picture's size, scaled down to the content width - and in page view to the page's height, in the container of
+    // `at`: a picture never splits, so the part past the page was cut off, on the screen and on paper.
+    private (double w, double h) FitBlockPicture(double w, double h, Block at)
+    {
+        double maxW = Math.Max(50, _layoutWidth - 40), maxH = double.PositiveInfinity;
+        if (IsPaged)
+        {
+            maxH = PaperContentHeight;
+            for (object? up = at.Parent; up is not (null or FlowDocument);
+                 up = up switch { TableCell tc => tc.Parent, Block b => b.Parent, Inline i => i.Parent, _ => null })
+                if (up is TableCell) maxH -= 2 * CellPad;
+            maxH = Math.Max(50, maxH);
+        }
+        double scale = Math.Min(1, Math.Min(w > maxW ? maxW / w : 1, h > maxH ? maxH / h : 1)); // NaN > x is false
+        return scale < 1 ? (w * scale, h * scale) : (w, h);
+    }
+
+    // "Original size": resets a block image to its natural pixel size (capped to the content width and the page).
     private void ResetBlockImageNatural(ImageBlock img)
     {
         if (NaturalImageSize(img.RawBytes) is not { } nat) return;
-        double w = nat.w, h = nat.h;
-        double maxW = Math.Max(50, _layoutWidth - 40);
-        if (w > maxW) { h *= maxW / w; w = maxW; }
+        var (w, h) = FitBlockPicture(nat.w, nat.h, img);
         if (img.Width == w && img.Height == h) return; // already: no undo step that undoes nothing
         PushUndo(null);
         img.Width = w; img.Height = h;
@@ -286,11 +301,12 @@ public partial class RichEditor
     }
 
     /// <summary>Inserts an image (from its encoded bytes) as a block at the caret. The natural pixel size
-    /// is read from the header and scaled to fit the content width; the GPU decode is deferred to render.</summary>
+    /// is read from the header and scaled to fit the content width (and the page's height in page view); the GPU decode
+    /// is deferred to render.</summary>
     public void InsertImageBlock(byte[] bytes, string? mimeType = null) => InsertImageBlock(bytes, mimeType, 0, 0);
 
     // Core insert with an optional display size (used by paste to restore a copied image's size; 0 = the
-    // image's natural header size). The width is capped to the content width either way. Paste passes
+    // image's natural header size). It is fitted either way (FitBlockPicture). Paste passes
     // pushUndo: false because it snapshots BEFORE deleting the replaced selection (one undo step).
     internal void InsertImageBlock(byte[] bytes, string? mimeType, double displayW, double displayH, bool pushUndo = true)
     {
@@ -305,8 +321,7 @@ public partial class RichEditor
         var (nw, nh) = ImageInfo.GetPixelSize(bytes);
         double w = displayW > 0 ? displayW : (nw > 0 ? nw : 200);
         double h = displayH > 0 ? displayH : (nh > 0 ? nh : 200);
-        double maxW = Math.Max(50, _layoutWidth - 40);
-        if (w > maxW) { h *= maxW / w; w = maxW; }
+        (w, h) = FitBlockPicture(w, h, _caret.Paragraph!);
 
         var img = new ImageBlock { Width = w, Height = h };
         img.SetImageData(bytes, mimeType ?? ImageMime.Detect(bytes));
@@ -410,9 +425,7 @@ public partial class RichEditor
         if (idx < 0) return;
 
         PushUndo(null);
-        double w = src.Width, h = src.Height;
-        double maxW = Math.Max(50, _layoutWidth - 40);
-        if (w > maxW) { h *= maxW / w; w = maxW; }
+        var (w, h) = FitBlockPicture(src.Width, src.Height, host);
         var blk = new ImageBlock { Width = w, Height = h, AltText = src.AltText }; // see ConvertImageBlockToInline
         blk.SetImageData(bytes, src.MimeType ?? ImageMime.Detect(bytes));
 

@@ -48,7 +48,7 @@ public class LayoutCacheBackportTests
     public void TogglingAList_ChangesTheMeasuredHeight_ToWhatAFreshEditorMeasures()
     {
         static FlowDocument Doc(int words, ListKind list = ListKind.None)
-            => new() { Blocks = { new Paragraph { ListType = list, Inlines = { new Run { Text = string.Concat(Enumerable.Repeat("word ", words)) } } } } };
+            => new() { Blocks = { new Paragraph { ListType = list, Inlines = { new Run { Text = string.Concat(Enumerable.Range(0, words).Select(i => new string('n', 1 + i * 5 % 11) + " ")) } } } } };
         static double Height(RichEditor ed)
         {
             T.GetMethod("RelayoutToViewport", NP)!.Invoke(ed, null);
@@ -57,6 +57,8 @@ public class LayoutCacheBackportTests
 
         // Continuous view wraps to the viewport, which differs by machine (1,264 here, narrower on CI): whether a
         // gutter adds a line at a given length is a coincidence of that width. So first find a length where it does.
+        // The words differ in length: with one word repeated, every line leaves the same space at its end, and at some
+        // widths (1,424) the gutter fits in it, so no length ever adds a line.
         var ed = UiThread.Run(() => new RichEditor { PageSize = RichEditorPageSize.Continuous });
         UiThread.Host(ed);
         var fresh = UiThread.Run(() => new RichEditor { PageSize = RichEditorPageSize.Continuous });
