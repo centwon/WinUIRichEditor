@@ -163,7 +163,10 @@ public partial class RichEditor
         else if (selMatches)
         {
             PushUndo(null);
-            ReplaceSelectionText(normalized);
+            ReplaceLocalText(ms.Paragraph!, ms.Offset, query.Length, normalized);
+            UpdateParents(Document);
+            _caret = new TextPointer(ms.Paragraph, ms.Offset + normalized.Length);
+            CollapseSelectionToCaret();
             // The replacement changes the paragraph's height; when it lives in a cell the enclosing
             // tables' cached row heights must go too (RelayoutToViewport doesn't clear them).
             InvalidateCaretTableMeasure();
@@ -179,7 +182,7 @@ public partial class RichEditor
         if (!AllowFindReplace || IsReadOnly || Document == null || string.IsNullOrEmpty(query)) return 0;
         var paras = AllParagraphs();
         var cmp = matchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-        // The model's line break is '\n', as typing normalizes (see ReplaceSelectionText).
+        // The model's line break is '\n', as typing normalizes: a host's "\r\n" left a raw '\r' in the run.
         string normalized = NormalizeLineBreaks(replacement ?? string.Empty);
         // Nothing to replace, or every occurrence already reads as the replacement: no undo step and no "modified" flag
         // (both came from the checkpoint below). They are counted all the same, as Word does.
@@ -213,8 +216,7 @@ public partial class RichEditor
                 int at = idx + delta;
                 if (!AlreadyReads(plain, idx, query, normalized))
                 {
-                    DeleteLocalText(p, at, query.Length);
-                    if (normalized.Length > 0) TryInsertTextCore(p, normalized, at);
+                    ReplaceLocalText(p, at, query.Length, normalized);
                 }
                 delta += normalized.Length - query.Length;
                 lastPara = p;
@@ -242,8 +244,8 @@ public partial class RichEditor
         return count;
     }
 
-    // Whether the occurrence of `query` at `idx` already is the replacement. Replacing it would only delete its letters and
-    // type them again, in the format of the text before them.
+    // Whether the occurrence of `query` at `idx` already is the replacement. Replacing it would only put its letters back,
+    // all in the format of the first.
     private static bool AlreadyReads(string text, int idx, string query, string replacement)
         => replacement.Length == query.Length && string.CompareOrdinal(text, idx, replacement, 0, replacement.Length) == 0;
 
@@ -331,20 +333,6 @@ public partial class RichEditor
         SyncIme();
         ScrollCaretIntoView();
         InvalidateCanvas();
-    }
-
-    private void ReplaceSelectionText(string replacement)
-    {
-        DeleteSelectionCore();
-        // The model's line break is '\n', as typing normalizes: a host's "\r\n" left a raw '\r' in the run.
-        // (Upstream second review, 2026-11-01.)
-        if (replacement != null) replacement = NormalizeLineBreaks(replacement);
-        if (!string.IsNullOrEmpty(replacement) && _caret.Paragraph != null)
-        {
-            TryInsertTextCore(_caret.Paragraph, replacement, _caret.Offset);
-            _caret = new TextPointer(_caret.Paragraph, _caret.Offset + replacement.Length);
-        }
-        CollapseSelectionToCaret();
     }
 
     // Scrolls the host so the caret is within the viewport — vertically always, horizontally when the

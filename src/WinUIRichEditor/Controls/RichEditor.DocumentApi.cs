@@ -53,6 +53,7 @@ public partial class RichEditor
     // Bumped by every load and by assigning Document (OnDocumentChanged): an async load that finishes after a newer
     // one leaves the newer document alone.
     private int _documentLoadGeneration;
+    internal int DocumentLoadGeneration => _documentLoadGeneration;
 
     /// <summary>Serializes the document to RTF (Rich Text Format) — readable by Word, WordPad, LibreOffice,
     /// and HWP.</summary>

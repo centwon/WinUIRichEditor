@@ -89,6 +89,7 @@ public partial class RichEditor
         if (readOnly)
         {
             _undo.Clear();
+            _coalesceKey = null; // or typing after it is editable again joins the cleared run, with no undo step
             CancelAllInteractiveModes(); // see there
         }
         // RestartBlink handles both directions: it starts the timer only when editable, and in read-only

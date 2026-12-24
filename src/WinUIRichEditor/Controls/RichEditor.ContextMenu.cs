@@ -746,10 +746,21 @@ public partial class RichEditor
         AfterEdit();
     }
 
-    // The anchor cell of `tb` under a document point, or (-1, -1).
+    // The anchor cell of `tb` under a document point, or (-1, -1). A point in a table nested in one of its cells is in that
+    // cell: taken as outside, "delete row" removed the selected block's top row instead of the one pointed at.
     private (int r, int c) PointerCell(Point docPt, TableBlock tb)
-        => GetPositionFromPoint(docPt) is { Paragraph: { } p } && FindCell(p) is { } loc && ReferenceEquals(loc.tb, tb)
-            ? tb.AnchorOf(loc.r, loc.c) : (-1, -1);
+    {
+        object? at = GetPositionFromPoint(docPt)?.Paragraph;
+        while (at != null)
+        {
+            if (at is TableCell cell && ReferenceEquals(cell.Parent, tb))
+                for (int r = 0; r < tb.Rows; r++)
+                    for (int c = 0; c < tb.Columns; c++)
+                        if (ReferenceEquals(tb.Cells[r][c], cell)) return tb.AnchorOf(r, c);
+            at = at switch { Block b => b.Parent, TableCell tc => tc.Parent, Inline inl => inl.Parent, _ => null };
+        }
+        return (-1, -1);
+    }
 
     // The "Table" submenu of the text menu, when editing inside a cell: the table menu's own items.
     internal MenuFlyoutSubItem BuildTableSubmenu(TableBlock tb, int r, int c)

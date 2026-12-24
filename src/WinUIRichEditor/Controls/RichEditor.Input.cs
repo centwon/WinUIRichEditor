@@ -1295,6 +1295,28 @@ public partial class RichEditor
         }
     }
 
+    // Replaces `length` characters at `index`, in the format of the first of them, as Word does. (Deleted first, the new
+    // text took the format of the text before it, and the match's bold or link was gone.) A picture first has no format to
+    // give: then as typed text.
+    private void ReplaceLocalText(Paragraph p, int index, int length, string replacement)
+    {
+        int start = 0;
+        foreach (var inl in replacement.Length > 0 ? p.Inlines.ToList() : [])
+        {
+            int end = start + InlineLen(inl);
+            if (index < end)
+            {
+                if (inl is not Run r) break;
+                r.Text = (r.Text ?? "").Insert(index - start, replacement);
+                DeleteLocalText(p, index + replacement.Length, length);
+                return;
+            }
+            start = end;
+        }
+        DeleteLocalText(p, index, length);
+        if (replacement.Length > 0) TryInsertTextCore(p, replacement, index);
+    }
+
     // Deletes [index, index+length) from a paragraph, spanning runs; collapses to text via TextRange.
     private void DeleteLocalText(Paragraph p, int index, int length)
     {
@@ -1975,15 +1997,22 @@ public partial class RichEditor
         return HitOffset(layout, p, _desiredCaretX - px, yTop + lines[line].Height / 2);
     }
 
-    // Moves the caret to the visual line above/below within the SAME top-level paragraph, keeping the
+    // The document x where the text of the cell paragraph holding `at` starts, whatever its table is nested in: where the
+    // caret is drawn, less where it stands in its own layout.
+    private double? CellTextLeft(TextPointer at)
+    {
+        if (at.Paragraph is not { } p || FindCell(p) == null || CaretToDocPoint(at) is not { } cp) return null;
+        return cp.X - CaretInLayout(BuildTextLayout(p, ParagraphWrapWidth(p)), p, at.Offset, at.AtLineEnd).Item1;
+    }
+
+    // Moves the caret to the visual line above/below within the SAME paragraph (top-level or a cell's), keeping the
     // desired x. Returns false when the caret is already on the paragraph's top/bottom line (or it's a
-    // single line / a cell paragraph) so the caller crosses to the adjacent paragraph.
+    // single line) so the caller crosses to the adjacent paragraph.
     private bool TryMoveCaretByLine(bool down)
     {
-        if (_caret.Paragraph is not { } p || Document == null || Document.Blocks.IndexOf(p) < 0) return false;
-        double px = ParaLeft(p);
-        double pWidth = Math.Max(10, _layoutWidth - 20 - px - p.MarginRight);
-        var layout = BuildTextLayout(p, pWidth);
+        if (_caret.Paragraph is not { } p || Document == null) return false;
+        if ((p.Parent is FlowDocument ? ParaLeft(p) : CellTextLeft(_caret)) is not { } px) return false;
+        var layout = BuildTextLayout(p, ParagraphWrapWidth(p));
         var lines = LineMetricsOf(layout, GetParagraphLength(p));
         if (lines.Length <= 1) return false;
 
@@ -2017,42 +2046,26 @@ public partial class RichEditor
     {
         var (tb, r, c) = loc;
 
-        // (a) Move within the same cell (multi-line paragraph or several block paragraphs in the cell).
-        if (CaretToDocPoint(cur) is { } cp)
+        // (a) Within the same cell: the paragraph's own next line, then the next block that takes a caret. By the lines and
+        // the block list, not by a point: a probe just past the line landed on a picture or a divider, where the hit falls
+        // back to the cell's LAST paragraph - so Up from below a picture left the cell, past the paragraph above it, and
+        // Down skipped to the cell's end.
+        if (TryMoveCaretByLine(down)) { ApplyArrowSelection(shift); return true; }
+        if (cur.Paragraph is { } from && BlockContainerOf(from) is { } siblings && CellTextLeft(cur) is { } textLeft)
         {
-            double ty = down ? cp.LineBottom + 2 : cp.LineTop - 2;
-            _suppressInlineTableHit = false;
-            TextPointer? inner;
-            try { inner = GetPositionFromPoint(new Point(_desiredCaretX, ty)); }
-            finally { _suppressInlineTableHit = false; }
-            // When the caret's very next sibling block inside this cell is a TABLE, the only legitimate
-            // in-cell step is another visual line of the SAME paragraph — every other paragraph in the
-            // cell lies on the far side of that table. Without this guard a probe that misses the table
-            // (its column band doesn't cover _desiredCaretX, e.g. an X inherited from a paragraph
-            // outside the table) falls back to the cell's LAST paragraph, which FindCell reports as this
-            // same cell — so step (a) accepted it and the caret skipped the nested table entirely.
-            bool siblingTable = cur.Paragraph is { } sp0 && AdjacentSiblingBlock(sp0, down) is TableBlock;
-            if (inner?.Paragraph != null && FindCell(inner.Paragraph) is { } il
-                && ReferenceEquals(il.tb, tb) && il.r == r && il.c == c
-                && (!siblingTable || ReferenceEquals(inner.Paragraph, cur.Paragraph))
-                && !(ReferenceEquals(inner.Paragraph, cur.Paragraph) && inner.Offset == cur.Offset)
-                // Must actually move in the pressed direction. Without this, pressing ↑ from the cell's
-                // top line snaps (via the block-list nearest fallback) to the cell's LAST line, trapping
-                // the caret instead of letting steps (b)/(c) exit the cell.
-                && CaretToDocPoint(inner) is { } ip && (down ? ip.Y > cp.Y + 1 : ip.Y < cp.Y - 1))
+            double paraLeft = CellParaLeft(from);
+            var cellRect = new Rect(textLeft - paraLeft - CellPad, 0, ParagraphWrapWidth(from) + paraLeft + 2 * CellPad, 0);
+            for (int i = siblings.IndexOf(from) + (down ? 1 : -1); i >= 0 && i < siblings.Count; i += down ? 1 : -1)
             {
-                _caret = inner; ApplyArrowSelection(shift); return true;
+                var next = siblings[i] switch
+                {
+                    Paragraph q => new TextPointer(q, OffsetAtDesiredXInCell(q, cellRect, firstLine: down)),
+                    TableBlock nested => EnterAdjacentTable(nested, down),
+                    _ => null, // a picture or a divider holds no caret
+                };
+                if (next?.Paragraph == null) continue;
+                _caret = next; ApplyArrowSelection(shift); return true;
             }
-        }
-
-        // (a2) A sibling block inside the SAME cell is a NESTED table. Step (a) can't reach it: it
-        // requires the hit to stay in cell (r,c), but a paragraph inside the nested table reports the
-        // NESTED table's cell, so the guard rejects it — and step (b) below then jumps to the outer
-        // table's adjacent row, skipping the nested table entirely (both directions).
-        if (cur.Paragraph is { } curPara && AdjacentSiblingBlock(curPara, down) is TableBlock nestedTable
-            && EnterAdjacentTable(nestedTable, down) is { Paragraph: not null } intoNested)
-        {
-            _caret = intoNested; ApplyArrowSelection(shift); return true;
         }
 
         var trect = TableDocRect(tb);
