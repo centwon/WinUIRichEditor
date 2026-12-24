@@ -110,6 +110,8 @@ Get-Process -Name "WinUIRichEditor.Demo" -ErrorAction SilentlyContinue | Stop-Pr
 Start-Sleep -Milliseconds 400
 
 $proc = Start-Process -FilePath $Exe -ArgumentList "--page=$Page", "--faultlog=$Log", "--pageprobe=$pageProbe" -PassThru
+# A cold first start takes ten seconds or so; the four after that are for the page to settle.
+for ($i = 0; $i -lt 60 -and $proc.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 500; $proc.Refresh() }
 Start-Sleep -Seconds 4
 $proc.Refresh()
 $h = $proc.MainWindowHandle
@@ -181,6 +183,9 @@ Start-Sleep -Milliseconds 500
 #    (This overwrites the system clipboard — the same caveat the clipboard test suite carries.)
 "phase 5: read the document back"
 [Sweep]::Chord($VK_CONTROL, 0x41); Beat        # Ctrl+A
+# Emptied first: a copy that comes late would otherwise read back the PREVIOUS run's document, which
+# makes two builds look the same, or different, when nothing was compared.
+Set-Clipboard -Value $null
 [Sweep]::Chord($VK_CONTROL, 0x43)              # Ctrl+C
 $docPath = "$Log.doc.txt"
 $doc = ""

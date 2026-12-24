@@ -439,7 +439,7 @@ public class Upstream115To119FormatTests
     [Fact]
     public void Rtf_ParInSkippedGroup_AndHeaderListWords_DoNotTouchTheBody()
     {
-        var doc = RtfDocumentFormatter.Parse(@"{\rtf1\ansi Hello{\*\footnote note\par line2\par} World\par}");
+        var doc = RtfDocumentFormatter.Parse(@"{\rtf1\ansi Hello{\*\somedest note\par line2\par} World\par}");
         Assert.Equal("Hello World", Text(Assert.IsType<Paragraph>(Assert.Single(doc.Blocks))));
 
         var doc2 = RtfDocumentFormatter.Parse(@"{\rtf1\ansi{\header\pard{\*\pn\pnlvlblt}Header\par}\pard Body\par}");

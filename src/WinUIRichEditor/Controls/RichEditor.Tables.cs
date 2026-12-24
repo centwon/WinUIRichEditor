@@ -730,37 +730,67 @@ public partial class RichEditor
         return true;
     }
 
-    private bool TableDeleteRow(TableBlock tb, int at)
+    private bool TableDeleteRow(TableBlock tb, int at) => TableDeleteRows(tb, at, at);
+
+    // Rows r0..r1 in one undo step. Every row of several takes the table with it, as cutting them does (CutAsync).
+    private bool TableDeleteRows(TableBlock tb, int r0, int r1)
     {
-        if (Document == null || tb.Rows <= 1 || at < 0) return false;
+        if (Document == null || tb.Rows <= 1 || r0 < 0) return false;
+        if (r0 == 0 && r1 >= tb.Rows - 1) { DeleteTableAction(tb)(); return true; } // its own undo checkpoint
         PushUndo(null);
-        tb.DeleteRow(at);
+        for (int r = r1; r >= r0; r--) tb.DeleteRow(r);
         UpdateParents(Document);
-        int nr = Math.Clamp(at, 0, tb.Rows - 1);
+        int nr = Math.Clamp(r0, 0, tb.Rows - 1);
         SetCaretToCell(CellCaretTarget(tb, nr, 0));
         AfterStructuralEdit(tb);
         return true;
+    }
+
+    private static double TableWidth(TableBlock tb)
+    {
+        double w = 0;
+        for (int c = 0; c < tb.Columns; c++) w += c < tb.ColumnWidths.Count ? tb.ColumnWidths[c] : 100;
+        return w;
+    }
+
+    // A column added to a table that fills the text or its cell went past the edge, off the paper in a print (1.5.0): the
+    // columns narrow in proportion to fit. A table that was wider already keeps the width it had.
+    private void FitColumns(TableBlock tb, double before)
+    {
+        double room = EnclosingContentWidth(tb)
+            ?? (_layoutWidth <= 60 ? double.PositiveInfinity // not laid out yet
+                : tb.Parent is InlineTable { Parent: Paragraph host } ? ParagraphWrapWidth(host)
+                : _layoutWidth - 20 - tb.Indent);
+        double now = TableWidth(tb), limit = Math.Max(room, before);
+        if (now <= limit) return;
+        EnsureColumnWidths(tb);
+        for (int c = 0; c < tb.Columns; c++) tb.ColumnWidths[c] *= limit / now;
     }
 
     private bool TableInsertColumn(TableBlock tb, int at)
     {
         if (Document == null || at < 0) return false;
         PushUndo(null);
+        double before = TableWidth(tb);
         tb.InsertColumn(at);
         UpdateParents(Document);
+        FitColumns(tb, before);
         int ac = Math.Clamp(at, 0, tb.Columns - 1);
         SetCaretToCell(CellCaretTarget(tb, 0, ac));
         AfterStructuralEdit(tb);
         return true;
     }
 
-    private bool TableDeleteColumn(TableBlock tb, int at)
+    private bool TableDeleteColumn(TableBlock tb, int at) => TableDeleteColumns(tb, at, at);
+
+    private bool TableDeleteColumns(TableBlock tb, int c0, int c1) // see TableDeleteRows
     {
-        if (Document == null || tb.Columns <= 1 || at < 0) return false;
+        if (Document == null || tb.Columns <= 1 || c0 < 0) return false;
+        if (c0 == 0 && c1 >= tb.Columns - 1) { DeleteTableAction(tb)(); return true; }
         PushUndo(null);
-        tb.DeleteColumn(at);
+        for (int c = c1; c >= c0; c--) tb.DeleteColumn(c);
         UpdateParents(Document);
-        int nc = Math.Clamp(at, 0, tb.Columns - 1);
+        int nc = Math.Clamp(c0, 0, tb.Columns - 1);
         SetCaretToCell(CellCaretTarget(tb, 0, nc));
         AfterStructuralEdit(tb);
         return true;

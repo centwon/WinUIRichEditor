@@ -140,7 +140,7 @@ editor.NotifyDocumentChanged();
 
 // 겉모양
 editor.DefaultForeground = new SolidColorBrush(Microsoft.UI.Colors.WhiteSmoke); // 제 색이 없는 글자(어두운 테마)
-editor.FontFamilyChoices = new[] { "Segoe UI", "Arial", "맑은 고딕" };            // 오른쪽 클릭 글꼴 메뉴
+editor.FontFamilyChoices = new[] { "Segoe UI", "Arial", "맑은 고딕" };            // 툴바의 글꼴 목록
 ```
 
 툴바만 필요하고 뷰의 나머지는 필요 없다면, 따로 쓰는 `RichEditorToolbar`의 `Target`을 내 `RichEditor`로 지정하면
@@ -204,7 +204,7 @@ editor.FontFamilyChoices = new[] { "Segoe UI", "Arial", "맑은 고딕" };      
 |---|---|---|---|
 | JSON / `.flow` | ✓ | ✓ | 손실 없음. `.flow`는 JSON과 그림을 묶은 zip. [사양서](docs/DOCUMENT_FORMAT.md) |
 | HTML | ✓ | ✓ | 인라인 표까지 손실 없이 왕복. 리치 클립보드 형식이기도 함 |
-| RTF | ✓ | ✓ | Word·한글용. 빈틈: 인라인 표는 블록 표로 가고, 그림 대체 텍스트는 RTF에 담을 곳이 없고, 중첩 표를 다시 읽으면 열 너비가 기본값 |
+| RTF | ✓ | ✓ | Word·한글용. 빈틈: 인라인 표는 블록 표로 가고, 그림 대체 텍스트·행 높이·여백·인용·제목 수준은 쓰지 않음(제목의 모양은 남음). 각주는 문서 끝의 글로 읽음 |
 | PDF | | ✓ | 추린 글꼴을 쓰는 벡터 글자 |
 | 일반 텍스트 | ✓ | ✓ | 클립보드 |
 
