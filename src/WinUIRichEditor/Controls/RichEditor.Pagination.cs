@@ -137,12 +137,19 @@ public partial class RichEditor
     private readonly Documents.PageSetup _hostPageSetup = new(); // starts equal to the DP defaults
     private int _documentPageSetupEdit;
 
-    // Runs a page-setup change that edits the OPEN DOCUMENT (the toolbar's pickers), not the host defaults.
+    // Runs a page-setup change that edits the OPEN DOCUMENT (the toolbar's pickers), not the host defaults. It is saved
+    // with the document, so it counts as a change to it (1.5.0); a page property the host sets does not, nor does a
+    // viewer's, which has nothing to save.
     internal void EditDocumentPageSetup(System.Action change)
     {
+        var before = (PageSize, PageOrientation, ShowPageBoundaries, PageMargin);
         _documentPageSetupEdit++;
         try { change(); }
         finally { _documentPageSetupEdit--; }
+        if (Document == null || IsReadOnly || before == (PageSize, PageOrientation, ShowPageBoundaries, PageMargin)) return;
+        EditStamp++;
+        SetModified(true);
+        ReportModified();
     }
 
     private void RecordHostPageSetup(DependencyProperty changed)

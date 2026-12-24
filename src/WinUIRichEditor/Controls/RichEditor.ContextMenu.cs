@@ -770,6 +770,16 @@ public partial class RichEditor
         return sub;
     }
 
+    // What Delete Row and Delete Column take: every row or column of the cell block the menu is on, else the one at (r, c)
+    // (1.5.0). The public DeleteRow() and DeleteColumn() are still the caret's one.
+    private (int r0, int r1, int c0, int c1) DeleteRange(TableBlock tb, int r, int c)
+    {
+        var range = SelectedCellRange(tb);
+        var (r0, r1) = range is { } rr && r >= rr.r0 && r <= rr.r1 ? (rr.r0, rr.r1) : (r, r);
+        var (c0, c1) = range is { } cr && c >= cr.c0 && c <= cr.c1 ? (cr.c0, cr.c1) : (c, c);
+        return (r0, r1, c0, c1);
+    }
+
     // The table's own items, shared by the table menu and the text menu's "Table" submenu, in AvaloniaRichEditor's
     // order: rows | columns | merge | 셀 세로 정렬 · 셀 배경 · 여백 · 글자처럼 취급 | 표 삭제 (셀 선택 stands before them,
     // placed by each menu — SelectCellItem). An item that does not apply is greyed, not dropped (user decision,
@@ -777,17 +787,18 @@ public partial class RichEditor
     private void AddTableStructureItems(IList<MenuFlyoutItemBase> items, TableBlock tb, int r, int c, Action deleteTable)
     {
         bool onCell = r >= 0 && c >= 0;
+        var (r0, r1, c0, c1) = DeleteRange(tb, r, c);
         void Add(string text, Action act, bool enabled = true, RichEditorIcon? icon = null) => items.Add(Mi(text, act, enabled, icon));
 
         // ── Rows ──
         Add(Loc("InsertRowAbove"), () => TableInsertRow(tb, r), r >= 0, RichEditorIcon.InsertRowAbove);
         Add(Loc("InsertRowBelow"), () => TableInsertRow(tb, RowBelowIndex(tb, r, c)), r >= 0, RichEditorIcon.InsertRowBelow);
-        Add(Loc("DeleteRow"), () => TableDeleteRow(tb, r), r >= 0 && tb.Rows > 1, RichEditorIcon.DeleteRow);
+        Add(Loc("DeleteRow"), () => TableDeleteRows(tb, r0, r1), r >= 0 && tb.Rows > 1, RichEditorIcon.DeleteRow);
         items.Add(Sep());
         // ── Columns ──
         Add(Loc("InsertColumnLeft"), () => TableInsertColumn(tb, c), c >= 0, RichEditorIcon.InsertColumnLeft);
         Add(Loc("InsertColumnRight"), () => TableInsertColumn(tb, ColumnRightIndex(tb, r, c)), c >= 0, RichEditorIcon.InsertColumnRight);
-        Add(Loc("DeleteColumn"), () => TableDeleteColumn(tb, c), c >= 0 && tb.Columns > 1, RichEditorIcon.DeleteColumn);
+        Add(Loc("DeleteColumn"), () => TableDeleteColumns(tb, c0, c1), c >= 0 && tb.Columns > 1, RichEditorIcon.DeleteColumn);
         items.Add(Sep());
         // ── Merge / split ──
         bool canMerge = SelectedCellRange(tb) is { } rg && IsCleanRect(tb, rg.r0, rg.c0, rg.r1, rg.c1);

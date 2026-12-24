@@ -22,7 +22,7 @@
   <!-- NuGet 패키지 메타데이터. 버전은 태그(release)로 덮어쓸 수 있게 CI에서 -p:Version 전달 가능. -->
   <PropertyGroup Label="Packaging">
     <PackageId>WinUIRichEditor</PackageId>
-    <Version>1.4.1</Version>
+    <Version>1.5.0</Version>
     <Authors>centwon</Authors>
     <Company>centwon</Company>
     <Product>WinUIRichEditor</Product>
@@ -36,7 +36,7 @@
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageTags>winui;winui3;win2d;richtextbox;richtext;rich-text-editor;editor;wysiwyg;flowdocument;rtf;directwrite</PackageTags>
-    <PackageReleaseNotes>Fixes only, no API change (the same release as upstream AvaloniaRichEditor 1.4.1): the caret on an empty paragraph sits where the first character will go instead of jumping up when typing starts (issue #92); emptying a paragraph keeps its format, so an IME composition or the next character typed there stays bold and sized; a table, picture or divider inserted just after turning a list on with an inline table or picture selected is no longer lost. Full notes: https://github.com/centwon/WinUIRichEditor/blob/main/CHANGELOG.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Host API: SelectAll, DeleteSelection, the HyperlinkClicked event and Run.Tag. Many fixes from several full audits: undo that could lose text, network addresses in imported HTML pictures, HTML and RTF round trips, tables, the page view, and speed in large documents. Behaviour changes to check: a new RichEditor starts with an empty document (Document was null); a paper picked in the toolbar marks the document modified; footnotes in RTF are gathered at the end. Full notes: https://github.com/centwon/WinUIRichEditor/blob/main/CHANGELOG.md</PackageReleaseNotes>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>

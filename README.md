@@ -145,7 +145,7 @@ editor.NotifyDocumentChanged();
 
 // Appearance
 editor.DefaultForeground = new SolidColorBrush(Microsoft.UI.Colors.WhiteSmoke); // text with no colour of its own (dark themes)
-editor.FontFamilyChoices = new[] { "Segoe UI", "Arial", "맑은 고딕" };            // the right-click font menu
+editor.FontFamilyChoices = new[] { "Segoe UI", "Arial", "맑은 고딕" };            // the toolbar's font list
 ```
 
 A standalone `RichEditorToolbar` can be pointed at your own `RichEditor` (`Target`) when you want the toolbar but
@@ -211,7 +211,7 @@ not the rest of the view.
 |---|---|---|---|
 | JSON / `.flow` | ✓ | ✓ | Lossless. `.flow` is the JSON plus its pictures in one zip. [Specification](https://github.com/centwon/WinUIRichEditor/blob/main/docs/DOCUMENT_FORMAT.md) |
 | HTML | ✓ | ✓ | Round-trips losslessly, inline tables included; also the rich clipboard format |
-| RTF | ✓ | ✓ | For Word and HWP. Gaps: an inline table arrives there as a block table, picture alt text has no RTF form, and a nested table read back gets default column widths |
+| RTF | ✓ | ✓ | For Word and HWP. Gaps: an inline table arrives there as a block table, and picture alt text, row heights, margins, quotes and heading levels are not written (a heading keeps its look). Footnotes are read as text at the end |
 | PDF | | ✓ | Vector text with subset fonts |
 | Plain text | ✓ | ✓ | Clipboard |
 

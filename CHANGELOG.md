@@ -6,6 +6,8 @@ and follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-25
+
 > 상류 AvaloniaRichEditor가 1.4.1 뒤에 병합한 #115~#119(이슈 #114의 호스트 API, 두 차례 감사의 보안·세부·성능·현지화 수정)를
 > 대조해 들여왔다. 공개 API는 추가만이고 이름은 상류와 같다. 문서 형식(JSON/`.flow`/HTML)은 상류와 같은 바이트를 유지한다.
 
@@ -30,6 +32,12 @@ and follows [Semantic Versioning](https://semver.org/).
 
 - **문서를 주지 않은 에디터**: `new RichEditor()`가 빈 문서로 시작한다(WPF `RichTextBox`와 같다). 전에는 `Document`가 `null`이라 캐럿이 없고 입력도
   받지 않았다. `Document`가 `null`인지로 "아직 안 열었음"을 가리던 앱은 확인할 것. `IsModified`는 `false`다.
+
+- **표 메뉴의 행/열 삭제**: 선택한 셀들의 행이나 열을 모두 지운다(실행 취소 한 단계). 모든 행이나 열을 골랐으면 표를 지운다. 공개 `DeleteRow()`·`DeleteColumn()`·
+  `DeleteTableRow()`·`DeleteTableColumn()`은 전처럼 하나만 지운다.
+- **열 추가**: 본문이나 셀의 폭을 꽉 채운 표에 열을 더하면 열들이 비례로 줄어 그 폭에 맞는다(전에는 종이 밖으로 나갔다). 이미 넘던 표는 그 폭을 지킨다.
+- **RTF 각주·미주**: 문서 끝에 모으고, 본문과 각주에 `[1]`, `[2]`로 표시한다. 전에는 각주 글이 문장 가운데로 들어가고 그 문단이 각주의 정렬을 가져갔다.
+- **용지·방향·여백**: 툴바에서 바꾸면 `IsModified`가 켜진다. 문서와 함께 저장되는 값인데, 저장하지 않고 닫아도 묻지 않았다. 호스트가 넣은 값은 해당 없다.
 
 ### 추가 — 호스트 API (상류 이슈 #114, 같은 이름)
 - `SelectAll()`·`DeleteSelection()` 공개. `DeleteSelection`은 선택한 글자(또는 선택한 그림·표)를 실행 취소 한 단계로 지우고, 읽기
