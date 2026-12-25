@@ -104,11 +104,14 @@ public partial class RichEditor
         return rt;
     }
 
+    internal long PrintKeepBytes = 64L * 1024 * 1024; // more than a photo that fills an A4 page at PrintImageDpi; tests shrink it
+
     // One page of the print layout, in paper DIPs (PaperWidth × PaperHeight), drawn UNDER whatever transform
     // the caller has set: identity into a bitmap for PDF, a fit-to-paper scale into the printer's own session
     // for the print dialog — where text reaches the printer as text, not pixels. Inside WithPrintLayout only.
     private void DrawPrintPage(CanvasDrawingSession ds, int pageIndex, int pageCount)
     {
+        _images.TrimPrint(PrintKeepBytes); // the page before this one is finished: its session is closed
         var paperToDevice = ds.Transform;
         var breaks = EnsurePageBreaks();
         double docTop = breaks[Math.Clamp(pageIndex, 0, breaks.Count - 1)];

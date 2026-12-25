@@ -85,6 +85,63 @@ public class RenderPixelOriginTests
         Assert.Equal(0, diff);
     }
 
+    // Win2D carries the place of a region as float DIPs and rounds it DOWN to pixels: -64 px at 175 % is -36.57143 DIP,
+    // and that -64.00001 px, so the region was drawn one pixel to the left (or up) of what surrounds it. At 125, 175, 225
+    // and 250 % one place in 11 to 44; never at 100, 150 or 200 %.
+    [Theory]
+    [InlineData(1.25f)]
+    [InlineData(1.5f)]
+    [InlineData(1.75f)]
+    [InlineData(2.25f)]
+    public void EveryRegion_IsDrawnFromItsExactPixel(float scale)
+    {
+        int regions = 0, corrected = 0;
+        var wrong = new System.Collections.Generic.List<string>();
+        var canvas = UiThread.Run(() =>
+        {
+            var c = new Microsoft.Graphics.Canvas.UI.Xaml.CanvasVirtualControl { Width = 400, Height = 300, DpiScale = scale };
+            c.RegionsInvalidated += (sender, args) =>
+            {
+                foreach (var region in args.InvalidatedRegions)
+                {
+                    using var ds = sender.CreateDrawingSession(region);
+                    float dpi = ds.Dpi / 96; // the machine's own scale is in it
+                    var dips = SessionOrigin.Read(ds)!.Value;
+                    var exact = new Vector2(MathF.Round(dips.X * dpi), MathF.Round(dips.Y * dpi)); // the region's place on the surface
+
+                    var shift = RichEditor.UseExactPixelOrigin(ds, 1.1);
+                    regions++;
+                    if (shift != Vector2.Zero) corrected++;
+                    if (SessionOrigin.Read(ds) != exact) wrong.Add($"{region}: {SessionOrigin.Read(ds)} for {exact}");
+
+                    // The correction is the surface's, not the document's: what is placed on the control does not move with it.
+                    var toControl = RichEditor.SessionToControlDips(ds, shift);
+                    if (MathF.Abs(toControl.M11 - 1.1f) > 1e-4 || toControl.Translation != Vector2.Zero) wrong.Add($"{region}: to the control {toControl}");
+                }
+            };
+            return c;
+        });
+        UiThread.Host(canvas);
+        try
+        {
+            UiThread.RunAsync(async () =>
+            {
+                for (int i = 0; i < 200 && regions == 0; i++) await System.Threading.Tasks.Task.Delay(10); // the first pass covers all of it
+                for (int px = 0; px < 150; px++)
+                {
+                    int before = regions;
+                    canvas.Invalidate(new Windows.Foundation.Rect((1 + px * 3) / scale, (1 + px * 2) / scale, 8 / scale, 8 / scale));
+                    for (int i = 0; i < 200 && regions == before; i++) await System.Threading.Tasks.Task.Delay(1);
+                }
+            });
+            Assert.True(regions > 100, $"{regions} regions");
+            Assert.True(wrong.Count == 0, $"{wrong.Count} of {regions}: {string.Join("; ", wrong.Take(5))}");
+            // Control: Win2D's own place was off at some of them (on a machine whose own scale is 1).
+            if (UiThread.Run(() => canvas.Dpi) == scale * 96) Assert.Equal(scale != 1.5f, corrected > 0);
+        }
+        finally { UiThread.Run(() => ((Microsoft.UI.Xaml.Controls.Panel)canvas.Parent).Children.Remove(canvas)); }
+    }
+
     // A real screen pass goes through it.
     [Fact]
     public void TheScreenDrawPass_DrawsInPixelUnits()

@@ -33,6 +33,7 @@ public partial class RichEditor
         _textChangedPending = true;
         EditStamp++;
         _paraIndexMap = null;    // a mutation may reorder/add/remove paragraphs (see ComparePositions)
+        _automationText = null;
         InvalidateBlockLayout(); // block heights/positions may change (see EnsureBlockLayout)
         SetModified(true);
     }
@@ -309,18 +310,46 @@ public partial class RichEditor
     // form before CRLF normalization) plus global-offset <-> (paragraph, local offset) conversion, so
     // the automation ITextRangeProvider can work in simple integer ranges.
 
-    internal string AutomationGetText()
+    // Kept until the next edit (dropped where _paraIndexMap is). A screen reader asks for it several times for every line
+    // or word it reads, and each time the whole document was put together again: 20 ms and 22 MB for one line of a
+    // document of 8,000 paragraphs (measured 2026-12-25). Nothing is kept where no such tool asks.
+    private sealed class AutomationTextMap(string text, System.Collections.Generic.List<Paragraph> paragraphs,
+        System.Collections.Generic.List<int> starts, System.Collections.Generic.Dictionary<Paragraph, int> index)
     {
+        public readonly string Text = text;
+        public readonly System.Collections.Generic.List<Paragraph> Paragraphs = paragraphs;
+        public readonly System.Collections.Generic.List<int> Starts = starts;
+        public readonly System.Collections.Generic.Dictionary<Paragraph, int> Index = index;
+
+        // The paragraph an offset is in; the '\n' after a paragraph is that paragraph's end.
+        public int At(int offset)
+        {
+            int i = Starts.BinarySearch(offset);
+            return System.Math.Max(0, i >= 0 ? i : ~i - 1);
+        }
+    }
+
+    private AutomationTextMap? _automationText;
+
+    private AutomationTextMap AutomationMap()
+    {
+        if (_automationText is { } kept) return kept;
         var sb = new System.Text.StringBuilder();
-        bool first = true;
+        var paragraphs = new System.Collections.Generic.List<Paragraph>();
+        var starts = new System.Collections.Generic.List<int>();
+        var index = new System.Collections.Generic.Dictionary<Paragraph, int>();
         foreach (var p in AllParagraphs())
         {
-            if (!first) sb.Append('\n');
-            first = false;
+            if (paragraphs.Count > 0) sb.Append('\n');
+            index[p] = paragraphs.Count;
+            paragraphs.Add(p);
+            starts.Add(sb.Length);
             sb.Append(BuildPlain(p));
         }
-        return sb.ToString();
+        return _automationText = new AutomationTextMap(sb.ToString(), paragraphs, starts, index);
     }
+
+    internal string AutomationGetText() => AutomationMap().Text;
 
     // The current selection (collapsed caret when none) as global offsets into AutomationGetText().
     internal (int start, int end) AutomationGetSelection()
@@ -333,28 +362,16 @@ public partial class RichEditor
     private int AutomationOffsetOf(TextPointer tp)
     {
         if (tp.Paragraph == null) return -1;
-        int pos = 0;
-        foreach (var p in AllParagraphs())
-        {
-            int len = GetParagraphLength(p);
-            if (ReferenceEquals(p, tp.Paragraph)) return pos + Math.Clamp(tp.Offset, 0, len);
-            pos += len + 1; // '\n'
-        }
-        return -1;
+        var map = AutomationMap();
+        return map.Index.TryGetValue(tp.Paragraph, out int i) ? map.Starts[i] + Math.Clamp(tp.Offset, 0, GetParagraphLength(tp.Paragraph)) : -1;
     }
 
     private TextPointer AutomationPointerAt(int offset)
     {
-        int pos = 0;
-        Paragraph? last = null;
-        foreach (var p in AllParagraphs())
-        {
-            int len = GetParagraphLength(p);
-            if (offset <= pos + len) return new TextPointer(p, Math.Clamp(offset - pos, 0, len));
-            pos += len + 1;
-            last = p;
-        }
-        return new TextPointer(last, last != null ? GetParagraphLength(last) : 0);
+        var map = AutomationMap();
+        if (map.Paragraphs.Count == 0) return new TextPointer(null, 0);
+        int i = map.At(offset);
+        return new TextPointer(map.Paragraphs[i], Math.Clamp(offset - map.Starts[i], 0, GetParagraphLength(map.Paragraphs[i])));
     }
 
     // Selects [start, end) (global offsets) and scrolls the caret end into view (assistive tech drives this).
@@ -425,12 +442,14 @@ public partial class RichEditor
         if (Document == null || end <= start) return System.Array.Empty<double>();
         var result = new System.Collections.Generic.List<double>();
         const int maxRects = 256;
-        int pos = 0;
         try
         {
-            foreach (var p in AllParagraphs())
+            var map = AutomationMap();
+            for (int i = map.At(start); i < map.Paragraphs.Count; i++)
             {
-                int len = GetParagraphLength(p);
+                var p = map.Paragraphs[i];
+                int pos = map.Starts[i], len = GetParagraphLength(p);
+                if (pos >= end) break;
                 int ls = System.Math.Max(start - pos, 0), le = System.Math.Min(end - pos, len);
                 if (le > ls && ParagraphDocOrigin(p) is { } o)
                 {
@@ -443,8 +462,6 @@ public partial class RichEditor
                         if (result.Count >= maxRects * 4) return result.ToArray();
                     }
                 }
-                pos += len + 1; // '\n'
-                if (pos > end) break;
             }
         }
         // partial rects are still useful to assistive tech

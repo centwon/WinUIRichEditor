@@ -67,6 +67,22 @@ public class ControlAudit20261225Tests
         return b;
     }
 
+    // A screen reader asks for the text again and again while it reads: the same one, until an edit.
+    [Fact]
+    public void TheTextAScreenReaderGets_IsPutTogetherOncePerEdit() => Hosted(Doc(P("one"), P("two")), ed =>
+    {
+        string told = ed.AutomationGetText();
+        Assert.Equal("one\ntwo", told);
+        _ = ed.AutomationGetSelection();
+        Assert.Same(told, ed.AutomationGetText());
+        ed.InsertText("X");
+        Assert.Equal("Xone\ntwo", ed.AutomationGetText());
+        ed.Undo();
+        Assert.Equal("one\ntwo", ed.AutomationGetText());
+        ed.Document = Doc(P("other"));
+        Assert.Equal("other", ed.AutomationGetText());
+    });
+
     // The canvas ends where the text does. Below it was no part of the editor: a click there did nothing (in a new document
     // everywhere but on the first line), nor did a right-click or Ctrl+wheel, and the canvas colour and the desk ended there.
     [Fact]
