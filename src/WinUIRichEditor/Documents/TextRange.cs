@@ -352,11 +352,18 @@ public class TextRange
     }
 
     // The blank line a selection of the lines above it ends at the start of (Home, Shift+Down): no more selected than a line
-    // of text there would be. Not the document's last, which Select All ends at, nor after another blank line, when there
-    // is nothing else the command could be for.
+    // of text there would be. Not the last of the document or of a cell, which Select All ends at, nor after another blank
+    // line, when there is nothing else the command could be for.
     private bool OnlyReached(Paragraph blank)
         => ReferenceEquals(blank, _end.Paragraph) && _start.Paragraph is { } first && GetParagraphLength(first) > 0
-           && !(blank.Parent is FlowDocument doc && ReferenceEquals(doc.Blocks[^1], blank));
+           && !(blank.Parent is FlowDocument doc && ReferenceEquals(doc.Blocks[^1], blank))
+           && !(blank.Parent is TableCell cell && ReferenceEquals(cell.Blocks[^1], blank));
+
+    // The paragraph the range only ends at the start of: for a command on paragraphs, not one of them. A blank one by the
+    // rule above.
+    internal bool OnlyEndsBefore(Paragraph p)
+        => _end.Offset == 0 && ReferenceEquals(p, _end.Paragraph) && !ReferenceEquals(p, _start.Paragraph)
+           && (GetParagraphLength(p) > 0 || OnlyReached(p));
 
     // True when styleAction would change the format of a run this range covers. Asked before the undo checkpoint,
     // so a command that changes nothing ("no highlight" on text with none) records nothing. The action runs on a

@@ -113,7 +113,7 @@ public class Round37SmallFormatTests
     [InlineData(@"\pard one\page two\par", "one|two")]
     [InlineData(@"\pard one\par\pard\page\par\pard two\par", "one||two")] // Word's own: a paragraph of its own
     [InlineData(@"\pard one\par\page\pard two\par", "one|two")]
-    [InlineData(@"\pard one\~two\par", "one two")] // \~ is a plain space here (decided: the HTML reader does the same)
+    [InlineData(@"\pard one\~two\par", "one\u00A0two")] // it stays the space no line ends at (decided 2026-12-25)
     public void APageBreakAndAFixedSpace_KeepWordsApart(string body, string shape) => Assert.Equal(shape, Shape(Rtf(body)));
 
     // Text that names no font is in the default one: its name was lost and, where only it said so, its Korean.

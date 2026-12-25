@@ -915,9 +915,12 @@ public partial class RichEditor
         if (!HasBlockSelection) return false;
         if (key is VirtualKey.Delete or VirtualKey.Back)
         {
-            if (!IsReadOnly) DeleteSelectedObject();
+            if (IsReadOnly) return true;
+            if (key == VirtualKey.Delete && shift && !ctrl) _ = CutAsync();
+            else DeleteSelectedObject();
             return true;
         }
+        if (ctrl && !shift && key == VirtualKey.Insert) { _ = CopyAsync(); return true; }
         // Copy/Cut act on the object itself — must run before the "clear on any other key" below, which
         // would otherwise deselect the object before the clipboard sees it. `!shift` matters: these
         // match on the bare key, so without it Ctrl+SHIFT+X (strikethrough) was swallowed here and cut
@@ -1000,7 +1003,12 @@ public partial class RichEditor
         // Ctrl+Alt shortcut (the heading keys took ² and ³) or the object Copy below (which took ć). See AltGrKeys.
         if (AltGrKeys.IsTyping(ctrl, alt, () => AltGrKeys.TextForCtrlAlt(key, shift))) return false;
 
-        if (HandleObjectSelectionKey(key, ctrl, shift)) return true;
+        // A formatting key, or the link key, is for the picture or table held selected, which stays so (see HeldObjectHost).
+        // Any other lets go of it.
+        if (HasBlockSelection && RichEditorShortcuts.TryMatch(ctrl, shift, alt, key, out var fid)
+            && fid is (>= RichEditorShortcutId.Bold and <= RichEditorShortcutId.LineSpacingDouble) or RichEditorShortcutId.InsertLink)
+            EndResizeOnKey(key);
+        else if (HandleObjectSelectionKey(key, ctrl, shift)) return true;
 
         if (_caret.Paragraph == null) return false;
 
@@ -1023,9 +1031,11 @@ public partial class RichEditor
         }
 
         // Command shortcuts (Word-standard) via the central table — a single source shared with the context
-        // menu and toolbar hints. All command shortcuts are Ctrl-modified, so this runs before the plain-key
+        // menu and toolbar hints. All command shortcuts are modified, so this runs before the plain-key
         // navigation switch. Ctrl+nav (word/doc movement) above already returned.
-        if (ctrl && RichEditorShortcuts.TryMatch(ctrl, shift, alt, key, out var sid))
+        // Shift+Delete with nothing to cut deletes ahead, as it always has.
+        if ((ctrl || shift) && RichEditorShortcuts.TryMatch(ctrl, shift, alt, key, out var sid)
+            && !(key == VirtualKey.Delete && !HasSelection))
             return RunShortcut(sid);
 
         if (TryCellBlockKey(key, shift, ctrl, alt)) return true;
@@ -1043,7 +1053,11 @@ public partial class RichEditor
             case VirtualKey.Back: if (!IsReadOnly) { Backspace(); return true; } return false;
             case VirtualKey.Delete: if (!IsReadOnly) { DeleteForward(); return true; } return false;
             case VirtualKey.Enter: if (!IsReadOnly) { InsertParagraphBreak(shift); return true; } return false;
-            case VirtualKey.Tab: if (!IsReadOnly) { HandleTab(shift); return true; } return false;
+            case VirtualKey.Tab:
+                if (IsReadOnly) return false;
+                if (ctrl && !shift && _caret.Paragraph is { } cp && FindCell(cp) != null) TypeText("\t"); // Tab goes to the next cell (as Word)
+                else HandleTab(shift);
+                return true;
             case VirtualKey.F3: return AllowFindReplace && FindAgain(shift);
             default: return false;
         }

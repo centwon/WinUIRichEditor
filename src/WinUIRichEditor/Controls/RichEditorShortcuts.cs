@@ -103,6 +103,11 @@ public static class RichEditorShortcuts
         new(RichEditorShortcutId.Cut,           true, false, false, VirtualKey.X, "Ctrl+X"),
         new(RichEditorShortcutId.Copy,          true, false, false, VirtualKey.C, "Ctrl+C"),
         new(RichEditorShortcutId.Paste,         true, false, false, VirtualKey.V, "Ctrl+V"),
+        // The older keys for the same three, which Windows still answers everywhere (aliases: the hints stay Ctrl+X, C, V).
+        // Shift+Delete was a plain Delete here: the text went and the clipboard did not have it.
+        new(RichEditorShortcutId.Cut,           false, true, false, VirtualKey.Delete, "Shift+Delete"),
+        new(RichEditorShortcutId.Copy,          true, false, false, VirtualKey.Insert, "Ctrl+Insert"),
+        new(RichEditorShortcutId.Paste,         false, true, false, VirtualKey.Insert, "Shift+Insert"),
         new(RichEditorShortcutId.PastePlain,    true, true,  false, VirtualKey.V, "Ctrl+Shift+V"),
         new(RichEditorShortcutId.SelectAll,     true, false, false, VirtualKey.A, "Ctrl+A"),
         new(RichEditorShortcutId.Undo,          true, false, false, VirtualKey.Z, "Ctrl+Z"),

@@ -533,7 +533,9 @@ public partial class RichEditor
             // step — and nothing is deleted. A list item alone steps its level, as before. Only the CARET's item used to
             // move, and without a list the key typed four spaces over the selection. Cells keep cell-first priority.
             var paras = SelectedParagraphs().ToList();
-            if (paras.Count > 1 || _caret.Paragraph is { IsListItem: true })
+            // By the paragraphs the selection touches: one selected with its end (Shift+Down) is one paragraph, and still
+            // not text for the key to type over.
+            if (paras.Count > 1 || HasSelection && !ReferenceEquals(_selStart.Paragraph, _selEnd.Paragraph) || _caret.Paragraph is { IsListItem: true })
             {
                 if (paras.Count == 0) paras.Add(_caret.Paragraph!);
                 if (paras.Any(p => StepIndentChanges(p, shift))) // no undo step that undoes nothing

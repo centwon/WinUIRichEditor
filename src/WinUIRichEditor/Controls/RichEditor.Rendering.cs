@@ -567,9 +567,10 @@ public partial class RichEditor
 
     private void DrawFindHighlights(CanvasDrawingSession ds, Paragraph p, CanvasTextLayout layout, double px, double oy)
     {
-        if (_printMode || FindHighlightQuery is not { } q) return;
+        if (_printMode || FindHighlightQuery is not { } query) return;
+        string q = Searched(query);
         var cmp = FindHighlightMatchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-        string text = BuildPlain(p);
+        string text = Searched(BuildPlain(p));
 
         // The CURRENT match is already marked by the selection, so it must not be tinted as well: amber
         // over the translucent selection blue blends into a muddy low-contrast fill and the user loses

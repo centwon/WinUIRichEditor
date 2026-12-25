@@ -88,7 +88,7 @@ public partial class RichEditor
     /// offers OK (apply), Remove (clear), and Cancel.</summary>
     public async Task EditHyperlinkAsync()
     {
-        if (Document == null || IsReadOnly || XamlRoot == null) return;
+        if (Document == null || IsReadOnly || XamlRoot == null || HasBlockSelection) return; // a picture held selected is no text to link
         var doc = Document;
         string? current = CurrentLinkUri();
         var box = new TextBox

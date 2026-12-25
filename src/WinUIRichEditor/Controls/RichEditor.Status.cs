@@ -274,10 +274,10 @@ public partial class RichEditor
     /// there is a selection — for toolbar state display.</summary>
     public CaretFormat GetCaretFormat()
     {
-        var p = _caret.Paragraph;
+        var p = ReportedParagraph();
         var run = CaretFormatRun();
-        bool heading = p is { HeadingLevel: >= 1 and <= 6 };
-        double headingSize = heading ? HeadingFontSize(p!.HeadingLevel) : 0;
+        bool heading = _caret.Paragraph is { HeadingLevel: >= 1 and <= 6 };
+        double headingSize = heading ? HeadingFontSize(_caret.Paragraph!.HeadingLevel) : 0;
         bool strike = run != null && run.TextDecorations.HasFlag(TextDecorationFlags.Strikethrough);
         // Bold, underline and colour are reported as DRAWN (DrawnBold/DrawnUnderline/DrawnForeground, the
         // renderer's rules): a link is drawn underlined and blue whatever the run says. With no run at all,
