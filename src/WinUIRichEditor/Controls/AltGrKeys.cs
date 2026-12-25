@@ -34,8 +34,13 @@ internal static unsafe class AltGrKeys
         char* buf = stackalloc char[8];
         uint scan = MapVirtualKeyEx((uint)key, 0 /* MAPVK_VK_TO_VSC */, layout);
         int n = ToUnicodeEx((uint)key, scan, state, buf, 8, 0x4, layout);
-        return n > 0 ? new string(buf, 0, n) : null;
+        return Produced(n, new ReadOnlySpan<char>(buf, 8));
     }
+
+    // What ToUnicodeEx answered. Negative is a dead key, its accent in the buffer, waiting for the letter: typing too
+    // (AltGr+2 on a Hungarian keyboard is a caron, and it ran the Heading 2 shortcut).
+    internal static string? Produced(int count, ReadOnlySpan<char> buffer)
+        => count > 0 ? new string(buffer[..count]) : count < 0 ? new string(buffer[..1]) : null;
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetKeyboardLayout(uint threadId);

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
@@ -21,10 +22,16 @@ public static class RichEditorPrintHelper
     // counts, preview, and the pages themselves, and the spooler runs later still. Nothing in the print
     // system holds a managed reference back, so locals here are collectable the moment the method awaits —
     // with the document gone its callbacks never run and the dialog sits on "loading preview" forever.
-    // These fields are the strong reference for the whole job; PrintTask.Completed releases them.
-    private static CanvasPrintDocument? _document;
-    private static PrintManager? _manager;
-    private static TypedEventHandler<PrintManager, PrintTaskRequestedEventArgs>? _onTaskRequested;
+    // This list is the strong reference for the whole job; PrintTask.Completed releases it. One entry per window: a single
+    // one for the process let a second window's print, or the end of the first, drop the document of the other's open dialog.
+    private sealed class Job
+    {
+        public nint Window;
+        public CanvasPrintDocument? Document;
+        public PrintManager? Manager;
+        public TypedEventHandler<PrintManager, PrintTaskRequestedEventArgs>? OnTaskRequested;
+    }
+    private static readonly List<Job> _jobs = new(); // UI threads only, but there may be several
 
     /// <summary>Shows the system print UI for the editor's current document.
     /// <paramref name="windowHandle"/> is the host window's HWND
@@ -32,7 +39,8 @@ public static class RichEditorPrintHelper
     /// when printing is unavailable on this system or the dialog could not be shown; the print job
     /// itself (after the dialog) is asynchronous and owned by the spooler. UI thread only.
     /// <para>Each page is drawn when the dialog asks for it — preview pages as they are viewed, the print
-    /// output page by page — scaled uniformly to fit the paper the user picks. <paramref name="dpi"/> is
+    /// output page by page — scaled uniformly to fit the paper the user picks. The dialog opens on the editor's paper size
+    /// and orientation where the printer has them. <paramref name="dpi"/> is
     /// no longer used (pages print as vector drawing, not a bitmap); it stays for source compatibility.</para></summary>
     public static async Task<bool> ShowPrintUIAsync(RichEditor editor, nint windowHandle, string jobTitle = "Document", double dpi = 150)
     {
@@ -40,12 +48,14 @@ public static class RichEditorPrintHelper
         try { if (!PrintManager.IsSupported()) return false; }
         catch (Exception ex) { RichEditorDiagnostics.Report(ex); return false; }
 
-        Release();   // drop any previous job's references
+        ReleaseWindow(windowHandle);   // drop this window's previous job
 
         var queue = editor.DispatcherQueue;
         var paper = editor.GetPaperPixelSize();
+        var media = MediaSizeOf(editor.PageSize);
         var printDoc = new CanvasPrintDocument();
-        _document = printDoc;
+        var job = new Job { Window = windowHandle, Document = printDoc };
+        lock (_jobs) _jobs.Add(job);
 
         // The page count does not depend on the options (the page is scaled to fit any paper), but the
         // dialog asks for it here, and the preview has to be redrawn for the new paper.
@@ -68,20 +78,30 @@ public static class RichEditorPrintHelper
                 }
             }));
 
-        var manager = PrintManagerInterop.GetForWindow(windowHandle);
-        _manager = manager;
+        PrintManager manager;
+        try { manager = PrintManagerInterop.GetForWindow(windowHandle); }
+        catch (Exception ex) { RichEditorDiagnostics.Report(ex); Release(job); return false; }
+        job.Manager = manager;
 
         // Set once the dialog asks for the document: proof it engaged, even if the operation reports false
         // afterwards. Callers use the return value to decide on a fallback, and showing one on top of a live
         // print dialog is worse than trusting the dialog.
         bool taskRequested = false;
-        _onTaskRequested = (_, args) =>
+        job.OnTaskRequested = (_, args) =>
         {
             taskRequested = true;
             var task = args.Request.CreatePrintTask(jobTitle, req => req.SetSource(printDoc));
-            task.Completed += (_, _) => queue.TryEnqueue(Release);
+            task.Completed += (_, _) => queue.TryEnqueue(() => Release(job));
+            // The dialog opened on the printer's own paper, portrait: a landscape document went out small on it unless the
+            // user changed both. A printer without this paper keeps its own.
+            try
+            {
+                if (media is { } size) task.Options.MediaSize = size;
+                task.Options.Orientation = paper.Width > paper.Height ? PrintOrientation.Landscape : PrintOrientation.Portrait;
+            }
+            catch (Exception ex) { RichEditorDiagnostics.Report(ex); }
         };
-        manager.PrintTaskRequested += _onTaskRequested;
+        manager.PrintTaskRequested += job.OnTaskRequested;
 
         nint op = 0;
         try
@@ -92,13 +112,13 @@ public static class RichEditorPrintHelper
             int status;
             while ((status = AsyncStatusOf(op)) == AsyncStarted) await Task.Delay(50);
             bool shown = status == AsyncCompleted && AsyncBoolResult(op);
-            if (!shown && !taskRequested) Release();
+            if (!shown && !taskRequested) Release(job);
             return shown || taskRequested;
         }
         catch (Exception ex)
         {
             RichEditorDiagnostics.Report(ex);
-            if (!taskRequested) Release();
+            if (!taskRequested) Release(job);
             return taskRequested;
         }
         finally
@@ -138,15 +158,37 @@ public static class RichEditorPrintHelper
 
     // Ends the job's lifetime: unhooks the manager and drops the document. Not disposed — a new job must
     // not cut off one the spooler may still be reading.
-    private static void Release()
+    private static void Release(Job job)
     {
-        if (_manager != null && _onTaskRequested != null)
-            _manager.PrintTaskRequested -= _onTaskRequested;
+        lock (_jobs) _jobs.Remove(job);
+        if (job.Manager != null && job.OnTaskRequested != null)
+            job.Manager.PrintTaskRequested -= job.OnTaskRequested;
 
-        _onTaskRequested = null;
-        _manager = null;
-        _document = null;
+        job.OnTaskRequested = null;
+        job.Manager = null;
+        job.Document = null;
     }
+
+    private static void ReleaseWindow(nint window)
+    {
+        Job[] old;
+        lock (_jobs) old = _jobs.FindAll(j => j.Window == window).ToArray();
+        foreach (var job in old) Release(job);
+    }
+
+    // The printer's name for the editor's paper; null (the printer's own default) with no paper chosen.
+    internal static PrintMediaSize? MediaSizeOf(RichEditorPageSize size) => size switch
+    {
+        RichEditorPageSize.A3 => PrintMediaSize.IsoA3,
+        RichEditorPageSize.A4 => PrintMediaSize.IsoA4,
+        RichEditorPageSize.A5 => PrintMediaSize.IsoA5,
+        RichEditorPageSize.B4 => PrintMediaSize.JisB4,
+        RichEditorPageSize.B5 => PrintMediaSize.JisB5,
+        RichEditorPageSize.Letter => PrintMediaSize.NorthAmericaLetter,
+        RichEditorPageSize.Legal => PrintMediaSize.NorthAmericaLegal,
+        RichEditorPageSize.Tabloid => PrintMediaSize.NorthAmericaTabloid,
+        _ => null,
+    };
 
     // ---- the dialog, called through its COM interface ---------------------------------------------
     // PrintManagerInterop.ShowPrintUIForWindowAsync returns IAsyncOperation<bool>, and CsWinRT (2.2)

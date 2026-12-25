@@ -72,10 +72,14 @@ public partial class RichEditor
         double savedWidth = _layoutWidth;
         var savedBreaks = _pageBreaks;
         bool savedPrint = _printMode;
-        _layoutWidth = PaperContentWidth;
-        _pageBreaks = ComputePageBreaks(PaperContentWidth, PaperContentHeight);
-        _printMode = true;
-        try { body(); }
+        try
+        {
+            // In the try as well: a failure while laying out left the editor at the paper's width.
+            _layoutWidth = PaperContentWidth;
+            _pageBreaks = ComputePageBreaks(PaperContentWidth, PaperContentHeight);
+            _printMode = true;
+            body();
+        }
         finally
         {
             _layoutWidth = savedWidth; _pageBreaks = savedBreaks; _printMode = savedPrint;

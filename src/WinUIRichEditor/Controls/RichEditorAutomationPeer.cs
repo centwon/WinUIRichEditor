@@ -116,7 +116,8 @@ internal sealed partial class RichEditorAutomationPeer : FrameworkElementAutomat
             switch (unit)
             {
                 case TextUnit.Character:
-                    _end = Math.Min(text.Length, _start + 1);
+                    _start = CharacterStart(text, _start);
+                    _end = StepUnit(text, _start, unit, 1);
                     break;
                 case TextUnit.Word:
                     _start = WordStart(text, _start);
@@ -230,11 +231,16 @@ internal sealed partial class RichEditorAutomationPeer : FrameworkElementAutomat
 
         private static int UnitStart(string text, int pos, TextUnit unit) => unit switch
         {
-            TextUnit.Character => pos,
+            TextUnit.Character => CharacterStart(text, pos),
             TextUnit.Word => WordStart(text, pos),
             TextUnit.Page or TextUnit.Document => 0,
             _ => LineStart(text, pos),
         };
+
+        // An emoji is one character of two code units: read one unit at a time, a screen reader got two halves that say
+        // nothing. The caret keys step over the pair too.
+        private static int CharacterStart(string t, int pos)
+            => pos > 0 && pos < t.Length && char.IsLowSurrogate(t[pos]) && char.IsHighSurrogate(t[pos - 1]) ? pos - 1 : pos;
 
         // One unit-boundary step from pos in the given direction; returns pos when already at the edge.
         private static int StepUnit(string text, int pos, TextUnit unit, int dir)
@@ -242,7 +248,8 @@ internal sealed partial class RichEditorAutomationPeer : FrameworkElementAutomat
             switch (unit)
             {
                 case TextUnit.Character:
-                    return Math.Clamp(pos + dir, 0, text.Length);
+                    int to = Math.Clamp(pos + dir, 0, text.Length);
+                    return dir < 0 || CharacterStart(text, to) == to ? CharacterStart(text, to) : Math.Min(text.Length, to + 1);
                 case TextUnit.Word:
                     return dir > 0 ? NextWordStart(text, pos) : PrevWordStart(text, pos);
                 default: // Line / Paragraph / Format / Page / Document — '\n' boundaries or edges

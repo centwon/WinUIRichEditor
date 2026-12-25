@@ -362,9 +362,9 @@ public class TableStructureApiTests
         Assert.False(ed.HasBlockSelection);
     });
 
-    // The other half: an object the edit did NOT remove stays selected — the table held by its border while
-    // a row is added to it, or a picture in a row that survives. Without this the fix could simply clear
-    // every selection on every edit.
+    // The other half: an object the edit did NOT remove stays selected — a picture in a row that survives.
+    // Without this the fix could simply clear every selection on every edit. The table itself is let go, as
+    // upstream's round 37 does: the caret has gone into a cell, and the next Delete took the whole table.
     [Fact]
     public void AnObjectTheEditLeavesInPlace_StaysSelected() => UiThread.Run(() =>
     {
@@ -383,6 +383,6 @@ public class TableStructureApiTests
         SetField(ed, "_selectedInline", null);
         SetField(ed, "_selectedBlock", tb);
         Assert.True(ed.InsertTableRow(tb, 0));
-        Assert.Same(tb, Field(ed, "_selectedBlock"));
+        Assert.Null(Field(ed, "_selectedBlock"));
     });
 }

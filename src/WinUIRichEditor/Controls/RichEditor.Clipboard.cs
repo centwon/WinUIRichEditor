@@ -173,7 +173,7 @@ public partial class RichEditor
             }
         }
         var copy = CopyAsync();
-        PushUndo(null);
+        if (!SelectionDeleteIsNoOp()) PushUndo(null); // empty cells: an undo step that undid nothing
         DeleteSelectionCore();
         AfterEdit();
         await copy;
@@ -291,9 +291,7 @@ public partial class RichEditor
                 if (!string.IsNullOrEmpty(rtf) && RtfDocumentFormatter.LooksLikeRtf(rtf))
                 {
                     var parsedRtf = RtfDocumentFormatter.Parse(rtf);
-                    bool empty = parsedRtf.Blocks.Count == 0
-                        || (parsedRtf.Blocks.Count == 1 && parsedRtf.Blocks[0] is Paragraph ep && ep.Inlines.Count == 0);
-                    if (!empty)
+                    if (!IsEmptyContent(parsedRtf))
                     {
                         FlowDocument chosen = parsedRtf;
                         // HWP/Word often embed pictures as WMF/EMF, which the RTF parser can't decode.
@@ -346,11 +344,16 @@ public partial class RichEditor
                         out bool emptiedHtml);
                     if (emptiedHtml) return;
                     if (Stale()) return;
-                    PushUndo(null);
-                    if (HasSelection) DeleteSelectionCore();
-                    InsertDocumentAtCaret(pd);
-                    AfterEdit();
-                    return;
+                    // A fragment that gives nothing (a picture that could not be read: Chrome's "Copy image" is one <img>
+                    // beside the bitmap) deleted the selection, put in nothing, and the bitmap was never tried.
+                    if (!IsEmptyContent(pd))
+                    {
+                        PushUndo(null);
+                        if (HasSelection) DeleteSelectionCore();
+                        InsertDocumentAtCaret(pd);
+                        AfterEdit();
+                        return;
+                    }
                 }
             }
             // fall through to image/TSV/plain text
@@ -413,6 +416,12 @@ public partial class RichEditor
         if (_caret.Paragraph is not { } p) return;
         var pd = new FlowDocument();
         foreach (var b in PlainLineParagraphs(text, p, _caret.Offset)) pd.Blocks.Add(b);
+        // A format turned on at the caret is for what goes in next, as it is for a single pasted line (InsertText). It
+        // was passed over, and then went on what was typed after the paste.
+        if (_pendingCaretStyles is { Count: > 0 } armed)
+            foreach (var run in pd.Blocks.OfType<Paragraph>().SelectMany(q => q.Inlines.OfType<Run>()))
+                foreach (var style in armed) style(run);
+        _pendingCaretStyles = null;
         InsertDocumentAtCaret(pd);
         AfterEdit();
     }

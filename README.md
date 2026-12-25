@@ -202,7 +202,7 @@ not the rest of the view.
 - `IsModified`, `IsDocumentEmpty` and `TextChanged` for save prompts and empty-state UI
 - `ToolbarLevel` (Auto/Minimal/Normal/Maximum) sets how much the toolbar shows; the toolbar and view settings are
   bindable dependency properties
-- Toolbar icons are Segoe Fluent Icons by default; replace any of them with `RichEditorIcons.Provider`
+- Toolbar icons are Segoe Fluent Icons (Segoe MDL2 Assets on Windows 10) by default; replace any of them with `RichEditorIcons.Provider`
 - Built-in **localization** (English, Korean and Spanish; you can add languages) for menus, toolbar and dialogs
 
 ## Interchange

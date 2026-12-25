@@ -119,26 +119,37 @@ public partial class RichEditor
     private static readonly double[] FontSizeLadder =
         { 8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 56, 72, 96 };
 
-    /// <summary>Bumps the font size to the next larger step on the standard ladder (based on the caret size).</summary>
+    /// <summary>Bumps the font size to the next larger step on the standard ladder, each size in the selection from its own.</summary>
     public void IncreaseFontSize() => StepFontSize(+1);
-    /// <summary>Drops the font size to the next smaller step on the standard ladder (based on the caret size).</summary>
+    /// <summary>Drops the font size to the next smaller step on the standard ladder, each size in the selection from its own.</summary>
     public void DecreaseFontSize() => StepFontSize(-1);
 
+    // Run by run: the whole selection took one size, a step from the caret's, so "larger" made 20 pt text beside 10 pt
+    // smaller (as upstream).
     private void StepFontSize(int dir)
     {
-        double cur = GetCaretFormat().FontSize;
-        double target;
-        if (dir > 0)
+        var target = ResolveStyleTarget();
+        if (target.Pending)
         {
-            target = FontSizeLadder[^1];
-            foreach (var v in FontSizeLadder) if (v > cur + 0.01) { target = v; break; }
+            // A size, not a step, for the text typed next: a composition is written again with every key and takes the
+            // armed format each time, so "larger" and then one Hangul syllable was three steps up.
+            double size = NextFontSize(GetCaretFormat().FontSize, dir);
+            ApplyStyleToSelection(r => r.FontSize = size, target);
+            return;
         }
-        else
+        ApplyStyleToSelection(r =>
         {
-            target = FontSizeLadder[0];
-            for (int i = FontSizeLadder.Length - 1; i >= 0; i--) if (FontSizeLadder[i] < cur - 0.01) { target = FontSizeLadder[i]; break; }
-        }
-        SetFontSize(target);
+            double cur = DrawnRunSize(r, DefaultFontSize), next = NextFontSize(cur, dir);
+            if (next != cur) r.FontSize = next;
+        }, target);
+    }
+
+    // The ladder's next size; one past its end stays (120 pt "larger" went down to 96).
+    internal static double NextFontSize(double cur, int dir)
+    {
+        if (dir > 0) { foreach (var v in FontSizeLadder) if (v > cur + 0.01) return v; }
+        else for (int i = FontSizeLadder.Length - 1; i >= 0; i--) if (FontSizeLadder[i] < cur - 0.01) return FontSizeLadder[i];
+        return cur;
     }
     /// <summary>Sets the foreground color; pass <see langword="null"/> to clear back to the automatic
     /// default (<see cref="DefaultForeground"/> — matters for dark-theme hosts, where a stamped explicit
@@ -359,10 +370,12 @@ public partial class RichEditor
             AfterFormat();
             return;
         }
-        var targets = new List<Paragraph>();
+        // Only a top-level paragraph with a hard line in it becomes new ones. The rest are set in place: each used to be
+        // looked up in the block list three times and replaced by a copy, which was measured again (as upstream).
+        var targets = new HashSet<Paragraph>();
         foreach (var p in selected)
         {
-            if (Document.Blocks.Contains(p)) { targets.Add(p); continue; }
+            if (p.Parent is FlowDocument && p.Inlines.Any(i => i is Run { Text: { } t } && t.Contains('\n'))) { targets.Add(p); continue; }
             p.ListType = kind;
             ApplyMarker(p);
         }
@@ -387,18 +400,19 @@ public partial class RichEditor
             return (it, Math.Min(off - lineStart, GetParagraphLength(it)));
         }
 
-        foreach (var tp in targets.OrderByDescending(t => Document.Blocks.IndexOf(t)))
+        var blocks = new List<Block>(Document.Blocks.Count + targets.Count);
+        foreach (var block in Document.Blocks)
         {
-            int idx = Document.Blocks.IndexOf(tp);
-            if (idx < 0) { tp.ListType = kind; ApplyMarker(tp); continue; }
+            if (block is not Paragraph tp || !targets.Contains(tp)) { blocks.Add(block); continue; }
             var items = SplitByNewlines(tp);
             foreach (var it in items) { it.ListType = kind; ApplyMarker(it); it.Parent = Document; }
-            Document.Blocks.RemoveAt(idx);
-            for (int k = 0; k < items.Count; k++) Document.Blocks.Insert(idx + k, items[k]);
+            blocks.AddRange(items);
             if (tp == ssP) { var (p2, o2) = MapInto(items, tp, ssO); nSs = new TextPointer(p2, o2); }
             if (tp == seP) { var (p2, o2) = MapInto(items, tp, seO); nSe = new TextPointer(p2, o2); }
             if (tp == cpP) { var (p2, o2) = MapInto(items, tp, cpO); nCp = new TextPointer(p2, o2); }
         }
+        Document.Blocks.Clear();
+        Document.Blocks.AddRange(blocks);
         if (nSs != null) _selStart = nSs;
         if (nSe != null) _selEnd = nSe;
         if (nCp != null) _caret = nCp;
@@ -418,15 +432,31 @@ public partial class RichEditor
         // LineSpacing/LineHeight, MarginRight/MarginTop/Bottom, IsQuote and HeadingLevel — the same loss
         // CloneFormat was introduced to fix for the Enter-split path.
         Paragraph NewPara() => p.CloneFormat();
+        // A blank line's item keeps the character format of the line break that made it: with a plain run its line was
+        // shorter than the ones around it and typed at 10 pt.
+        void Close(Paragraph done, Run? like)
+        {
+            if (done.Inlines.Count == 0)
+            {
+                var empty = like != null ? (Run)like.Clone() : new Run();
+                empty.Text = "";
+                empty.NavigateUri = null;
+                empty.Parent = done;
+                done.Inlines.Add(empty);
+            }
+            result.Add(done);
+        }
         var cur = NewPara();
+        Run? lastBroken = null;
         foreach (var inl in p.Inlines)
         {
             if (inl is Run run && run.Text != null && run.Text.Contains('\n'))
             {
+                lastBroken = run;
                 var parts = run.Text.Split('\n');
                 for (int k = 0; k < parts.Length; k++)
                 {
-                    if (k > 0) { result.Add(cur); cur = NewPara(); }
+                    if (k > 0) { Close(cur, run); cur = NewPara(); }
                     if (parts[k].Length > 0)
                     {
                         var nr = (Run)run.Clone();
@@ -450,9 +480,7 @@ public partial class RichEditor
                 cur.Inlines.Add(inl);
             }
         }
-        result.Add(cur);
-        foreach (var pp in result)
-            if (pp.Inlines.Count == 0) pp.Inlines.Add(new Run { Text = "" });
+        Close(cur, lastBroken);
         return result;
     }
 
@@ -560,7 +588,7 @@ public partial class RichEditor
                 if (len > 0)
                     new TextRange(new TextPointer(p, 0), new TextPointer(p, len)).ApplyPropertyValue(styleAction);
                 else
-                    foreach (var inl in p.Inlines) if (inl is Run run) styleAction(run);
+                    foreach (var inl in p.Inlines) if (inl is Run run) TextRange.StyleEmptyRun(run, styleAction);
             }
         }
     }

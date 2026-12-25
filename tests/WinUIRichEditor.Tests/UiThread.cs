@@ -194,4 +194,27 @@ internal static class UiThread
         }
         throw new TimeoutException("The hosted content never loaded.");
     }
+
+    /// <summary>Asks a hosted editor to draw and waits until it has. A minimized window draws nothing, and the window of a
+    /// run on somebody's desktop does get minimized: every draw waited for then failed after its whole time, now and then and
+    /// for no visible reason. It is shown again, without taking the focus.</summary>
+    public static void WaitForDraw(WinUIRichEditor.Controls.RichEditor ed)
+    {
+        bool drew = false;
+        RunAsync(async () =>
+        {
+            int before = ed.DrawPasses;
+            typeof(WinUIRichEditor.Controls.RichEditor).GetMethod("InvalidateCanvas", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(ed, null);
+            for (int i = 0; i < 1200 && ed.DrawPasses == before; i++)
+            {
+                if (HostPresenter is { State: Microsoft.UI.Windowing.OverlappedPresenterState.Minimized } p) p.Restore(activateWindow: false);
+                await System.Threading.Tasks.Task.Delay(25);
+            }
+            drew = ed.DrawPasses > before;
+        });
+        Xunit.Assert.True(drew, "no draw pass");
+    }
+
+    /// <summary>The host window's presenter, on the UI thread.</summary>
+    internal static Microsoft.UI.Windowing.OverlappedPresenter? HostPresenter => _host?.AppWindow.Presenter as Microsoft.UI.Windowing.OverlappedPresenter;
 }

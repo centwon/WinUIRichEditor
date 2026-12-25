@@ -187,6 +187,7 @@ public partial class RichEditor
     {
         _pageEdgeText.Clear();
         if (Document == null) return;
+        (_drawTop, _drawBottom) = (clipTop, clipBottom);
         double width = _layoutWidth;
         const double listIndent = 10;
         var map = EnsureBlockLayout(width);
@@ -234,6 +235,13 @@ public partial class RichEditor
             }
         }
     }
+
+    // The slice of the document the current walk draws, for the cells of its tables: a table was drawn whole whenever any
+    // of it showed, so each caret blink and scroll step redrew all of it — 230 ms a frame at 1,000 rows (measured
+    // 2026-12-25), and past LayoutCacheCap cells every one of them was shaped again each time. A cell, or a block in
+    // one, outside the slice is stepped over by its height.
+    private double _drawTop, _drawBottom;
+    private bool OutsideDrawn(double top, double bottom) => bottom < _drawTop - 2 || top > _drawBottom + 2;
 
     // The paragraphs at the edges of the page being drawn whose text reaches past its line boxes (spacing under 120 %).
     // The page's content clip ends exactly at the box of its last line, so that line lost its bottom, what was cut showed
@@ -593,7 +601,7 @@ public partial class RichEditor
                 }
                 catch (Exception ex) { RichEditorDiagnostics.Report(ex); }
             }
-            from = idx + 1;
+            from = idx + q.Length; // the matches the counter counts (GetFindMatchPosition)
         }
     }
 

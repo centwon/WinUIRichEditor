@@ -35,6 +35,9 @@ public class TableCell : TextElement
         Blocks.Add(new Paragraph { Inlines = { new Run { Text = "" } } });
     }
 
+    // For Clone, which fills Blocks itself: every undo step built a paragraph and a run per cell only to drop them.
+    private TableCell(bool empty) { }
+
     /// <summary>Creates a cell wrapping an existing paragraph.</summary>
     public TableCell(Paragraph paragraph)
     {
@@ -78,8 +81,7 @@ public class TableCell : TextElement
     /// <inheritdoc/>
     public override TextElement Clone()
     {
-        var tc = new TableCell { Background = Background, VerticalAlignment = VerticalAlignment };
-        tc.Blocks.Clear();
+        var tc = new TableCell(empty: true) { Background = Background, VerticalAlignment = VerticalAlignment };
         foreach (var b in Blocks)
         {
             if (b.Clone() is Block bc)

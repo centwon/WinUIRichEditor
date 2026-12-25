@@ -40,7 +40,12 @@ public partial class RichEditorView : UserControl
     // two copies in step.
     public static readonly DependencyProperty ShowStatusBarProperty = DependencyProperty.Register(
         nameof(ShowStatusBar), typeof(bool), typeof(RichEditorView),
-        new PropertyMetadata(true, (d, e) => ((RichEditorView)d)._statusBar.Visibility = (bool)e.NewValue ? Visibility.Visible : Visibility.Collapsed));
+        new PropertyMetadata(true, (d, e) =>
+        {
+            var view = (RichEditorView)d;
+            view._statusBar.Visibility = (bool)e.NewValue ? Visibility.Visible : Visibility.Collapsed;
+            view.UpdateStatus(); // nothing kept it up to date while it was hidden
+        }));
 
     /// <summary>The editor's zoom factor (1.0 = 100%). A thin proxy over <see cref="RichEditor.Zoom"/> /
     /// <see cref="RichEditor.SetZoom"/> — the port keeps zoom on the editor (engine-level crisp scaling),
@@ -161,6 +166,7 @@ public partial class RichEditorView : UserControl
 
     private void UpdateStatus()
     {
+        if (_statusBar.Visibility != Visibility.Visible) return; // counts and page breaks nobody sees
         var (chars, words, line, col) = Editor.GetStatus();
         string text = string.Format(RichEditorLocalization.GetString("StatusFormat"), chars, words, line, col);
         if (Editor.IsPaged)

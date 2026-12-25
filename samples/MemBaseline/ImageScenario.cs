@@ -89,10 +89,8 @@ internal sealed class ImageScenario
                 await Settle();
                 Log($"c{c} inserted", $"inDoc={ImagesInDocument()} jpeg={cycleBytes / 1048576.0:N1}MB");
 
-                Invoke("SelectAll");
-                Invoke("PushUndo", (string?)null);
-                Invoke("DeleteSelection");
-                Invoke("AfterEdit");
+                _editor.SelectAll();
+                _editor.DeleteSelection(); // its own undo step, as the Delete key's
                 await Settle();
                 Log($"c{c} edit-del", $"inDoc={ImagesInDocument()}");
             }
@@ -198,13 +196,6 @@ internal sealed class ImageScenario
         long n = 0;
         foreach (var cycle in photos) foreach (var p in cycle) n += p.Length;
         return n;
-    }
-
-    private void Invoke(string method, params object?[] args)
-    {
-        var m = typeof(RichEditor).GetMethod(method, Priv, args.Length == 0 ? Type.EmptyTypes : [typeof(string)])
-            ?? throw new MissingMethodException(nameof(RichEditor), method);
-        m.Invoke(_editor, args);
     }
 
     private static int EnvInt(string name, int fallback)

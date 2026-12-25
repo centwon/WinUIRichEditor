@@ -152,6 +152,7 @@ public partial class RichEditor
         }
 
         PushUndo(null);
+        _tableRowHeights.Clear(); // the cell it leaves is not the caret's, which AfterEdit measures: its row kept its height
         var moving = copy ? (Block)blk.Clone() : blk;
         if (!copy) source.Remove(blk);
         if (off > 0 && off < len)
@@ -192,6 +193,7 @@ public partial class RichEditor
         if (!copy && ReferenceEquals(host, p) && (off == from || off == from + 1)) return false; // already there
 
         PushUndo(null);
+        _tableRowHeights.Clear(); // see DropBlock
         var moving = copy ? (Inline)obj.Clone() : obj;
         if (!copy)
         {

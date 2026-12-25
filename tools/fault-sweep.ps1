@@ -131,7 +131,14 @@ $VK_RIGHT = 0x27; $VK_LEFT = 0x25; $VK_DOWN = 0x28; $VK_UP = 0x26
 $VK_HOME = 0x24; $VK_END = 0x23; $VK_PRIOR = 0x21; $VK_NEXT = 0x22
 $VK_RETURN = 0x0D; $VK_BACK = 0x08; $VK_CONTROL = 0x11
 
-function Beat { Start-Sleep -Milliseconds 160 }
+# Another window can come to the front in the middle of the run, and the rest of the keys would go into it.
+function Assert-Foreground {
+    if ([Sweep]::GetForegroundWindow() -eq $h) { return }
+    Write-Host "ABORT: the demo lost the foreground - no more keystrokes"
+    $proc | Stop-Process -Force
+    exit 1
+}
+function Beat { Start-Sleep -Milliseconds 160; Assert-Foreground }
 
 # Click into the body text first: without focus on the editor's canvas the keystrokes below go nowhere,
 # and the run still LOOKS fine (it renders, and rendering alone is enough to raise the AOT fault). The
@@ -150,8 +157,9 @@ Start-Sleep -Milliseconds 500
 "phase 2: typing past the wrap"
 [Sweep]::Vk($VK_END); Beat
 "the quick brown fox jumps over the lazy dog and keeps going well past the wrap point ".ToCharArray() |
-    ForEach-Object { [Sweep]::Char($_); Start-Sleep -Milliseconds 12 }
+    ForEach-Object { Assert-Foreground; [Sweep]::Char($_); Start-Sleep -Milliseconds 12 }
 Start-Sleep -Milliseconds 500
+Assert-Foreground
 1..4 | ForEach-Object { [Sweep]::Vk($VK_UP); Beat }
 1..4 | ForEach-Object { [Sweep]::Vk($VK_DOWN); Beat }
 
@@ -165,7 +173,7 @@ Start-Sleep -Milliseconds 500
 # 4. Structural edits: split a paragraph, delete back over it, select all.
 "phase 4: edits"
 [Sweep]::Vk($VK_RETURN); Beat
-"second line".ToCharArray() | ForEach-Object { [Sweep]::Char($_); Start-Sleep -Milliseconds 12 }
+"second line".ToCharArray() | ForEach-Object { Assert-Foreground; [Sweep]::Char($_); Start-Sleep -Milliseconds 12 }
 1..6 | ForEach-Object { [Sweep]::Vk($VK_BACK); Beat }
 [Sweep]::Chord($VK_CONTROL, 0x41); Beat        # Ctrl+A
 [Sweep]::Vk($VK_RIGHT); Beat

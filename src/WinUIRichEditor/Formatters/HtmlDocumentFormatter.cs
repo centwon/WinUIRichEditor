@@ -157,6 +157,7 @@ public static class HtmlDocumentFormatter
     private static FlowDocument Finish(FlowDocument doc)
     {
         doc.HeadingFormatsApplied = true;
+        foreach (var p in BlockWalk.Paragraphs(doc.Blocks)) FoldSourceBreaks(p);
         return RunNormalizer.Compact(doc);
     }
 
@@ -196,6 +197,7 @@ public static class HtmlDocumentFormatter
         var doc = new HtmlDocument { OptionUseIdAttribute = false };
         doc.LoadHtml(html);
         CapDepth(doc.DocumentNode);
+        DropHidden(doc.DocumentNode);
         return doc;
     }
 
@@ -242,7 +244,25 @@ public static class HtmlDocumentFormatter
 
     // Elements whose content is never document text.
     private static bool IsIgnored(string name) => name.ToLowerInvariant() is
-        "#comment" or "script" or "style" or "head" or "meta" or "link" or "template" or "title";
+        "#comment" or "script" or "style" or "head" or "meta" or "link" or "template" or "title" or "svg" or "select";
+
+    // What a browser does not show — a mail's preheader, a page's closed menus — came in as text (upstream round 37).
+    // Emptied and renamed to an element that is ignored, not taken out: HtmlNode.Remove looks its node up among its
+    // siblings (40,000 of them took seconds), and markup with nothing else in it was read as plain text. A <col> stays: its
+    // cells are there (ParseTable).
+    private static void DropHidden(HtmlNode root)
+    {
+        foreach (var n in root.Descendants().Where(n => n.NodeType == HtmlNodeType.Element && n.Name is not ("col" or "colgroup") && IsHidden(n)).ToList())
+        {
+            n.RemoveAllChildren();
+            n.Name = "template";
+        }
+    }
+
+    // The last of several display declarations is the one that counts.
+    private static bool IsHidden(HtmlNode n)
+        => n.Attributes.Contains("hidden")
+           || (RxDisplay.Matches(Attr(n, "style")) is { Count: > 0 } all && all[^1].Groups[1].Value.Equals("none", StringComparison.OrdinalIgnoreCase));
 
     private static FlowDocument BuildDocument(HtmlDocument doc, string html)
     {
@@ -258,8 +278,9 @@ public static class HtmlDocumentFormatter
             // simply had no content: our own export of an empty document is `<p style="…"></p>`, whose
             // walk yields no block, and dumping the source then put the editor's own tags on screen as
             // literal body text (save an empty document as HTML, reopen it, and there they were).
-            // An element node anywhere is the discriminator: markup in, empty paragraph out.
-            bool wasMarkup = root.Descendants().Any(n => n.NodeType == HtmlNodeType.Element);
+            // An element node anywhere is the discriminator: markup in, empty paragraph out. (Of the whole input: an empty
+            // <body> holds none.)
+            bool wasMarkup = doc.DocumentNode.Descendants().Any(n => n.NodeType == HtmlNodeType.Element);
             var p = new Paragraph();
             if (!wasMarkup) p.Inlines.Add(new Run { Text = Decode(html) });
             flowDoc.Blocks.Add(p);
@@ -326,8 +347,8 @@ public static class HtmlDocumentFormatter
     }
 
     // The text style a block element gives everything inside it: a <p style="color:red;font-size:14pt">, an <li> or an
-    // <h1> passes its run formatting down (upstream #116). Background is not here: on a block element it is the
-    // paragraph's (ApplyBlockLeafFormat), not its runs'.
+    // <h1> passes its run formatting down (upstream #116). Background is an inline wrapper's only: on a block element it is
+    // the paragraph's (ApplyBlockLeafFormat), not its runs'.
     private readonly struct InheritedTextStyle
     {
         public FontWeight Weight { get; init; }
@@ -337,37 +358,74 @@ public static class HtmlDocumentFormatter
         public string? Family { get; init; }
         public bool Underline { get; init; }
         public bool Strike { get; init; }
+        public Color? Background { get; init; }
+        /// <summary>The table cell's alignment, for the paragraphs in it that state none.</summary>
+        public TextAlignment Align { get; init; }
+        /// <summary>A list item's style, which the paragraphs and containers in it start from. Elsewhere they start afresh.</summary>
+        public bool Item { get; init; }
 
         public static readonly InheritedTextStyle Default = new()
         {
             Weight = FontWeightValues.Normal,
             Style = FontStyle.Normal,
             Size = 10,
+            Align = TextAlignment.Left, // WinUI's default(TextAlignment) is Center
         };
 
-        public static InheritedTextStyle FromBlockLeaf(HtmlNode node, string name)
+        public static InheritedTextStyle FromBlockLeaf(HtmlNode node, string name, InheritedTextStyle around = default)
         {
             double size = HeadingSize(name, out var weight);
             var style = FontStyle.Normal;
             Color? color = null, ignoredBg = null; // background-color belongs on Paragraph.Background, not runs
             string? family = null;
             bool underline = false, strike = false;
+            if (around.Item)
+            {
+                if (!(name.Length == 2 && name[0] == 'h')) (size, weight) = (around.Size, around.Weight); // not <h1>, nor <th>
+                (style, color, family, underline, strike) = (around.Style, around.Color, around.Family, around.Underline, around.Strike);
+            }
             ApplyInlineStyle(Attr(node, "style"), ref weight, ref style, ref color, ref size, ref ignoredBg, ref family, ref underline, ref strike);
             return new InheritedTextStyle
             {
                 Weight = weight, Style = style, Color = color, Size = size,
-                Family = family, Underline = underline, Strike = strike,
+                Family = family, Underline = underline, Strike = strike, Align = TextAlignment.Left, Item = around.Item,
             };
         }
+    }
+
+    // The line of text a walk has open. An object, because an inline element on the line walks into the same one.
+    private sealed class OpenLine
+    {
+        public Paragraph? Current;
+        public bool PendingSpace;
+        public int Start; // the blocks before the element being walked
     }
 
     // Recursively walks the DOM, emitting Paragraph/TableBlock/ImageBlock as it goes. Consecutive inline
     // siblings accumulate into a single paragraph, flushed whenever a block-level element is encountered.
     private static void WalkBlocks(HtmlNode node, FlowDocument flow, string? linkUri = null, InheritedTextStyle? inherited = null)
     {
-        var inh = inherited ?? InheritedTextStyle.Default;
-        Paragraph? current = null;
+        var line = new OpenLine { Start = flow.Blocks.Count };
+        WalkBlocks(node, flow, linkUri, inherited ?? InheritedTextStyle.Default, line);
+        FlushLine(flow, line);
+    }
 
+    // beforeBlock: what ends the line is a block or a picture, not the end of the element. A line end of a <pre> right
+    // before one is the end of this line and no other, as PreText has it for the last one of all.
+    private static void FlushLine(FlowDocument flow, OpenLine line, bool beforeBlock = false)
+    {
+        if (line.Current != null)
+        {
+            if (beforeBlock && line.Current.Inlines.LastOrDefault() is Run { Text: { Length: > 1 } text } last && text[^1] == '\n') last.Text = text[..^1];
+            else DropClosingBreak(line.Current);
+            if (line.Current.Inlines.Count > 0) flow.Blocks.Add(line.Current);
+        }
+        line.Current = null;
+        line.PendingSpace = false; // never carries across a block boundary
+    }
+
+    private static void WalkBlocks(HtmlNode node, FlowDocument flow, string? linkUri, InheritedTextStyle inh, OpenLine line)
+    {
         // A whitespace-only #text between inline siblings is a WORD SEPARATOR, not layout padding:
         // `<span>a</span> <span>b</span>` reads "a b" everywhere, and dropping it merged them ("ab").
         // MergeCells joins a covered cell's text with exactly that space, which is how a merged cell
@@ -377,27 +435,16 @@ public static class HtmlDocumentFormatter
         // same whitespace before `</p>` is padding, which a browser drops — appending eagerly grew a
         // trailing space on every cycle, the "separator becomes content and accumulates" failure this
         // codebase has now hit four times. A separator is only real once more inline content follows it.
-        bool pendingSpace = false;
-        void Flush()
-        {
-            if (current != null)
-            {
-                DropClosingBreak(current);
-                if (current.Inlines.Count > 0) flow.Blocks.Add(current);
-            }
-            current = null;
-            pendingSpace = false; // never carries across a block boundary
-        }
+        void Flush() => FlushLine(flow, line, beforeBlock: true);
 
         // Call immediately before adding inline content, once that content is certain.
         void TakeSpace()
         {
-            if (!pendingSpace) return;
-            pendingSpace = false;
-            if (current is { } p && p.Inlines.Count > 0 && p.Inlines[^1] is Run prev
+            if (!line.PendingSpace) return;
+            line.PendingSpace = false;
+            if (line.Current is { } p && p.Inlines.Count > 0 && p.Inlines[^1] is Run prev
                 && !string.IsNullOrEmpty(prev.Text)
-                && !prev.Text.EndsWith(" ", StringComparison.Ordinal)
-                && !prev.Text.EndsWith("\n", StringComparison.Ordinal))
+                && !EndsInSpace(prev.Text))
                 p.Inlines.Add(new Run
                 {
                     Text = " ",
@@ -407,9 +454,12 @@ public static class HtmlDocumentFormatter
                     FontFamily = inh.Family,
                     TextDecorations = MakeDecorations(inh.Underline, inh.Strike),
                     NavigateUri = linkUri,
+                    Background = inh.Background,
                     Foreground = !string.IsNullOrEmpty(linkUri) ? Colors.Blue : inh.Color
                 });
         }
+
+        Paragraph NewLine() => new() { TextAlignment = inh.Align };
 
         foreach (var child in node.ChildNodes)
         {
@@ -439,17 +489,17 @@ public static class HtmlDocumentFormatter
                     // paragraphs and swallows it — and "a paragraph holding nothing but the table" is the
                     // ordinary shape of an inline table, so this is the common case.
                     bool opensParagraph = Attr(child, "data-are-opens") == "1";
-                    if (current == null && !opensParagraph && flow.Blocks.Count > 0 && flow.Blocks[^1] is Paragraph lastPara)
+                    if (line.Current == null && !opensParagraph && flow.Blocks.Count > 0 && flow.Blocks[^1] is Paragraph lastPara)
                     {
                         // Reopen that paragraph as the pending one (Flush re-adds it): HTML parsers close
                         // a <p> when a <table> starts, so the text that followed the table arrives as a
                         // later sibling and has to land back on the same line.
                         flow.Blocks.RemoveAt(flow.Blocks.Count - 1);
-                        current = lastPara;
+                        line.Current = lastPara;
                     }
-                    current ??= new Paragraph();
+                    line.Current ??= NewLine();
                     TakeSpace();
-                    current.Inlines.Add(it);
+                    line.Current.Inlines.Add(it);
                     continue;
                 }
                 Flush();
@@ -460,7 +510,7 @@ public static class HtmlDocumentFormatter
                 {
                     var holder = child.OwnerDocument.CreateElement("div");
                     holder.AppendChild(caption!.CloneNode(true));
-                    WalkBlocks(holder, flow, linkUri, inherited);
+                    WalkBlocks(holder, flow, linkUri, inh);
                 }
                 if (caption != null && !below) WalkCaption();
                 if (tbl != null) flow.Blocks.Add(tbl);
@@ -482,15 +532,17 @@ public static class HtmlDocumentFormatter
                         // block-or-media), so `current` is null by the time we get here, and rejoining the
                         // PRECEDING paragraph swallowed the image's line — on every second round trip a
                         // picture on its own line jumped up into the paragraph above it.
+                        // And only a line of the same element: a page's <p> that begins with an icon has no marker, and the
+                        // icon went to the end of the paragraph above.
                         bool imgOpens = Attr(child, "data-are-opens") == "1";
-                        if (current != null)
-                            current.Inlines.Add(icon);
-                        else if (!imgOpens && flow.Blocks.Count > 0 && flow.Blocks[flow.Blocks.Count - 1] is Paragraph lastP)
+                        if (line.Current != null)
+                            line.Current.Inlines.Add(icon);
+                        else if (!imgOpens && flow.Blocks.Count > line.Start && flow.Blocks[flow.Blocks.Count - 1] is Paragraph lastP)
                             lastP.Inlines.Add(icon);
                         else
                         {
-                            current = new Paragraph();
-                            current.Inlines.Add(icon);
+                            line.Current = NewLine();
+                            line.Current.Inlines.Add(icon);
                         }
                     }
                     else
@@ -517,11 +569,11 @@ public static class HtmlDocumentFormatter
                 // A bare space before a <br/> is padding: it renders at the end of a line, invisibly.
                 // A space this library MEANT to keep there is written as &nbsp; (see EmitInline), so it
                 // arrives as content and never reaches this branch.
-                pendingSpace = false;
-                current ??= new Paragraph();
+                line.PendingSpace = false;
+                line.Current ??= NewLine();
                 // The break belongs to the text around it, and takes its formatting: plain, it cut that text into three runs,
                 // and the caret at the start of the line below read — and typed — at the default size.
-                current.Inlines.Add(new Run
+                line.Current.Inlines.Add(new Run
                 {
                     Text = "\n",
                     FontWeight = NormalizeWeight(inh.Weight),
@@ -530,17 +582,18 @@ public static class HtmlDocumentFormatter
                     FontFamily = inh.Family,
                     TextDecorations = MakeDecorations(inh.Underline, inh.Strike),
                     NavigateUri = linkUri,
+                    Background = inh.Background,
                     Foreground = hasLink ? Colors.Blue : inh.Color
                 });
             }
-            else if (name == "#text")
+            else if (name == "#text" && PreOf(child) == null)
             {
                 string t = Decode(child.InnerText);
                 if (!IsCollapsibleWhitespace(t))
                 {
                     TakeSpace();
-                    current ??= new Paragraph();
-                    current.Inlines.Add(new Run
+                    line.Current ??= NewLine();
+                    line.Current.Inlines.Add(new Run
                     {
                         Text = CollapseWhitespace(t),
                         FontWeight = NormalizeWeight(inh.Weight),
@@ -549,19 +602,26 @@ public static class HtmlDocumentFormatter
                         FontFamily = inh.Family,
                         TextDecorations = MakeDecorations(inh.Underline, inh.Strike),
                         NavigateUri = linkUri,
+                        Background = inh.Background,
                         Foreground = hasLink ? Colors.Blue : inh.Color
                     });
                 }
-                else if (current is { Inlines.Count: > 0 })
+                else if (line.Current is { Inlines.Count: > 0 })
                 {
                     // Only between inline siblings: after a Flush() there is no pending paragraph, so
                     // the newlines a pretty-printer puts BETWEEN blocks stay ignored as before.
-                    pendingSpace = true;
+                    line.PendingSpace = true;
                 }
             }
             else if (IsIgnored(name))
             {
                 // ignore
+            }
+            else if (!BlockOrMedia.Contains(name) && HasBlockOrMedia(child) && !HasBlockChild(child))
+            {
+                // An inline element with a picture in it and nothing that is a block: still part of this line. Walked as a
+                // container, <p>see <span><img></span> here</p> was three lines.
+                WalkBlocks(child, flow, childLink, InlineWrapper(child, name), line);
             }
             else if (HasBlockOrMedia(child))
             {
@@ -578,43 +638,35 @@ public static class HtmlDocumentFormatter
                 if (BlockLeaf.Contains(name) && !HasBlockChild(child))
                 {
                     int at = flow.Blocks.Count;
-                    WalkBlocks(child, flow, childLink, InheritedTextStyle.FromBlockLeaf(child, name));
+                    WalkBlocks(child, flow, childLink, InheritedTextStyle.FromBlockLeaf(child, name, inh));
                     for (int i = at; i < flow.Blocks.Count; i++)
-                        if (flow.Blocks[i] is Paragraph made) ApplyBlockLeafFormat(child, name, made);
+                        if (flow.Blocks[i] is Paragraph made) ApplyBlockLeafFormat(child, name, made, inh.Align);
                 }
                 else
                 {
                     // An inline wrapper (a <span>/<b>/<a> inside a media-holding <h1>) adds its own formatting to the
                     // inherited style, so what it holds does not fall back to unstyled 10pt (upstream #117).
-                    InheritedTextStyle? childInh = null;
-                    if (!BlockOrMedia.Contains(name))
-                    {
-                        var cw = inh.Weight; var cs = inh.Style; var cc = inh.Color;
-                        double sz = inh.Size; Color? ignoredBg = null; var cfam = inh.Family;
-                        bool cunder = inh.Underline, cstrike = inh.Strike;
-                        if (name is "b" or "strong") cw = FontWeightValues.Bold;
-                        else if (name is "i" or "em") cs = FontStyle.Italic;
-                        else if (name == "u") cunder = true;
-                        else if (name is "s" or "strike" or "del") cstrike = true;
-                        ApplyInlineStyle(Attr(child, "style"), ref cw, ref cs, ref cc, ref sz, ref ignoredBg, ref cfam, ref cunder, ref cstrike);
-                        childInh = new InheritedTextStyle
-                        {
-                            Weight = cw, Style = cs, Color = cc, Size = sz,
-                            Family = cfam, Underline = cunder, Strike = cstrike,
-                        };
-                    }
-                    WalkBlocks(child, flow, childLink, childInh);
+                    int at = flow.Blocks.Count;
+                    // In a cell that states an alignment, a container's own goes before the cell's. (Where nothing around it
+                    // states one, a container's is not read, as ever: see above.)
+                    var align = inh.Align == TextAlignment.Left ? inh.Align : OwnAlign(child, name) ?? inh.Align;
+                    WalkBlocks(child, flow, childLink, !BlockOrMedia.Contains(name) ? InlineWrapper(child, name)
+                        : (inh.Item ? inh with { Background = null } : InheritedTextStyle.Default) with { Align = align });
+                    // <blockquote><p>…</p></blockquote>, the way nearly everything writes a quote: the paragraphs in it are
+                    // quotes. Only a blockquote of bare text was one (upstream round 37).
+                    if (name == "blockquote")
+                        for (int i = at; i < flow.Blocks.Count; i++)
+                            if (flow.Blocks[i] is Paragraph quoted) quoted.IsQuote = true;
                 }
             }
             else if (BlockLeaf.Contains(name))
             {
                 Flush();
                 var p = new Paragraph();
-                ApplyBlockLeafFormat(child, name, p);
-                var leafStyle = InheritedTextStyle.FromBlockLeaf(child, name);
+                ApplyBlockLeafFormat(child, name, p, inh.Align);
+                var leafStyle = InheritedTextStyle.FromBlockLeaf(child, name, inh);
                 ParseInlines(child, p, leafStyle.Weight, leafStyle.Style, leafStyle.Color, childLink, leafStyle.Size, hasLink,
-                    background: null, family: leafStyle.Family, underline: leafStyle.Underline, strike: leafStyle.Strike,
-                    pre: name == "pre"); // <pre> keeps its whitespace/newlines verbatim
+                    background: null, family: leafStyle.Family, underline: leafStyle.Underline, strike: leafStyle.Strike);
                 // Empty elements are dropped — foreign HTML uses them for spacing — unless this export
                 // marked one as a blank line the author actually typed (see data-are-empty).
                 bool markedEmpty = Attr(child, "data-are-empty") == "1";
@@ -627,30 +679,61 @@ public static class HtmlDocumentFormatter
             }
             else
             {
-                current ??= new Paragraph();
+                bool underPicture = line.Current == null && name == "#text" && flow.Blocks.Count > line.Start && flow.Blocks[^1] is ImageBlock;
+                line.Current ??= NewLine();
                 // Unlike the branches above, this one may contribute NOTHING (an empty or ignorable
                 // element), and a separator with no content after it is the trailing space again — so
                 // take it back if nothing followed.
-                int before = current.Inlines.Count;
+                int before = line.Current.Inlines.Count;
                 TakeSpace();
-                int afterSpace = current.Inlines.Count;
+                int afterSpace = line.Current.Inlines.Count;
                 // The node itself (not just its children) goes through the inline path, so a bare
                 // formatted element with no block wrapper keeps its own tag/style formatting.
                 // Parent link context is passed; the node's own <a>/style is read inside.
-                ParseInlineNode(child, current, inh.Weight, inh.Style, inh.Color, uri: linkUri, baseSize: inh.Size,
-                    inLink: !string.IsNullOrEmpty(linkUri), background: null, family: inh.Family,
+                ParseInlineNode(child, line.Current, inh.Weight, inh.Style, inh.Color, uri: linkUri, baseSize: inh.Size,
+                    inLink: !string.IsNullOrEmpty(linkUri), background: inh.Background, family: inh.Family,
                     underline: inh.Underline, strike: inh.Strike);
-                if (afterSpace > before && current.Inlines.Count == afterSpace)
-                    current.Inlines.RemoveAt(afterSpace - 1);
+                if (afterSpace > before && line.Current.Inlines.Count == afterSpace)
+                    line.Current.Inlines.RemoveAt(afterSpace - 1);
+                // A picture that is a block here stood on the line that this line end of the <pre> ends.
+                if (underPicture && line.Current.Inlines.LastOrDefault() is Run { Text: ['\n', ..] } first)
+                {
+                    first.Text = first.Text[1..];
+                    if (first.Text.Length == 0) line.Current = null;
+                }
             }
         }
 
-        Flush();
+        InheritedTextStyle InlineWrapper(HtmlNode node, string name)
+        {
+            var cw = inh.Weight; var cs = inh.Style; var cc = inh.Color;
+            double sz = inh.Size; Color? cbg = inh.Background; var cfam = inh.Family;
+            bool cunder = inh.Underline, cstrike = inh.Strike;
+            ApplyElement(node, name, ref cw, ref cs, ref cc, ref sz, ref cbg, ref cfam, ref cunder, ref cstrike);
+            ApplyInlineStyle(Attr(node, "style"), ref cw, ref cs, ref cc, ref sz, ref cbg, ref cfam, ref cunder, ref cstrike);
+            return new InheritedTextStyle
+            {
+                Weight = cw, Style = cs, Color = cc, Size = sz, Background = cbg,
+                Family = cfam, Underline = cunder, Strike = cstrike, Align = inh.Align, Item = inh.Item,
+            };
+        }
     }
 
-    private static void ParseList(HtmlNode listNode, FlowDocument flow, ListKind kind, int level, string? linkUri)
+    private static bool IsList(HtmlNode n)
+        => n.Name.Equals("ul", StringComparison.OrdinalIgnoreCase) || n.Name.Equals("ol", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsInlineTable(HtmlNode n)
+        => n.Name.Equals("table", StringComparison.OrdinalIgnoreCase) && Attr(n, "data-are-inline") == "1";
+
+    // Whether an element holds <li>s of the list it stands in, or a table that is a block — a list in it has its own.
+    private static bool HoldsItems(HtmlNode n)
+        => n.ChildNodes.Any(c => c.Name.Equals("li", StringComparison.OrdinalIgnoreCase) || (!IsList(c) && HoldsItems(c)));
+    private static bool HoldsBlockTable(HtmlNode n)
+        => n.ChildNodes.Any(c => !IsInlineTable(c) && (c.Name.Equals("table", StringComparison.OrdinalIgnoreCase) || (!IsList(c) && HoldsBlockTable(c))));
+
+    private static void ParseList(HtmlNode listNode, FlowDocument flow, ListKind kind, int level, string? linkUri, ListMarkerStyle? markerOf = null)
     {
-        var marker = ListMarkerFromCss(ReadStyleValue(listNode, "list-style-type"));
+        var marker = markerOf ?? ListMarkerFromCss(ReadStyleValue(listNode, "list-style-type"));
 
         // ONE pass, in document order. Two things live side by side here and the order between them is
         // the content's order, not a category order:
@@ -664,17 +747,42 @@ public static class HtmlDocumentFormatter
         // the second shape did, and it silently REORDERED the first: every nested item was emitted ahead
         // of the item it belongs under, so an ordinary sub-bullet moved above its parent on every HTML
         // round trip. Walk the children once and the order takes care of itself.
+        // What stands between the items — text, or a paragraph — is no item, and is kept as what it is (it was not read at
+        // all: upstream round 37). Gathered, so that a line of text and tags stays one paragraph. A <br> or an &nbsp;
+        // between two items, which old pages are full of, is nothing to keep: a paragraph there began the numbers again.
+        HtmlNode? loose = null;
+        void FlushLoose()
+        {
+            if (loose != null && loose.Descendants().Any(n => n.NodeType == HtmlNodeType.Text
+                    ? !string.IsNullOrWhiteSpace(Decode(n.InnerText)) : n.Name.ToLowerInvariant() is "img" or "hr" or "table"))
+                WalkBlocks(loose, flow, linkUri);
+            loose = null;
+        }
         foreach (var child in listNode.ChildNodes)
         {
-            bool isSub = child.Name.Equals("ul", StringComparison.OrdinalIgnoreCase)
-                      || child.Name.Equals("ol", StringComparison.OrdinalIgnoreCase);
+            bool isItem = child.Name.Equals("li", StringComparison.OrdinalIgnoreCase);
+            bool isSub = IsList(child);
+            if (!isItem && !isSub)
+            {
+                if (IsIgnored(child.Name)) continue;
+                if (loose == null && child.Name == "#text" && IsCollapsibleWhitespace(child.InnerText)) continue;
+                if (HoldsItems(child)) // items a <div> wraps are this list's all the same
+                {
+                    FlushLoose();
+                    ParseList(child, flow, kind, level, linkUri, marker);
+                    continue;
+                }
+                loose ??= child.OwnerDocument.CreateElement("div");
+                loose.AppendChild(child.CloneNode(true));
+                continue;
+            }
+            FlushLoose();
             if (isSub)
             {
                 ParseList(child, flow, child.Name.Equals("ol", StringComparison.OrdinalIgnoreCase) ? ListKind.Ordered : ListKind.Bullet,
                           level + 1, linkUri);
                 continue;
             }
-            if (!child.Name.Equals("li", StringComparison.OrdinalIgnoreCase)) continue;
 
             var p = new Paragraph { ListType = kind, ListLevel = Math.Min(level, 8), ListMarker = marker }; // RTF's and JSON's range
             // An <li> that was also a heading (see the export's data-are-h): HTML has no tag for both.
@@ -692,15 +800,22 @@ public static class HtmlDocumentFormatter
             // Our own inline table on the item's line: the inline reader knows no tables and flattened it to its cells' text —
             // structure, other cells and their links gone (the port's fuzz, seed 1488, 2026-11-01). The item is read the way
             // a <p> holding one is (WalkBlocks), its sublists left to the loop below, and what that made lands in this item.
-            if (child.ChildNodes.Any(n => n.Name.Equals("table", StringComparison.OrdinalIgnoreCase) && Attr(n, "data-are-inline") == "1"))
+            // A page's own table is a block, which no list line holds: it follows the item, and so does what comes after it
+            // (its cells ran together in the item's text: upstream round 37).
+            List<Block>? following = null;
+            bool blockTable = HoldsBlockTable(child);
+            if (blockTable || child.ChildNodes.Any(IsInlineTable))
             {
                 var item = child.CloneNode(true);
-                foreach (var sub in item.ChildNodes.Where(n => n.Name.Equals("ul", StringComparison.OrdinalIgnoreCase) || n.Name.Equals("ol", StringComparison.OrdinalIgnoreCase)).ToList())
-                    sub.Remove();
+                foreach (var sub in item.ChildNodes.Where(IsList).ToList()) sub.Remove();
                 var walked = new FlowDocument();
-                WalkBlocks(item, walked, linkUri, liStyle);
-                foreach (var made in walked.Blocks.OfType<Paragraph>())
+                WalkBlocks(item, walked, linkUri, liStyle with { Item = true });
+                foreach (var b in walked.Blocks)
+                {
+                    if (following != null || b is not Paragraph { ListType: ListKind.None } made) { (following ??= new List<Block>()).Add(b); continue; }
+                    if (blockTable && p.Inlines.Count > 0) p.Inlines.Add(new Run { Text = "\n", FontSize = liStyle.Size });
                     foreach (var inl in made.Inlines) { inl.Parent = p; p.Inlines.Add(inl); }
+                }
             }
             else ParseInlines(child, p, liStyle.Weight, liStyle.Style, liStyle.Color, uri: linkUri, baseSize: liStyle.Size,
                 inLink: !string.IsNullOrEmpty(linkUri), background: null, family: liStyle.Family,
@@ -713,11 +828,13 @@ public static class HtmlDocumentFormatter
             if (markedEmpty) p.Inlines.Clear();
             else DropClosingBreak(p);
             if (p.Inlines.Count > 0 || markedEmpty) flow.Blocks.Add(p);
+            if (following != null) foreach (var b in following) flow.Blocks.Add(b);
 
             // A sublist nested INSIDE the item (the shape most other producers emit) still follows it.
-            foreach (var nested in child.ChildNodes.Where(n => n.Name.Equals("ul", StringComparison.OrdinalIgnoreCase) || n.Name.Equals("ol", StringComparison.OrdinalIgnoreCase)))
+            foreach (var nested in child.ChildNodes.Where(IsList))
                 ParseList(nested, flow, nested.Name.Equals("ol", StringComparison.OrdinalIgnoreCase) ? ListKind.Ordered : ListKind.Bullet, level + 1, linkUri);
         }
+        FlushLoose();
     }
 
     // A <br> that ends its block makes no line of its own: "text<br>" is one line in every browser, and "<div><br></div>" —
@@ -739,21 +856,29 @@ public static class HtmlDocumentFormatter
         return m.Success ? m.Groups[1].Value.Trim() : null;
     }
 
-    private static TextAlignment ReadAlign(HtmlNode node)
+    // The text alignment a node's align attribute or text-align states, or null when it states none.
+    private static TextAlignment? StatedAlign(HtmlNode node)
     {
         string a = Attr(node, "align").ToLowerInvariant();
         var style = Attr(node, "style").ToLowerInvariant();
         var m = RxTextAlign.Match(style);
         if (m.Success) a = m.Groups[1].Value;
-        return a switch { "center" => TextAlignment.Center, "right" => TextAlignment.Right, "justify" => TextAlignment.Justify, _ => TextAlignment.Left };
+        return a switch
+        {
+            "center" => TextAlignment.Center, "right" or "end" => TextAlignment.Right, "justify" => TextAlignment.Justify,
+            "left" or "start" => TextAlignment.Left, _ => null,
+        };
     }
+
+    // That, or what the element itself is for.
+    private static TextAlignment? OwnAlign(HtmlNode node, string name) => StatedAlign(node) ?? (name == "center" ? TextAlignment.Center : null);
 
     // Heading sizes in points (pt), mirroring RichEditor.HeadingFontSize.
     // Constant patterns, built once: the static Regex calls went through a 15-entry cache that this file's
     // patterns alone outnumber, so a paste re-parsed them per style attribute.
     private static readonly System.Text.RegularExpressions.Regex RxTr = new("<tr[\\s>]", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     private static readonly System.Text.RegularExpressions.Regex RxTable = new("<table", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-    private static readonly System.Text.RegularExpressions.Regex RxTextAlign = new("(?<![\\w-])text-align\\s*:\\s*(left|center|right|justify)");
+    private static readonly System.Text.RegularExpressions.Regex RxTextAlign = new("(?<![\\w-])text-align\\s*:\\s*(left|center|right|justify|start|end)");
     private static readonly System.Text.RegularExpressions.Regex RxCssSpace = new("[ \t\r\n\f\v]+");
     private static readonly System.Text.RegularExpressions.Regex RxFontWeight = new(@"(?<![\w-])font-weight\s*:\s*([^;]+)");
     // Anchored at a declaration start ("--x-text-decoration:underline" or a font name holding the words is not one), with
@@ -768,9 +893,13 @@ public static class HtmlDocumentFormatter
     private static readonly System.Text.RegularExpressions.Regex RxFontFamily = new("(?<![\\w-])font-family\\s*:\\s*([^;]+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
     // The property itself, not one ending in its name: Word writes mso-bidi-font-size and mso-fareast-font-family for
     // other scripts beside (or without) the real one, and the first match won.
-    private static readonly System.Text.RegularExpressions.Regex RxFontSize = new("(?<![\\w-])font-size\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)\\s*(px|pt|rem|em|%)?");
-    private static readonly System.Text.RegularExpressions.Regex RxMarginLeft = new("(?<![\\w-])margin-left\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)\\s*(px|pt)?");
-    private static readonly System.Text.RegularExpressions.Regex RxPaddingLeft = new("(?<![\\w-])padding-left\\s*:\\s*([0-9]+(?:\\.[0-9]+)?)\\s*(px|pt)?");
+    // A number with its unit, or one of the words (medium, larger).
+    private static readonly System.Text.RegularExpressions.Regex RxFontSize = new("(?<![\\w-])font-size\\s*:\\s*(?:([0-9]*\\.?[0-9]+)\\s*([a-z%]*)|([a-z-]+))");
+    private static readonly System.Text.RegularExpressions.Regex RxMarginLeft = new("(?<![\\w-])margin-left\\s*:\\s*([0-9]*\\.?[0-9]+)\\s*([a-z%]*)");
+    private static readonly System.Text.RegularExpressions.Regex RxPaddingLeft = new("(?<![\\w-])padding-left\\s*:\\s*([0-9]*\\.?[0-9]+)\\s*([a-z%]*)");
+    private static readonly System.Text.RegularExpressions.Regex RxFontStyle = new("(?<![\\w-])font-style\\s*:\\s*([a-z]+)");
+    private static readonly System.Text.RegularExpressions.Regex RxImportant = new("\\s*!\\s*important", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    private static readonly System.Text.RegularExpressions.Regex RxDisplay = new("(?:^|;)\\s*display\\s*:\\s*([a-z-]+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     private static double HeadingSize(string name, out FontWeight weight)
     {
@@ -782,6 +911,7 @@ public static class HtmlDocumentFormatter
             case "h4": weight = FontWeightValues.Bold; return 12;
             case "h5": weight = FontWeightValues.Bold; return 11;
             case "h6": weight = FontWeightValues.Bold; return 10;
+            case "th": weight = FontWeightValues.Bold; return 10;
             default: weight = FontWeightValues.Normal; return 10;
         }
     }
@@ -812,7 +942,7 @@ public static class HtmlDocumentFormatter
     // The paragraph-level formatting an element carries. Only values the element actually states are
     // written, so applying this to a paragraph the walk already produced cannot clobber that
     // paragraph's own formatting with defaults.
-    private static void ApplyBlockLeafFormat(HtmlNode node, string name, Paragraph p)
+    private static void ApplyBlockLeafFormat(HtmlNode node, string name, Paragraph p, TextAlignment inheritedAlign = TextAlignment.Left)
     {
         if (name.Length == 2 && name[0] == 'h' && name[1] >= '1' && name[1] <= '6') p.HeadingLevel = name[1] - '0';
         // The markers the writer adds where the tag could not say it (see data-are-h / data-are-q there).
@@ -821,8 +951,7 @@ public static class HtmlDocumentFormatter
         if (ReadBackground(node) is { } bg) p.Background = bg;
         if (ReadIndentPx(node) is > 0 and var ind) p.Indent = ind;
         if (name == "blockquote") p.IsQuote = true;
-        if (name == "center") p.TextAlignment = TextAlignment.Center;
-        if (ReadAlign(node) is var al && al != TextAlignment.Left) p.TextAlignment = al;
+        if ((OwnAlign(node, name) ?? inheritedAlign) is var al && al != TextAlignment.Left) p.TextAlignment = al;
         ApplyLineHeightStyle(node, p);
         ApplyMarginMarker(node, p);
     }
@@ -861,8 +990,71 @@ public static class HtmlDocumentFormatter
     // single space and now keep their width.
     private static string CollapseWhitespace(string s)
     {
-        s = RxCssSpace.Replace(s, " ");
-        return s.Replace(' ', ' ');
+        s = s.AsSpan().IndexOfAny('\r', '\n') < 0 ? RxCssSpace.Replace(s, " ")
+            : RxCssSpace.Replace(s, m => m.ValueSpan.IndexOfAny('\r', '\n') < 0 ? " " : SourceBreakText);
+        return s.Replace('\u00A0', FixedSpace);
+    }
+
+    // The space a line end of the source folds to, until the paragraph is whole: a space inside a line, nothing at the edge
+    // of one. "<p>\n  text\n</p>", which every page and mail with formatted source is full of, came in as " text ". Only
+    // these: a plain space at an edge may be one an editor meant, and the writer's own go out as &nbsp;.
+    // A noncharacter, which no text holds (Decode).
+    private const char SourceBreak = '\uFDD0';
+    private const string SourceBreakText = "\uFDD0";
+    // An &nbsp; until then: a space, but not one that a line end next to it folds into. Word writes the two spaces after a
+    // full stop as an &nbsp; and a space, and breaks its source at the space.
+    private const char FixedSpace = '\uFDD1';
+
+    private static bool EndsInSpace(string s) => s.Length > 0 && s[^1] is ' ' or '\n' or SourceBreak or FixedSpace;
+
+    private static void FoldSourceBreaks(Paragraph p)
+    {
+        if (!p.Inlines.Any(i => i is Run { Text: { } t } && t.AsSpan().IndexOfAny(SourceBreak, FixedSpace) >= 0)) return;
+        var sb = new StringBuilder();
+        // Back from the end: the breaks with nothing after them on their line. (Looked for ahead from each one, a paragraph
+        // of nothing else took its length squared.)
+        bool ends = true;
+        for (int i = p.Inlines.Count - 1; i >= 0; i--)
+        {
+            if (p.Inlines[i] is not Run run) { ends = false; continue; }
+            string text = run.Text ?? "";
+            if (!text.Contains(SourceBreak))
+            {
+                if (text.Length > 0) ends = text[0] == '\n';
+                continue;
+            }
+            var kept = new char[text.Length];
+            int at = text.Length;
+            for (int k = text.Length - 1; k >= 0; k--)
+            {
+                if (text[k] != SourceBreak) ends = text[k] == '\n';
+                else if (ends) continue;
+                kept[--at] = text[k];
+            }
+            run.Text = new string(kept, at, kept.Length - at);
+        }
+        bool edge = true, space = false; // nothing on the line yet; a space came last
+        for (int i = 0; i < p.Inlines.Count; i++)
+        {
+            if (p.Inlines[i] is not Run run) { edge = space = false; continue; }
+            string text = run.Text ?? "";
+            if (text.AsSpan().IndexOfAny(SourceBreak, FixedSpace) < 0)
+            {
+                if (text.Length > 0) { edge = text[^1] == '\n'; space = text[^1] == ' '; }
+                continue;
+            }
+            sb.Clear();
+            foreach (char ch in text)
+            {
+                if (ch == SourceBreak && (edge || space)) continue;
+                sb.Append(ch is SourceBreak or FixedSpace ? ' ' : ch);
+                edge = ch == '\n';
+                space = ch is ' ' or SourceBreak;
+            }
+            run.Text = sb.ToString();
+        }
+        for (int i = p.Inlines.Count - 1; i >= 0 && p.Inlines.Count > 1; i--)
+            if (p.Inlines[i] is Run { Text: "" }) p.Inlines.RemoveAt(i);
     }
 
     // Whitespace that HTML would collapse away, i.e. what makes a text node pure layout rather than
@@ -876,6 +1068,29 @@ public static class HtmlDocumentFormatter
 
     private static bool IsPreservedText(HtmlNode textNode)
         => textNode.ParentNode is { Name: "span" } span && RxWhiteSpacePre.IsMatch(Attr(span, "style"));
+
+    // The <pre> a text node is in, through inline elements only (<pre><code>…), or null. Its spaces and line ends are
+    // its content: folded, pasted code came in as one line (upstream round 37).
+    private static HtmlNode? PreOf(HtmlNode textNode)
+    {
+        for (var n = textNode.ParentNode; n != null; n = n.ParentNode)
+        {
+            if (n.Name.Equals("pre", StringComparison.OrdinalIgnoreCase)) return n;
+            if (BlockOrMedia.Contains(n.Name)) return null;
+        }
+        return null;
+    }
+
+    // The text of a node in `pre`, less the line end right after the opening tag and the one right before the closing
+    // tag: neither makes a line in a browser.
+    private static string PreText(HtmlNode textNode, HtmlNode pre, string text)
+    {
+        if (ReferenceEquals(pre.FirstChild, textNode) && text.StartsWith('\n')) text = text.Substring(1);
+        if (!text.EndsWith('\n')) return text;
+        for (var n = textNode; !ReferenceEquals(n, pre); n = n.ParentNode)
+            if (n.NextSibling != null) return text;
+        return text.Substring(0, text.Length - 1);
+    }
 
     private static bool IsCollapsibleWhitespace(string s)
     {
@@ -947,11 +1162,15 @@ public static class HtmlDocumentFormatter
         // One width per column: a <col> (or a <colgroup> without one) stands for `span` of them. Counted as one, every
         // width right of it went to the wrong column — Excel writes equal neighbours that way.
         var colWidths = new List<double>();
-        foreach (var co in node.Descendants().Where(n => (n.Name == "col" || (n.Name == "colgroup" && !n.ChildNodes.Any(k => k.Name == "col")))
-                                                         && n.Ancestors("table").FirstOrDefault() == node))
+        var cols = node.Descendants().Where(n => (n.Name == "col" || (n.Name == "colgroup" && !n.ChildNodes.Any(k => k.Name == "col")))
+                                                 && n.Ancestors("table").FirstOrDefault() == node).ToList();
+        static int Span(HtmlNode col) => Math.Clamp(col.GetAttributeValue("span", 1), 1, MaxTableColumns);
+        // A hidden column is one all the same (Excel leaves its cells), unless its cells are gone too.
+        if (cols.Sum(co => (long)Span(co)) > colCount) cols.RemoveAll(IsHidden);
+        foreach (var co in cols)
         {
             double cw = ReadPx(co, "width", "width");
-            for (int n = Math.Clamp(co.GetAttributeValue("span", 1), 1, MaxTableColumns); n > 0 && colWidths.Count < colCount; n--) colWidths.Add(cw);
+            for (int n = Span(co); n > 0 && colWidths.Count < colCount; n--) colWidths.Add(cw);
         }
         if (colWidths.Count > 0)
         {
@@ -970,10 +1189,13 @@ public static class HtmlDocumentFormatter
                 if (col >= colCount) continue;
                 if (cs > 1 || rs > 1) tb.SetSpan(r, col, cs, rs);
                 var cell = tb.Cells[r][col];
-                cell.Background = ReadBackground(td);
+                // A row's fill and alignment are its cells', and a header cell is bold and centred: how the web and mail write
+                // a table (upstream round 37).
+                cell.Background = ReadBackground(td) ?? ReadBackground(td.ParentNode);
+                var align = StatedAlign(td) ?? StatedAlign(td.ParentNode) ?? (td.Name == "th" ? TextAlignment.Center : TextAlignment.Left);
                 cell.VerticalAlignment = ReadCellVAlign(td);
                 var cellFlow = new FlowDocument();
-                WalkBlocks(td, cellFlow, inherited: InheritedTextStyle.FromBlockLeaf(td, "td")); // the cell's own bold, colour, size
+                WalkBlocks(td, cellFlow, inherited: InheritedTextStyle.FromBlockLeaf(td, td.Name) with { Align = align }); // the cell's own bold, colour, size
                 cell.Blocks.Clear();
                 foreach (var b in cellFlow.Blocks) cell.Blocks.Add(b);
                 if (cell.Blocks.Count == 0) cell.Blocks.Add(new Paragraph { Inlines = { new Run { Text = "" } } });
@@ -1046,7 +1268,9 @@ public static class HtmlDocumentFormatter
                 var fi = new System.IO.FileInfo(path);
                 if (fi.Exists && fi.Length <= DocumentPackage.MaxPictureBytes) bytes = System.IO.File.ReadAllBytes(path);
             }
-            if (bytes == null) return (null, 0, 0, null);
+            // An SVG, or the page a server answers with in place of the picture: nothing here decodes it, and it stayed in
+            // the document as a "loading" box.
+            if (bytes == null || IsMarkup(bytes)) return (null, 0, 0, null);
             var (natW, natH) = ImageInfo.GetPixelSize(bytes);
             // Unknown natural size with no declared size -> NaN (= "natural", resolved at render): this
             // also makes the icon test below fail, so an unsized image becomes a block, not a 0px icon.
@@ -1058,6 +1282,13 @@ public static class HtmlDocumentFormatter
             return (bytes, w, h, alt);
         }
         catch (Exception ex) { RichEditorDiagnostics.Report(ex); return (null, 0, 0, null); }
+    }
+
+    private static bool IsMarkup(byte[] bytes)
+    {
+        int i = bytes is [0xEF, 0xBB, 0xBF, ..] ? 3 : 0;
+        while (i < bytes.Length && bytes[i] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n') i++;
+        return i >= bytes.Length || bytes[i] == (byte)'<';
     }
 
     // Exactly http:// or https://. A bare StartsWith("http") also took "httpfoo:" and sent it down the remote path
@@ -1073,7 +1304,9 @@ public static class HtmlDocumentFormatter
     private static string Attr(HtmlNode node, string name)
     {
         string v = node.GetAttributeValue(name, "");
-        return v.Contains('&') ? Decode(v) : v;
+        if (v.Contains('&')) v = Decode(v);
+        // Part of no value: with it a colour or a numeric weight was not read, and a font was named "Arial !important".
+        return name == "style" && v.Contains('!') ? RxImportant.Replace(v, "") : v;
     }
 
     // HtmlEntity.DeEntitize, plus numeric references past U+FFFF: it makes a char of the number, which fails for an
@@ -1091,7 +1324,9 @@ public static class HtmlDocumentFormatter
                     : int.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture);
                 return cp is > 0xFFFF and <= 0x10FFFF ? char.ConvertFromUtf32(cp) : m.Value;
             });
-        return HtmlEntity.DeEntitize(text);
+        text = HtmlEntity.DeEntitize(text);
+        // The characters the reader marks spaces with (SourceBreak): not text, whoever writes them.
+        return text.AsSpan().IndexOfAny(SourceBreak, FixedSpace) < 0 ? text : text.Replace(SourceBreak, '\uFFFD').Replace(FixedSpace, '\uFFFD');
     }
 
     // A link's address, or null for a script link (javascript:, vbscript:, data:). The text stays; only the link
@@ -1278,7 +1513,7 @@ public static class HtmlDocumentFormatter
         return double.NaN;
     }
 
-    private static void ParseInlines(HtmlNode node, Paragraph p, FontWeight weight = default, FontStyle style = FontStyle.Normal, Color? color = null, string? uri = null, double baseSize = 10, bool inLink = false, Color? background = null, string? family = null, bool underline = false, bool strike = false, bool pre = false, bool ownColor = false, string? tag = null)
+    private static void ParseInlines(HtmlNode node, Paragraph p, FontWeight weight = default, FontStyle style = FontStyle.Normal, Color? color = null, string? uri = null, double baseSize = 10, bool inLink = false, Color? background = null, string? family = null, bool underline = false, bool strike = false, bool ownColor = false, string? tag = null)
     {
         // A block inside inline content (the <p>s or <div>s of one <li>) starts and ends a line. The item is one paragraph
         // here, so that is a soft break; read straight through, "first" and "second" became "firstsecond".
@@ -1288,7 +1523,7 @@ public static class HtmlDocumentFormatter
             bool block = StartsLine(child.Name);
             if (afterBlock && child.Name == "#text" && IsCollapsibleWhitespace(child.InnerText)) continue; // layout between blocks
             int before = p.Inlines.Count;
-            ParseInlineNode(child, p, weight, style, color, uri, baseSize, inLink, background, family, underline, strike, pre, ownColor, tag);
+            ParseInlineNode(child, p, weight, style, color, uri, baseSize, inLink, background, family, underline, strike, ownColor, tag);
             if (p.Inlines.Count == before) continue;
             if (before > 0 && (block || afterBlock) && p.Inlines[before - 1] is not Run { Text: "\n" })
                 p.Inlines.Insert(before, Break());
@@ -1309,7 +1544,7 @@ public static class HtmlDocumentFormatter
     // `ownColor` is set once a `data-are-fg` span has been entered: the colour in scope is the document's
     // own, so the link-blue rule below must leave it alone. It is INHERITED rather than re-read per node,
     // because the marker sits on the span while the text it colours is a child of that span.
-    private static void ParseInlineNode(HtmlNode child, Paragraph p, FontWeight weight = default, FontStyle style = FontStyle.Normal, Color? color = null, string? uri = null, double baseSize = 10, bool inLink = false, Color? background = null, string? family = null, bool underline = false, bool strike = false, bool pre = false, bool ownColor = false, string? tag = null)
+    private static void ParseInlineNode(HtmlNode child, Paragraph p, FontWeight weight = default, FontStyle style = FontStyle.Normal, Color? color = null, string? uri = null, double baseSize = 10, bool inLink = false, Color? background = null, string? family = null, bool underline = false, bool strike = false, bool ownColor = false, string? tag = null)
     {
         {
             var cw = weight;
@@ -1336,10 +1571,7 @@ public static class HtmlDocumentFormatter
             // or <style> inside it landed in the document as text (upstream round 35; measured here too).
             if (IsIgnored(name)) return;
 
-            if (name == "b" || name == "strong") cw = FontWeightValues.Bold;
-            if (name == "i" || name == "em") cs = FontStyle.Italic;
-            if (name == "u") cunder = true;
-            if (name == "s" || name == "strike" || name == "del") cstrike = true;
+            ApplyElement(child, name, ref cw, ref cs, ref cc, ref sz, ref cbg, ref cfam, ref cunder, ref cstrike);
             // h1..h6 (h4..h6 were missing here, so a heading inside a paragraph lost its bold and size).
             if (name.Length == 2 && name[0] == 'h' && name[1] is >= '1' and <= '6') { sz = HeadingSize(name, out var hw); cw = hw; }
 
@@ -1369,12 +1601,13 @@ public static class HtmlDocumentFormatter
             if (name == "#text")
             {
                 string text = Decode(child.InnerText);
-                if (pre)
+                if (PreOf(child) is { } pre)
                 {
                     // Preformatted: whitespace and newlines are content (code blocks); default to a
                     // monospace face when nothing more specific was inherited.
+                    text = PreText(child, pre, text.Replace("\r\n", "\n").Replace('\r', '\n'));
                     if (text.Length > 0)
-                        p.Inlines.Add(new Run { Text = text.Replace("\r\n", "\n").Replace('\r', '\n'), FontWeight = NormalizeWeight(cw), FontStyle = cs, Foreground = cc, FontSize = sz, NavigateUri = cu, Background = cbg, FontFamily = cfam ?? "Consolas", TextDecorations = MakeDecorations(cunder, cstrike), Tag = ctag });
+                        p.Inlines.Add(new Run { Text = text, FontWeight = NormalizeWeight(cw), FontStyle = cs, Foreground = cc, FontSize = sz, NavigateUri = cu, Background = cbg, FontFamily = cfam ?? "Consolas", TextDecorations = MakeDecorations(cunder, cstrike), Tag = ctag });
                     return;
                 }
                 if (IsPreservedText(child))
@@ -1390,9 +1623,8 @@ public static class HtmlDocumentFormatter
                     // The separating space carries the enclosing inline formatting (background, link, font, tag, ...):
                     // a plain space cut <span style="background-color:..."><b>a</b> <i>b</i></span> in two
                     // (upstream issue #114).
-                    if (p.Inlines.Count > 0 && p.Inlines[^1] is Run last && last.Text != null &&
-                        !last.Text.EndsWith(" ") && !last.Text.EndsWith("\n"))
-                        p.Inlines.Add(new Run { Text = " ", FontWeight = NormalizeWeight(cw), FontStyle = cs, Foreground = cc, FontSize = sz, NavigateUri = cu, Background = cbg, FontFamily = cfam, TextDecorations = MakeDecorations(cunder, cstrike), Tag = ctag });
+                    if (p.Inlines.Count > 0 && p.Inlines[^1] is Run last && last.Text != null && !EndsInSpace(last.Text))
+                        p.Inlines.Add(new Run { Text = CollapseWhitespace(text), FontWeight = NormalizeWeight(cw), FontStyle = cs, Foreground = cc, FontSize = sz, NavigateUri = cu, Background = cbg, FontFamily = cfam, TextDecorations = MakeDecorations(cunder, cstrike), Tag = ctag });
                     return;
                 }
                 p.Inlines.Add(new Run { Text = CollapseWhitespace(text), FontWeight = NormalizeWeight(cw), FontStyle = cs, Foreground = cc, FontSize = sz, NavigateUri = cu, Background = cbg, FontFamily = cfam, TextDecorations = MakeDecorations(cunder, cstrike), Tag = ctag });
@@ -1409,7 +1641,7 @@ public static class HtmlDocumentFormatter
             }
             else
             {
-                ParseInlines(child, p, cw, cs, cc, cu, sz, childInLink, cbg, cfam, cunder, cstrike, pre, childOwnColor, ctag);
+                ParseInlines(child, p, cw, cs, cc, cu, sz, childInLink, cbg, cfam, cunder, cstrike, childOwnColor, ctag);
             }
         }
     }
@@ -1421,6 +1653,34 @@ public static class HtmlDocumentFormatter
         if (strike) d |= TextDecorationFlags.Strikethrough;
         return d;
     }
+
+    // What an inline element says by itself, before its style attribute.
+    private static void ApplyElement(HtmlNode node, string name, ref FontWeight weight, ref FontStyle style, ref Color? color, ref double size, ref Color? background, ref string? family, ref bool underline, ref bool strike)
+    {
+        switch (name)
+        {
+            case "b" or "strong": weight = FontWeightValues.Bold; break;
+            case "i" or "em": style = FontStyle.Italic; break;
+            case "u" or "ins": underline = true; break;
+            case "s" or "strike" or "del": strike = true; break;
+            case "mark": if (!StatesNoBackground(Attr(node, "style"))) background = Colors.Yellow; break;
+            case "font": // older mail and boards write nothing else, and came in without any of it (upstream round 37)
+                if (ParseCssColor(Attr(node, "color").Trim()) is { } c) color = c;
+                string face = Attr(node, "face").Split(',')[0].Trim().Trim('\'', '"');
+                if (face.Length > 0) family = face;
+                string n = Attr(node, "size").Trim();
+                if (int.TryParse(n, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out int step))
+                    size = FontSizes[Math.Clamp(n[0] is '+' or '-' ? 3L + step : step, 1, 7) - 1];
+                break;
+        }
+    }
+
+    private static readonly double[] FontSizes = { 7.5, 10, 12, 13.5, 18, 24, 36 }; // <font size="1"> to "7", in points
+
+    // A <mark> that takes its own yellow off: WordPress writes coloured text as one with a transparent background.
+    private static bool StatesNoBackground(string style)
+        => RxBackground.Match(style.ToLowerInvariant()) is { Success: true } m && m.Groups[1].Value.Trim() is var value
+           && (value is "none" or "initial" or "unset" || ColorUtil.Parse(value, css: true) is { A: 0 });
 
     private static void ApplyInlineStyle(string styleAttr, ref FontWeight weight, ref FontStyle style, ref Color? color, ref double size, ref Color? background, ref string? family, ref bool underline, ref bool strike)
     {
@@ -1444,7 +1704,8 @@ public static class HtmlDocumentFormatter
             else if (wv is "normal" or "lighter" || (numeric && wnum < 600))
                 weight = FontWeightValues.Normal;
         }
-        if (s.Contains("font-style:italic") || s.Contains("font-style: italic")) style = FontStyle.Italic;
+        var fst = RxFontStyle.Match(s);
+        if (fst.Success) style = fst.Groups[1].Value switch { "italic" or "oblique" => FontStyle.Italic, "normal" => FontStyle.Normal, _ => style };
         if (RxUnderline.IsMatch(s)) underline = true;
         if (RxLineThrough.IsMatch(s)) strike = true;
 
@@ -1458,7 +1719,7 @@ public static class HtmlDocumentFormatter
         var bm = RxBackground.Match(s);
         if (bm.Success)
         {
-            var col = ParseCssColor(bm.Groups[1].Value.Trim());
+            var col = ParseCssBackground(bm.Groups[1].Value);
             if (col != null) background = col;
         }
 
@@ -1466,21 +1727,31 @@ public static class HtmlDocumentFormatter
         if (famMatch.Success)
         {
             string fam = famMatch.Groups[1].Value.Split(',')[0].Trim().Trim('\'', '"').Trim();
-            if (!string.IsNullOrEmpty(fam)) family = fam;
+            if (fam.Length > 0 && fam.ToLowerInvariant() is not ("inherit" or "initial" or "unset" or "revert")) family = fam;
         }
 
         // Accept px and pt; the model stores pt, so pt passes through and px converts px->pt (×0.75).
         // em/rem/% are relative (to the inherited size, the 10pt body for rem): read as px, 1.2em came out at 0.9pt.
+        // A size in a unit that is none of these (5vw) says nothing here, and was read as pixels too.
         var fm = RxFontSize.Match(s);
-        if (fm.Success && TryFinite(fm.Groups[1].Value, out double val) && val > 0)
+        double was = size > 0 ? size : 10;
+        if (fm.Groups[3].Success)
+            size = fm.Groups[3].Value switch
+            {
+                "xx-small" => 6.75, "x-small" => 7.5, "small" => 10, "medium" => 12, "large" => 13.5, "x-large" => 18,
+                "xx-large" => 24, "xxx-large" => 36, "smaller" => was / 1.2, "larger" => was * 1.2, _ => size,
+            };
+        else if (fm.Success && TryFinite(fm.Groups[1].Value, out double val) && val > 0)
         {
             double pt = fm.Groups[2].Value switch
             {
                 "pt" => val,
-                "em" => val * (size > 0 ? size : 10),
+                "em" => val * was,
                 "rem" => val * 10,
-                "%" => val / 100 * (size > 0 ? size : 10),
-                _ => val * 72.0 / 96.0,
+                "%" => val / 100 * was,
+                "" or "px" => val * 72.0 / 96.0,
+                "in" => val * 72, "cm" => val * 72 / 2.54, "mm" => val * 72 / 25.4, "pc" => val * 12,
+                _ => 0,
             };
             // 1e308em overflows to infinity, which JSON cannot write (upstream #115).
             if (TryFinite(pt, out double finitePt) && finitePt > 0) size = finitePt;
@@ -1511,7 +1782,15 @@ public static class HtmlDocumentFormatter
         var style = Attr(node, "style").ToLowerInvariant();
         var m = RxMarginLeft.Match(style);
         if (!m.Success) m = RxPaddingLeft.Match(style);
-        if (m.Success && TryFinite(m.Groups[1].Value, out var v) && v > 0 && TryFinite(m.Groups[2].Value == "pt" ? v * 96.0 / 72.0 : v, out var px))
+        // In pixels. Any other unit than pt was read as px: Word's 1.0in indent came in one pixel wide.
+        double unit = m.Groups[2].Value switch
+        {
+            "pt" => 96.0 / 72.0, "pc" => 16, "in" => 96, "cm" => 96 / 2.54, "mm" => 96 / 25.4,
+            "em" or "rem" => 10 * 96.0 / 72.0, // of the 10pt body
+            "%" => 0,
+            _ => 1,
+        };
+        if (m.Success && TryFinite(m.Groups[1].Value, out var v) && v > 0 && TryFinite(v * unit, out var px))
             return px;
         return 0;
     }
@@ -1538,7 +1817,7 @@ public static class HtmlDocumentFormatter
             var m = RxBackground.Match(style.ToLowerInvariant());
             if (m.Success)
             {
-                var b = ParseCssColor(m.Groups[1].Value.Trim());
+                var b = ParseCssBackground(m.Groups[1].Value);
                 if (b != null) return b;
             }
         }
@@ -1546,8 +1825,32 @@ public static class HtmlDocumentFormatter
         return string.IsNullOrEmpty(bg) ? null : ParseCssColor(bg.Trim());
     }
 
-    // CSS color value -> Color (hex / rgb() / named), or null. Delegates to the shared parser.
-    private static Color? ParseCssColor(string value) => ColorUtil.Parse(value, css: true);
+    // The colour in a background: the value itself, or the colour among the parts of the shorthand
+    // ("#fff url(x.png) no-repeat"), which was read as no colour at all.
+    private static Color? ParseCssBackground(string value)
+    {
+        value = value.Trim();
+        if (ParseCssColor(value) is { } whole) return whole;
+        if (!value.Contains(' ')) return null;
+        int depth = 0, from = 0;
+        for (int i = 0; i <= value.Length; i++)
+        {
+            char ch = i < value.Length ? value[i] : ' ';
+            if (ch == '(') depth++;
+            else if (ch == ')') depth--;
+            else if (ch == ' ' && (depth <= 0 || i == value.Length))
+            {
+                if (i > from && ParseCssColor(value[from..i]) is { } part) return part;
+                from = i + 1;
+            }
+        }
+        return null;
+    }
+
+    // CSS color value -> Color (hex / rgb() / named), or null. Delegates to the shared parser. A colour that is wholly
+    // transparent is none: Google Docs writes background-color:transparent on every span, and each run came in with a
+    // highlight nobody can see — kept in the file, and drawn.
+    private static Color? ParseCssColor(string value) => ColorUtil.Parse(value, css: true) is { A: > 0 } c ? c : null;
 
     private static string CssListStyle(ListKind kind, ListMarkerStyle marker) => marker switch
     {

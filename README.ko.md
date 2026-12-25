@@ -195,7 +195,7 @@ editor.FontFamilyChoices = new[] { "Segoe UI", "Arial", "맑은 고딕" };      
 - `IsReadOnly`로 보기 전용, `Allow*` 플래그로 기능(그림, 표 등) 끄기
 - 저장 확인·빈 문서 화면을 위한 `IsModified`, `IsDocumentEmpty`, `TextChanged`
 - `ToolbarLevel`(Auto/Minimal/Normal/Maximum)로 툴바에 보일 양 정하기. 툴바와 뷰의 설정은 바인딩할 수 있는 의존성 속성
-- 툴바 아이콘은 기본이 Segoe Fluent Icons이고, `RichEditorIcons.Provider`로 아무것이나 바꿀 수 있습니다
+- 툴바 아이콘은 기본이 Segoe Fluent Icons(Windows 10에서는 Segoe MDL2 Assets)이고, `RichEditorIcons.Provider`로 아무것이나 바꿀 수 있습니다
 - 메뉴·툴바·대화상자의 **현지화** 내장(영어·한국어·스페인어, 언어 추가 가능)
 
 ## 문서 교환 (Interchange)

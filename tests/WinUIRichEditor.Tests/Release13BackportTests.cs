@@ -36,18 +36,7 @@ public class Release13BackportTests(ITestOutputHelper output)
 
     private static TextPointer Caret(RichEditor ed) => (TextPointer)T.GetField("_caret", NP)!.GetValue(ed)!;
 
-    private static void WaitForDraw(RichEditor ed)
-    {
-        bool drew = false;
-        UiThread.RunAsync(async () =>
-        {
-            int before = ed.DrawPasses;
-            T.GetMethod("InvalidateCanvas", NP)!.Invoke(ed, null);
-            for (int i = 0; i < 2400 && ed.DrawPasses == before; i++) await Task.Delay(25);
-            drew = ed.DrawPasses > before;
-        });
-        Assert.True(drew, "no draw pass");
-    }
+    private static void WaitForDraw(RichEditor ed) => UiThread.WaitForDraw(ed);
 
     // ---- a selection from a line's own text into its inline table -------------------------------------------
 

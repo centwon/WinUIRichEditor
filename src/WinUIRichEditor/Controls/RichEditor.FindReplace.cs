@@ -108,7 +108,7 @@ public partial class RichEditor
                 if (idx < 0) break;
                 total++;
                 if (selIsMatch && ReferenceEquals(p, s.Paragraph) && idx == s.Offset) current = total;
-                from = idx + 1;
+                from = idx + q.Length; // as Next and Replace All go: "aa" is in "aaaa" twice
             }
         }
         return (current, total);
@@ -117,8 +117,13 @@ public partial class RichEditor
     /// <summary>Repeats the last find forward (F3) or backward (Shift+F3). False when there is no
     /// previous query or no match.</summary>
     public bool FindAgain(bool backwards)
-        => !string.IsNullOrEmpty(LastFindQuery)
-           && (backwards ? FindPrev(LastFindQuery!, LastFindMatchCase) : FindNext(LastFindQuery!, LastFindMatchCase));
+    {
+        if (string.IsNullOrEmpty(LastFindQuery)) return false;
+        bool tinted = FindHighlightQuery != null;
+        bool found = backwards ? FindPrev(LastFindQuery!, LastFindMatchCase) : FindNext(LastFindQuery!, LastFindMatchCase);
+        if (!tinted) ClearFindHighlight(); // the tint belongs to an open find bar: F3 without one left it for good
+        return found;
+    }
 
     /// <summary>Selects the next occurrence of <paramref name="query"/> after the caret, wrapping around.</summary>
     public bool FindNext(string query, bool matchCase)
@@ -127,8 +132,10 @@ public partial class RichEditor
         LastFindQuery = query; LastFindMatchCase = matchCase;
         SetFindHighlight(query, matchCase);
         var paras = AllParagraphs();
-        int pi = _selEnd.Paragraph != null ? paras.IndexOf(_selEnd.Paragraph) : -1;
-        bool found = FindCore(query, matchCase, backwards: false, wrap: true, fromPi: pi, fromOff: _selEnd.Offset);
+        // From the selection's end in the text: a match selected right to left was found again.
+        var from = ComparePositions(_selStart, _selEnd) > 0 ? _selStart : _selEnd;
+        int pi = from.Paragraph != null ? paras.IndexOf(from.Paragraph) : -1;
+        bool found = FindCore(query, matchCase, backwards: false, wrap: true, fromPi: pi, fromOff: from.Offset);
         RaiseStatusChanged(); // flush SelectionChanged (and, after ReplaceNext, the pending TextChanged)
         return found;
     }
@@ -140,8 +147,9 @@ public partial class RichEditor
         LastFindQuery = query; LastFindMatchCase = matchCase;
         SetFindHighlight(query, matchCase);
         var paras = AllParagraphs();
-        int pi = _selStart.Paragraph != null ? paras.IndexOf(_selStart.Paragraph) : -1;
-        bool found = FindCore(query, matchCase, backwards: true, wrap: true, fromPi: pi, fromOff: _selStart.Offset);
+        var from = ComparePositions(_selStart, _selEnd) > 0 ? _selEnd : _selStart; // see FindNext
+        int pi = from.Paragraph != null ? paras.IndexOf(from.Paragraph) : -1;
+        bool found = FindCore(query, matchCase, backwards: true, wrap: true, fromPi: pi, fromOff: from.Offset);
         RaiseStatusChanged();
         return found;
     }
@@ -263,7 +271,7 @@ public partial class RichEditor
                 int idx = IndexOfWhole(text, query, from, cmp);
                 if (idx < 0 || idx >= limit) break;
                 best = idx;
-                from = idx + 1;
+                from = idx + query.Length; // the matches Next finds and the counter counts
             }
             return best;
         }

@@ -188,10 +188,13 @@ public partial class RichEditor
         // boundary alone put the left half of a link's first character before the link (the text menu) and a
         // point just past its end at its end (the link menu) — half a character off on both edges, the defect
         // the click path had (measured 2026-09-13). Upstream hit-tests the character (GetLinkRunAtPoint).
-        if (!onObject && !HasSelection && GetPositionFromPoint(ipt) is { } tp)
+        if (!onObject && GetPositionFromPoint(ipt) is { } tp && (!HasSelection || !SelectionHolds(tp, ipt)))
         {
             _caret = LinkHitAtPoint(ipt) is { } hit ? CaretJustPast(hit.p, hit.ch) : tp;
             CollapseSelectionToCaret(); InvalidateCanvas();
+            // A caret move like any other: what is typed next is an undo step of its own, and in the format it finds.
+            EndTypingRun();
+            UpdateDesiredX();
         }
 
         // The caret may have just moved, so read the selection and the link AFTER it. Without a selection the
@@ -259,6 +262,16 @@ public partial class RichEditor
                 BuildTextMenu(menu, hasSel, linkUri);
                 return menu;
         }
+    }
+
+    // Whether a right-click at `at` (the document point `pt`) is on the selection, whose menu it then opens. Elsewhere the
+    // caret goes there and the selection ends, as in Word: Paste overwrote the word selected in another paragraph, and a
+    // right-click in the text opened the menu of a table whose cells were still selected.
+    private bool SelectionHolds(TextPointer at, Point pt)
+    {
+        if (CellBlockSelection() is { } cb) return PointerCell(pt, cb.tb).r >= 0; // anywhere in its table: the table menu
+        var (s, e) = ComparePositions(_selStart, _selEnd) > 0 ? (_selEnd, _selStart) : (_selStart, _selEnd);
+        return ComparePositions(s, at) <= 0 && ComparePositions(at, e) <= 0;
     }
 
     // Shows `tb` selected as an object — the chrome a border click draws: a top-level table, a table in a
@@ -400,7 +413,8 @@ public partial class RichEditor
         if (_caret.Paragraph is { } mp && Document != null && Document.Blocks.IndexOf(mp) >= 0)
         {
             sub.Items.Add(Sep());
-            sub.Items.Add(MarginMenu(mp));
+            var margined = SelectedParagraphs().Where(p => p.Parent is FlowDocument).Cast<Block>().ToList();
+            sub.Items.Add(MarginMenuFor(margined.Count > 0 ? margined : [mp]));
         }
         return sub;
     }
@@ -481,8 +495,16 @@ public partial class RichEditor
 
     // Per-side margin presets for a block (radio-checked at the current value). Left maps to Block.Indent;
     // right exists for paragraphs only (nothing flows around images/tables).
-    private MenuFlyoutSubItem MarginMenu(Block target)
+    private MenuFlyoutSubItem MarginMenu(Block target) => MarginMenuFor(new List<Block> { target }); // not [target]: a collection expression is unsafe here under AOT
+
+    // The preset goes on every one of `targets` — the selected paragraphs, like the alignment and the indent in the same
+    // menu: it went on the caret's alone — and is checked when they all have it.
+    private MenuFlyoutSubItem MarginMenuFor(IReadOnlyList<Block> targets)
     {
+        var target = targets[0];
+        Func<double> Shared(Func<Block, double> of)
+            => () => targets.All(b => of(b).Equals(of(target))) ? of(target) : double.NegativeInfinity; // no preset's value
+        Action<double> Each(Action<Block, double> set) => v => { foreach (var b in targets) set(b, v); };
         // `auto`: lead with Block.AutoTopMargin (NaN, one line gap) — the default top of a table, picture or divider,
         // which no px preset shows checked and nothing else could restore once a preset was picked (upstream).
         MenuFlyoutSubItem Side(string label, Func<double> get, Action<double> set, bool auto = false)
@@ -502,10 +524,10 @@ public partial class RichEditor
             return s;
         }
         var sub = new MenuFlyoutSubItem { Text = Loc("Margin"), FontSize = MenuFontSize };
-        sub.Items.Add(Side(Loc("MarginTop"), () => target.MarginTop, v => target.MarginTop = v, auto: target is not Paragraph));
-        sub.Items.Add(Side(Loc("MarginBottom"), () => target.MarginBottom, v => target.MarginBottom = v));
-        sub.Items.Add(Side(Loc("MarginLeft"), () => target.Indent, v => target.Indent = v));
-        if (target is Paragraph mp) sub.Items.Add(Side(Loc("MarginRight"), () => mp.MarginRight, v => mp.MarginRight = v));
+        sub.Items.Add(Side(Loc("MarginTop"), Shared(b => b.MarginTop), Each((b, v) => b.MarginTop = v), auto: target is not Paragraph));
+        sub.Items.Add(Side(Loc("MarginBottom"), Shared(b => b.MarginBottom), Each((b, v) => b.MarginBottom = v)));
+        sub.Items.Add(Side(Loc("MarginLeft"), Shared(b => b.Indent), Each((b, v) => b.Indent = v)));
+        if (target is Paragraph) sub.Items.Add(Side(Loc("MarginRight"), Shared(b => ((Paragraph)b).MarginRight), Each((b, v) => ((Paragraph)b).MarginRight = v)));
         return sub;
     }
 
@@ -518,23 +540,22 @@ public partial class RichEditor
         AfterFormat();
     }
 
-    // Cell vertical-alignment radio submenu for the anchor cell at (r,c) — Top/Center/Bottom, checked
-    // at the current value. Row heights are unchanged (alignment redistributes slack), so a repaint
-    // plus the undo checkpoint is all that's needed.
+    // Cell vertical-alignment radio submenu — Top/Center/Bottom, on the cells the background in the same menu goes on (it
+    // went on the one under the pointer alone), checked at the value they share. Row heights are unchanged (alignment
+    // redistributes slack), so a repaint plus the undo checkpoint is all that's needed.
     private MenuFlyoutSubItem BuildCellVAlignSub(TableBlock tb, int r, int c)
     {
-        var (ar, ac) = tb.AnchorOf(r, c);
-        var cell = tb.Cells[ar][ac];
+        var cells = CellBackgroundTargets(tb, r, c).ToList();
         var sub = new MenuFlyoutSubItem { Text = Loc("CellVerticalAlign"), FontSize = MenuFontSize };
         void AddOpt(string key, CellVerticalAlignment va)
         {
             var ri = new RadioMenuFlyoutItem
-            { Text = Loc(key), GroupName = "ctxCellVAlign", IsChecked = cell.VerticalAlignment == va, FontSize = MenuFontSize };
+            { Text = Loc(key), GroupName = "ctxCellVAlign", IsChecked = cells.All(x => x.VerticalAlignment == va), FontSize = MenuFontSize };
             ri.Click += (_, _) =>
             {
-                if (Document == null || IsReadOnly || cell.VerticalAlignment == va) return;
+                if (Document == null || IsReadOnly || cells.All(x => x.VerticalAlignment == va)) return;
                 PushUndo(null);
-                cell.VerticalAlignment = va;
+                foreach (var cell in cells) cell.VerticalAlignment = va;
                 InvalidateCanvas();
                 RaiseStatusChanged();
             };
@@ -740,10 +761,7 @@ public partial class RichEditor
     // Delete on a cell block: its cells' content, the grid stays — as the Delete key.
     private void DeleteCellBlockContent()
     {
-        if (!HasSelection) return;
-        PushUndo(null);
-        DeleteSelectionCore();
-        AfterEdit();
+        if (HasSelection) DeleteSelection(); // which records no undo step for cells that are empty already
     }
 
     // The anchor cell of `tb` under a document point, or (-1, -1). A point in a table nested in one of its cells is in that

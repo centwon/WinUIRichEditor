@@ -238,6 +238,7 @@ public partial class RichEditor
     {
         var p = _caret.Paragraph;
         if (p == null) return null;
+        if (HasSelection && SelectionFirstRun() is { } first) return first;
         var (run, _, _, link) = TypingSource(p, _caret.Offset);
         bool dropLink = run != null && !link && !string.IsNullOrEmpty(run.NavigateUri);
         bool pending = _pendingCaretStyles is { Count: > 0 };
@@ -251,7 +252,26 @@ public partial class RichEditor
         return probe;
     }
 
-    /// <summary>Returns the formatting snapshot at the current caret position for toolbar state display.</summary>
+    // The run the selection's first character is in: what is selected, not the text beside it. Selected right to left,
+    // "BOLD" after "plain" showed the format of "plain" (the character before the caret), and the toggle — which goes by
+    // the selection — then turned bold off with the button showing it off already. Null when the selection starts with an
+    // object or at a paragraph's end; the caret's rule decides then.
+    private Run? SelectionFirstRun()
+    {
+        var s = ComparePositions(_selStart, _selEnd) > 0 ? _selEnd : _selStart;
+        if (s.Paragraph is not { } p) return null;
+        int pos = 0;
+        foreach (var inl in p.Inlines)
+        {
+            int len = InlineLen(inl);
+            if (len > 0 && s.Offset < pos + len) return inl as Run;
+            pos += len;
+        }
+        return null;
+    }
+
+    /// <summary>Returns the formatting snapshot at the current caret position — of the selection's first character when
+    /// there is a selection — for toolbar state display.</summary>
     public CaretFormat GetCaretFormat()
     {
         var p = _caret.Paragraph;
@@ -346,6 +366,9 @@ public partial class RichEditor
         _selStart = AutomationPointerAt(start);
         _selEnd = AutomationPointerAt(end);
         _caret = new TextPointer(_selEnd.Paragraph, _selEnd.Offset);
+        EndTypingRun();
+        UpdateDesiredX();
+        SyncIme();
         ScrollCaretIntoView();
         InvalidateCanvas();
         RaiseStatusChanged();
@@ -463,6 +486,11 @@ public partial class RichEditor
         long sig = ParagraphSig(p);
         if (_statsCache.TryGetValue(p, out var hit) && hit.Sig == sig)
             return (hit.Chars, hit.Words, hit.Breaks);
+        if (_carriedStats != null && _carriedStats.TryGetValue(sig, out var carried))
+        {
+            _statsCache.AddOrUpdate(p, carried);
+            return (carried.Chars, carried.Words, carried.Breaks);
+        }
 
         int chars = 0, words = 0, breaks = 0;
         bool inWord = false;
