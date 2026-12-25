@@ -101,9 +101,9 @@ public class ControlCommandFuzzTests
         var kinds = new Dictionary<string, int>();
 
         int textChanged = 0, modifiedChanged = 0, selectionChanged = 0;
-        void OnTextChanged(object? s, EventArgs e) => textChanged++;
+        void OnTextChanged(object? s, EventArgs e) { textChanged++; _ = ed.AutomationGetText(); } // asked in the middle of a command
         void OnModifiedChanged(object? s, EventArgs e) => modifiedChanged++;
-        void OnSelectionChanged(object? s, EventArgs e) => selectionChanged++;
+        void OnSelectionChanged(object? s, EventArgs e) { selectionChanged++; _ = ed.AutomationGetSelection(); }
         UiThread.Run(() =>
         {
             ed.ImageRetainBytes = RetainBudget; // a few seeded pictures, so eviction actually happens
@@ -652,10 +652,34 @@ public class ControlCommandFuzzTests
 
     // ---- invariants -------------------------------------------------------------------------------
 
+    // What a screen reader is told is kept between edits: it must be the document as it is now, and an offset must lead
+    // to its place and back.
+    private static void CheckAutomation(RichEditor ed)
+    {
+        var paras = ((IEnumerable<Paragraph>)T.GetMethod("AllParagraphs", NP)!.Invoke(ed, null)!).ToList();
+        string fresh = string.Join("\n", paras.Select(p => string.Concat(p.Inlines.Select(i => i is Run r ? r.Text : "\uFFFC"))));
+        string told = ed.AutomationGetText();
+        if (told != fresh) throw new InvalidOperationException($"the text a screen reader gets is not the document's\n  told: {Trunc(told)}\n  is:   {Trunc(fresh)}");
+        var offsetOf = T.GetMethod("AutomationOffsetOf", NP)!;
+        var pointerAt = T.GetMethod("AutomationPointerAt", NP)!;
+        for (int at = 0, i = 0; i < paras.Count; i++)
+        {
+            int len = paras[i].Inlines.Sum(x => x is Run r ? (r.Text ?? "").Length : 1);
+            foreach (int off in new[] { 0, len / 2, len })
+            {
+                var tp = (TextPointer)pointerAt.Invoke(ed, [at + off])!;
+                if (!ReferenceEquals(tp.Paragraph, paras[i]) || tp.Offset != off || (int)offsetOf.Invoke(ed, [tp])! != at + off)
+                    throw new InvalidOperationException($"a screen reader's offset {at + off} leads to another place (paragraph {i} + {off})");
+            }
+            at += len + 1;
+        }
+    }
+
     private static void CheckEditor(RichEditor ed)
     {
         var doc = ed.Document ?? throw new InvalidOperationException("Document is null");
         DocumentFuzzTests.CheckInvariants(doc);
+        CheckAutomation(ed);
         CheckContainer(doc.Blocks, doc, "document");
 
         var reachable = new HashSet<Paragraph>(Paragraphs(doc.Blocks), ReferenceEqualityComparer.Instance);

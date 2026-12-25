@@ -30,10 +30,11 @@ internal static unsafe class ImageDecoder
     /// <summary>Decodes <paramref name="encoded"/> to the smallest size that covers <paramref name="boxWidth"/> ×
     /// <paramref name="boxHeight"/> pixels, keeping the aspect ratio and never enlarging (see <see cref="CoverBox"/>),
     /// within <see cref="MaxBitmapSide"/>.
-    /// Returns null for bytes WIC can't decode. <c>Natural</c> is the source size, so a caller knows whether a
-    /// bigger request could ever get more detail.</summary>
+    /// Returns null for bytes WIC can't decode, and for a picture too large to try (<see cref="TooLarge"/>).
+    /// <c>Natural</c> is the source size, so a caller knows whether a bigger request could ever get more detail.
+    /// <para><paramref name="buffer"/>, where the caller gives one for the size asked for, may be longer than that.</para></summary>
     public static (byte[] Pixels, int Width, int Height, int NaturalWidth, int NaturalHeight)? Decode(
-        byte[] encoded, int boxWidth, int boxHeight)
+        byte[] encoded, int boxWidth, int boxHeight, Func<int, byte[]>? buffer = null)
     {
         nint factory = 0, stream = 0, decoder = 0, frame = 0, scaler = 0, converter = 0;
         try
@@ -43,6 +44,7 @@ internal static unsafe class ImageDecoder
                 if (!OpenFrame(encoded, data, ref factory, ref stream, ref decoder, ref frame)) return null;
                 uint natW, natH;
                 if (GetSize(frame, &natW, &natH) < 0 || natW == 0 || natH == 0) return null;
+                if (TooLarge(encoded, natW, natH)) return null; // nothing but the header is read yet
 
                 var (w, h) = CoverBox((int)natW, (int)natH, boxWidth, boxHeight);
                 nint source = frame;
@@ -62,11 +64,12 @@ internal static unsafe class ImageDecoder
                 if (scaleFirst) source = Convert(factory, source, ref converter);
                 if (source == 0) return null;
 
-                var pixels = new byte[checked(w * h * 4)];
+                int size = checked(w * h * 4);
+                var pixels = buffer?.Invoke(size) ?? new byte[size];
                 fixed (byte* buf = pixels)
                 {
                     if (Check(((delegate* unmanaged[Stdcall]<nint, void*, uint, uint, byte*, int>)Vtbl(source)[7])(
-                        source, null, (uint)(w * 4), (uint)pixels.Length, buf))) // IWICBitmapSource::CopyPixels(whole)
+                        source, null, (uint)(w * 4), (uint)size, buf))) // IWICBitmapSource::CopyPixels(whole)
                         return null;
                 }
                 return (pixels, w, h, (int)natW, (int)natH);
@@ -82,6 +85,44 @@ internal static unsafe class ImageDecoder
     /// CreateFromBytes throws, and a long scroll capture stayed a "loading" box for good.</summary>
     internal const int MaxBitmapSide = 16384;
 
+    /// <summary>The most pixels a picture is decoded to (256 MB): more than eight 4K screens, or four A3 pages at 300 DPI. A
+    /// picture drawn larger than that is drawn a little softer. Up to <see cref="MaxBitmapSide"/> squared it was 1 GB, twice.</summary>
+    internal const long MaxBitmapPixels = 64L * 1024 * 1024;
+
+    // The largest source that is tried. What it costs is not what is drawn: a progressive JPEG has to be unpacked whole
+    // before the first pixel comes out of it, 6 bytes for each one, so a file of 570 KB took 574 MB and one of 2.3 MB took
+    // 2.3 GB to show 250 pixels (measured 2026-12-25) — a document could end the app with one picture. An ordinary JPEG or
+    // PNG comes row by row and costs time only, several seconds for the most allowed here.
+    internal const long MaxWholePixels = 100_000_000, MaxStreamedPixels = 1_000_000_000;
+
+    internal static bool TooLarge(byte[] encoded, uint width, uint height)
+        => (ulong)width * height > (ulong)(ComesRowByRow(encoded) ? MaxStreamedPixels : MaxWholePixels);
+
+    // A PNG that is not interlaced, or a JPEG with everything in one scan.
+    internal static bool ComesRowByRow(byte[] b)
+    {
+        if (b.Length > 28 && b[0] == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') return b[28] == 0;
+        if (!IsJpeg(b)) return false;
+        int components = 0;
+        for (int i = 2; i + 4 < b.Length;)
+        {
+            if (b[i] != 0xFF) return false;
+            int marker = b[i + 1];
+            if (marker == 0xFF) { i++; continue; }                                                 // a fill byte
+            if (marker is 0x01 or (>= 0xD0 and <= 0xD7)) { i += 2; continue; }                     // no length
+            int length = b[i + 2] << 8 | b[i + 3];
+            if (length < 2) return false;
+            if (marker is >= 0xC0 and <= 0xCF and not 0xC4 and not 0xC8 and not 0xCC)              // the frame
+            {
+                if (marker > 0xC1 || i + 9 >= b.Length) return false;                              // progressive, lossless, …
+                components = b[i + 9];
+            }
+            else if (marker == 0xDA) return components > 0 && b[i + 4] == components;              // the first scan
+            i += 2 + length;
+        }
+        return false;
+    }
+
     /// <summary>The smallest size with the source's aspect ratio that covers the box on BOTH axes, never above
     /// the source. A picture is drawn stretched into its rect, which need not have the source's proportions (a
     /// resize handle, an <c>&lt;img width height&gt;</c>); fitting INSIDE the box left one axis short, and the
@@ -93,6 +134,7 @@ internal static unsafe class ImageDecoder
         boxH = Math.Max(1, boxH);
         double s = Math.Max((double)boxW / natW, (double)boxH / natH);
         s = Math.Min(s, (double)MaxBitmapSide / Math.Max(natW, natH));
+        s = Math.Min(s, Math.Sqrt((double)MaxBitmapPixels / ((double)natW * natH)));
         if (s >= 1) return (natW, natH);
         // Ceiling: rounding down would land a pixel short of the box and read as "needs more" again. The
         // epsilon keeps an exact fit (200/4000 × 4000) from rounding up past it on floating-point noise.

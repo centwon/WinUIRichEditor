@@ -76,9 +76,9 @@ internal sealed class ImageCache
     private bool NeedsMore(object key, CanvasBitmap bmp, int w, int h)
         => !_atSourceSize.Contains(key) && Smaller(bmp, w, h);
 
-    // Whether a bigger request would decode the same pixels again: the source's own size, or the longest a bitmap can be.
+    // Whether a bigger request would decode the same pixels again: the source's own size, or the largest a bitmap may be.
     private static bool NoMoreToGet((byte[] Pixels, int Width, int Height, int NaturalWidth, int NaturalHeight) d)
-        => (d.Width == d.NaturalWidth && d.Height == d.NaturalHeight) || Math.Max(d.Width, d.Height) >= ImageDecoder.MaxBitmapSide;
+        => ImageDecoder.CoverBox(d.NaturalWidth, d.NaturalHeight, int.MaxValue, int.MaxValue) == (d.Width, d.Height);
 
     private static (int w, int h) Target(int w, int h)
         => ((int)Math.Ceiling(Math.Max(1, w) * Headroom), (int)Math.Ceiling(Math.Max(1, h) * Headroom));
@@ -116,7 +116,32 @@ internal sealed class ImageCache
     // Bitmaps decoded for the print in progress. Separate from _decoded so a print at 300 DPI doesn't leave
     // screen memory holding print-sized pictures; EndPrint disposes them.
     // full = the source's own size, so a bigger request on a later page can't get more from a re-decode.
-    private readonly Dictionary<object, (CanvasBitmap? bmp, bool full)> _print = new();
+    private readonly Dictionary<object, (CanvasBitmap? bmp, bool full, long stamp)> _print = new();
+
+    // The pixels on their way into a print bitmap, one buffer for the whole print: an array for each picture was garbage
+    // as large as the picture.
+    private byte[]? _printPixels;
+    private byte[] PrintPixels(int size) => _printPixels is { } b && b.Length >= size ? b : _printPixels = new byte[size];
+
+    /// <summary>Between two printed pages: disposes the print bitmaps used longest ago until what is left totals at most
+    /// <paramref name="keepBytes"/>. Every picture of the document stayed until the print was over: 40 photos took 740 MB
+    /// (measured 2026-12-25). What is kept is for a picture that is on page after page, a logo.</summary>
+    public void TrimPrint(long keepBytes)
+    {
+        long bytes = 0;
+        foreach (var (bmp, _, _) in _print.Values) bytes += PixelBytes(bmp);
+        while (bytes > keepBytes)
+        {
+            object? oldest = null;
+            long stamp = long.MaxValue;
+            foreach (var (k, e) in _print) if (e.bmp != null && e.stamp < stamp) (oldest, stamp) = (k, e.stamp);
+            if (oldest == null) return;
+            var gone = _print[oldest].bmp!;
+            bytes -= PixelBytes(gone);
+            gone.Dispose();
+            _print.Remove(oldest);
+        }
+    }
 
     /// <summary>The bitmap to print an image element with, decoded NOW if the screen cache has nothing sharp
     /// enough — printing draws synchronously, and an async decode would print the loading placeholder.</summary>
@@ -128,14 +153,17 @@ internal sealed class ImageCache
             return screen;
         if (_print.TryGetValue(k, out var printed)
             && (printed.bmp == null || printed.full || !Smaller(printed.bmp, pixelWidth, pixelHeight)))
+        {
+            _print[k] = (printed.bmp, printed.full, ++_stamp);
             return printed.bmp ?? screen;
+        }
         if (rawBytes == null) return screen;
 
         CanvasBitmap? result = null;
         bool full = false;
         try
         {
-            if (ImageDecoder.Decode(rawBytes, pixelWidth, pixelHeight) is { } d)
+            if (ImageDecoder.Decode(rawBytes, pixelWidth, pixelHeight, PrintPixels) is { } d)
             {
                 result = CreateBitmap(CanvasDevice.GetSharedDevice(), d.Pixels, d.Width, d.Height);
                 full = NoMoreToGet(d);
@@ -143,7 +171,7 @@ internal sealed class ImageCache
         }
         catch (Exception ex) { RichEditorDiagnostics.Report(ex); }
         printed.bmp?.Dispose();
-        _print[k] = (result, full);
+        _print[k] = (result, full, ++_stamp);
         return result ?? screen;
     }
 
@@ -157,8 +185,10 @@ internal sealed class ImageCache
     public void EndPrint()
     {
         bool any = false;
-        foreach (var (bmp, _) in _print.Values) if (bmp != null) { bmp.Dispose(); any = true; }
+        foreach (var (bmp, _, _) in _print.Values) if (bmp != null) { bmp.Dispose(); any = true; }
         _print.Clear();
+        any |= _printPixels != null;
+        _printPixels = null;
         if (any) OnReleased?.Invoke(); // print-resolution pictures are the largest this cache ever holds
     }
 
@@ -301,6 +331,7 @@ internal sealed class ImageCache
     // ---- test seams: decodes are async and device-bound, so tests place entries directly ----
     internal int DecodedCount => _decoded.Count;
     internal int SeenCount => _seen.Count;
+    internal int PrintCount => _print.Count;
     internal Rect? SeenAt(byte[] rawBytes) => _seen.TryGetValue(KeyFor(rawBytes, rawBytes), out var s) ? s.where : null;
     internal long RetiredBytes => _retiredBytes;
     internal bool IsCached(byte[] rawBytes) => _decoded.ContainsKey(KeyFor(rawBytes, rawBytes));

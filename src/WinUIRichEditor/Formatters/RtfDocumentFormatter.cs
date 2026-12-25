@@ -155,6 +155,7 @@ internal sealed class RtfParser
         public int Color;         // index into _colors; -1 = default (black)
         public int Highlight;     // index into _colors (\highlightN); -1 = none
         public int Shade;         // index into _colors (\chcbpatN, the fill Word writes for any other colour); -1 = none
+        public int Pattern, PatternColor; // \chshdngN: N/100 percent of \chcfpatN over the shade
         public bool Hidden, Deleted; // \v (hidden text), \deleted (a tracked deletion): not part of the text
         public int Font;          // index into _fontNames (\fN); -1 = default font
         public string? LinkUrl;   // hyperlink applied to runs inside a \fldrslt group; null = none
@@ -574,12 +575,14 @@ internal sealed class RtfParser
             case "cf": FlushRun(); _st.Color = p ?? -1; break;
             case "highlight": FlushRun(); _st.Highlight = p ?? -1; break;
             case "chcbpat": FlushRun(); _st.Shade = p ?? -1; break;
+            case "chshdng": FlushRun(); _st.Pattern = p ?? 0; break;
+            case "chcfpat": FlushRun(); _st.PatternColor = p ?? 0; break;
             // Text Word does not show: it came in as body text, pastes included.
             case "v": FlushRun(); _st.Hidden = p != 0; break;
             case "deleted": FlushRun(); _st.Deleted = p != 0; break;
             // Index and contents entries: marks in the text whose own text is for the index.
             case "xe": case "tc": case "tcn": FlushRun(); _st.Dest = Dest.Skip; break;
-            case "plain": FlushRun(); _st.Bold = _st.Italic = _st.Underline = _st.Strike = false; _st.FontSize = 0; _st.Color = -1; _st.Highlight = -1; _st.Shade = -1; _st.Hidden = _st.Deleted = false; _st.Font = -1; break;
+            case "plain": FlushRun(); _st.Bold = _st.Italic = _st.Underline = _st.Strike = false; _st.FontSize = 0; _st.Color = -1; _st.Highlight = -1; _st.Shade = -1; _st.Pattern = _st.PatternColor = 0; _st.Hidden = _st.Deleted = false; _st.Font = -1; break;
 
             // \fN: inside \fonttbl it BEGINS a font definition; in body text it selects that font for
             // the following run. Pending bytes flush first so they decode with the PREVIOUS font's charset.
@@ -1363,13 +1366,22 @@ internal sealed class RtfParser
             var col = _colors[_st.Color];
             if (col.A != 0) r.Foreground = col;
         }
-        int fill = _st.Highlight > 0 ? _st.Highlight : _st.Shade; // Word draws the highlight over the shading
-        if (fill >= 0 && fill < _colors.Count)
-        {
-            var bg = _colors[fill];
-            if (bg.A != 0) r.Background = bg;
-        }
+        r.Background = TextBackground();
         return r;
+    }
+
+    // The colour behind the text: its highlight, which Word draws over the shading, or the shading as it looks: a pattern of
+    // lines or dots over a fill. Word's Character Shading button is 15 % of black over none, and came in as no colour.
+    private Color? TextBackground()
+    {
+        Color? Known(int i) => i >= 0 && i < _colors.Count && _colors[i].A != 0 ? _colors[i] : null;
+        if (Known(_st.Highlight) is { } pen) return pen;
+        var fill = Known(_st.Shade);
+        double part = Math.Clamp(_st.Pattern, 0, 10000) / 10000.0;
+        if (part == 0) return fill;
+        Color on = Known(_st.PatternColor) ?? Color.FromArgb(255, 0, 0, 0), under = fill ?? Color.FromArgb(255, 255, 255, 255); // "auto"
+        byte Mix(byte a, byte b) => (byte)Math.Round(a + (b - a) * part);
+        return Color.FromArgb(255, Mix(under.R, on.R), Mix(under.G, on.G), Mix(under.B, on.B));
     }
 
     // The paragraph read so far, finished; the next one starts with its formatting. Paragraph properties hold until \pard
@@ -2462,7 +2474,8 @@ internal sealed class RtfWriter
         string marker = ListMarkers.Text(p.ListType, p.ListMarker, ordered);
         // The nesting level, ahead of the marker tag: it tells the reader how much gutter the \li above
         // included so it can be taken back out, and it restores ListLevel, which RTF otherwise loses.
-        _body.Append(@"{\*\arlvl").Append(Math.Clamp(p.ListLevel, 0, 8)).Append('}');
+        // \plain: the marker stands outside any group, and Hangul drew the shading of an earlier paragraph behind it.
+        _body.Append(@"\plain{\*\arlvl").Append(Math.Clamp(p.ListLevel, 0, 8)).Append('}');
         _body.Append(p.ListType == ListKind.Bullet ? @"{\*\armkb" : @"{\*\armkn")
              .Append(RtfDocumentFormatter.MarkerCode(p.ListMarker)).Append('}');
         WriteEscaped(marker);
@@ -2569,8 +2582,17 @@ internal sealed class RtfWriter
         int c = ColorIndex(r.Foreground);
         if (c > 0) _body.Append($@"\cf{c}");
         int hb = ColorIndex(r.Background, blackIsDefault: false);
-        if (hb > 0) _body.Append($@"\highlight{hb}"); // run highlight, round-trips with the parser
+        if (hb > 0) _body.Append(IsWordHighlight(_colors[hb - 1]) ? $@"\highlight{hb}" : $@"\chshdng0\chcbpat{hb}");
         _body.Append(' ');
+    }
+
+    // Word has sixteen highlight colours and draws \highlight in the nearest: orange was yellow there, a light grey white. Any
+    // other colour is shading, which Word and Hangul draw as it is and Hangul writes itself (measured 2026-12-25). The sixteen
+    // stay a highlight: Word's pen takes it off again, and it is all that RichEdit (WordPad) and this editor up to 1.4.1 read.
+    private static bool IsWordHighlight(Color c)
+    {
+        static bool Of(Color c, byte on) => (c.R == 0 || c.R == on) && (c.G == 0 || c.G == on) && (c.B == 0 || c.B == on);
+        return Of(c, 255) || Of(c, 128) || (c.R == 192 && c.G == 192 && c.B == 192);
     }
 
     // depth 1 = a top-level table (\cell/\row); deeper = a table inside a cell, written as Word does with

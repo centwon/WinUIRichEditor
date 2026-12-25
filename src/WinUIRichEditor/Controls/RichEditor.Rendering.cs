@@ -28,6 +28,7 @@ public partial class RichEditor
     private void OnRegionsInvalidated(CanvasVirtualControl sender, CanvasRegionsInvalidatedEventArgs args)
     {
         long passStart = _layoutStamp; // layouts used from here on are this pass's own (TrimLayoutCache)
+        LastDrawArea = 0;
         foreach (var region in args.InvalidatedRegions)
         {
             try
@@ -35,8 +36,9 @@ public partial class RichEditor
                 using var ds = sender.CreateDrawingSession(region);
                 // Engine zoom: scale the whole render. Content draws at logical coords, so glyphs re-rasterize
                 // crisply at this scale. The paged page transform composes with this base (see DrawPagedDocument).
-                UseExactPixelOrigin(ds, EffectiveZoom);
+                _originShift = UseExactPixelOrigin(ds, EffectiveZoom);
                 LastDrawUnits = ds.Units;
+                LastDrawArea += region.Width * region.Height;
                 DrawDocument(ds, region);
             }
             catch (Exception ex) when (ex.HResult == unchecked((int)0x80070057)) // E_INVALIDARG
@@ -51,13 +53,17 @@ public partial class RichEditor
                 RichEditorDiagnostics.Report(ex);
             }
         }
-        // The draw pass is over and nothing holds a layout or a bitmap: bound what scrolling left behind.
-        TrimLayoutCache(passStart);
+        // The draw pass is over and nothing holds a layout or a bitmap: bound what scrolling left behind. Not after a pass
+        // that added none — a blink's, which draws one paragraph: the rest of the view would count as left behind, and a
+        // table of 400 cells in view was shaped again by the next keystroke.
+        if (LayoutBuilds != _buildsTrimmed) { TrimLayoutCache(passStart); _buildsTrimmed = LayoutBuilds; }
         TrimOffscreenImages(ImageOffscreenBytes);
         DrawPasses++;
     }
 
+    private int _buildsTrimmed; // LayoutBuilds at the last trim
     internal int DrawPasses; // test hook: lets a test wait for a real draw pass
+    internal double LastDrawArea; // test hook: how much of the canvas the last screen draw pass repainted (DIPs)
     internal CanvasUnits LastDrawUnits; // test hook: the units the last screen draw pass ran in
 
     // Puts the session in PIXEL units with the DIP scale (and the zoom) in its transform, so the content still
@@ -78,20 +84,34 @@ public partial class RichEditor
     // Side by side (x = 1 / 1281) there is no vertical difference; one glyph at a horizontal subpixel boundary
     // can still differ there (6 px measured, before and after this) — Direct2D's own float math, not the offset.
     //
+    // Win2D's own pixel offset can be one pixel short, though (measured 2026-12-25, 175 %): it carries the offset as
+    // float DIPs and rounds DOWN, so -64 px, -36.57143 DIP, came back as -65. At 125, 175, 225 and 250 % that hits one
+    // place in 11 to 44, a full pass's or a small region's: the strip a scroll brings into view, or the caret's own when
+    // it blinks, was drawn a pixel to the left of or above its surroundings. The DIPs, read from the device context
+    // before the switch, say which pixel was meant; the rest goes into the transform.
+    //
     // Everything below draws through the transform, so nothing else changes — except what reads the session's
-    // scale: see SessionToControlDips.
-    internal static void UseExactPixelOrigin(CanvasDrawingSession ds, double zoom)
+    // scale: see SessionToControlDips, which takes the correction (the return value) back out.
+    internal static System.Numerics.Vector2 UseExactPixelOrigin(CanvasDrawingSession ds, double zoom)
     {
         float dipScale = ds.Dpi / 96f; // read before the switch: in pixel units the DPI is no longer applied
+        var dips = SessionOrigin.Read(ds);
         ds.Units = CanvasUnits.Pixels;
-        ds.Transform = System.Numerics.Matrix3x2.CreateScale((float)(zoom * dipScale));
+        var scale = System.Numerics.Matrix3x2.CreateScale((float)(zoom * dipScale));
+        ds.Transform = scale;
+        if (dips is not { } meant || SessionOrigin.Read(ds) is not { } got) return default;
+        var shift = new System.Numerics.Vector2(MathF.Round(meant.X * dipScale) - got.X, MathF.Round(meant.Y * dipScale) - got.Y);
+        if (shift != default) ds.Transform = scale * System.Numerics.Matrix3x2.CreateTranslation(shift);
+        return shift;
     }
+
+    private System.Numerics.Vector2 _originShift; // the running screen session's correction (UseExactPixelOrigin)
 
     // The session's transform as a map to the CONTROL's DIPs, whichever units it draws in: a screen pass draws in
     // pixel units (UseExactPixelOrigin) and carries the DIP scale in its transform; a print session is in DIPs.
-    internal static System.Numerics.Matrix3x2 SessionToControlDips(CanvasDrawingSession ds)
+    internal static System.Numerics.Matrix3x2 SessionToControlDips(CanvasDrawingSession ds, System.Numerics.Vector2 originShift = default)
         => ds.Units == CanvasUnits.Pixels
-            ? ds.Transform * System.Numerics.Matrix3x2.CreateScale(96f / ds.Dpi)
+            ? ds.Transform * System.Numerics.Matrix3x2.CreateTranslation(-originShift) * System.Numerics.Matrix3x2.CreateScale(96f / ds.Dpi)
             : ds.Transform;
 
     // The cell-block selection, computed ONCE per draw pass. CellBlockSelection() walks the whole

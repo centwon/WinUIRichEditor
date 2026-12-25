@@ -203,7 +203,7 @@ public partial class RichEditor : ContentControl
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
         VerticalContentAlignment = VerticalAlignment.Stretch;
 
-        _images.OnReady += () => _canvas.Invalidate();
+        _images.OnReady += InvalidateCanvas;
         _scroll.SizeChanged += (_, _) => OnViewportResized();
         _canvas.CreateResources += (_, args) =>
         {
@@ -433,6 +433,7 @@ public partial class RichEditor : ContentControl
         _pageBreaks = null; // recompute lazily at the new width
         ClearRecordedGeometry(); // positions may have moved; the next draw re-records what's visible
         _paraIndexMap = null;    // belt-and-braces alongside MarkTextChanged (see ComparePositions)
+        _automationText = null;  // the edit marked it dirty at its START: what was asked for in between is from before it
         // The physical canvas is the logical content size × zoom (Win2D re-rasterizes under the scale, so
         // text stays crisp). Geometry/draw code works in logical units under the zoom transform.
         if (_deskShown != PagedChrome) ApplyCanvasBackground();
@@ -448,7 +449,7 @@ public partial class RichEditor : ContentControl
             _canvas.Width = CanvasExtent(_layoutWidth * z);
             _canvas.Height = CanvasExtent(_measuredHeight * z);
         }
-        _canvas.Invalidate();
+        InvalidateCanvas();
     }
 
     // Every size and margin a document states is finite — the JSON reader refuses 1e400 — but two of them can add
