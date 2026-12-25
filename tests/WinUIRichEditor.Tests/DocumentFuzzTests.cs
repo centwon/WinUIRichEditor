@@ -160,6 +160,51 @@ public class DocumentFuzzTests
                 (failures.Count > 12 ? $"\n\n… and {failures.Count - 12} more" : ""));
     }
 
+    // What RTF does carry, against the ORIGINAL: a paragraph's text, heading level, quote, indent, margins and line spacing (a
+    // ratio before a height: there is one \sl), and a table's indent and row heights (1.5.0). Every cycle dropping them alike, the idempotency test above was content without them.
+    [Fact]
+    public void RandomDocuments_KeepWhatRtfCarries()
+    {
+        // A paragraph that holds an object may come back in pieces (a table in a cell's line is a block there): only those
+        // of text alone are asked for, and what comes back may have more.
+        static List<string> Texts(FlowDocument doc) => BlockWalk.Paragraphs(doc.Blocks).Where(p => p.Inlines.All(i => i is Run))
+            .Select(p => (p, text: string.Concat(p.Inlines.Select(i => ((Run)i).Text)))).Where(x => x.text.Length > 0)
+            .Select(x => $"{x.text} h{x.p.HeadingLevel} q{x.p.IsQuote} in{Num(x.p.Indent)} mt{Num(x.p.MarginTop)} mb{Num(x.p.MarginBottom)} mr{Num(x.p.MarginRight)} ls{Math.Round(x.p.LineSpacing, 3)} lh{Num(x.p.LineSpacing > 0 ? double.NaN : x.p.LineHeight)}").ToList();
+        static IEnumerable<TableBlock> Tables(FlowDocument doc) => BlockWalk.DocumentOrder(doc.Blocks).SelectMany(b => b switch
+        {
+            TableBlock t => new[] { t },
+            Paragraph p => p.Inlines.OfType<InlineTable>().Select(i => i.Table),
+            _ => Enumerable.Empty<TableBlock>(),
+        });
+        static string Rows(FlowDocument doc) => string.Join("\n", Tables(doc).Select(t =>
+            $"T{Num(t.Indent)} {string.Join(",", Enumerable.Range(0, t.Rows).Select(r => Num(r < t.RowHeights.Count ? t.RowHeights[r] : 0)))}").Order(StringComparer.Ordinal));
+
+        var failures = new List<string>();
+        for (int seed = 0; seed < Seeds; seed++)
+        {
+            var rng = new Random(seed);
+            var doc = SeedDocument(rng);
+            for (int step = 0; step < 40; step++) ApplyRandomOp(doc, rng);
+            foreach (var t in Tables(doc))
+            {
+                t.Indent = rng.Next(3) * 15;
+                t.RowHeights = Enumerable.Range(0, t.Rows).Select(_ => rng.Next(3) * 30.0).ToList();
+            }
+            var back = RtfDocumentFormatter.Parse(RtfDocumentFormatter.Write(doc));
+            var got = Texts(back);
+            int at = 0;
+            foreach (var want in Texts(doc))
+            {
+                int found = got.IndexOf(want, at);
+                if (found < 0) { failures.Add($"seed {seed} lost: {want}\n  has: {string.Join(" / ", got.Skip(at).Take(4))}"); break; }
+                at = found + 1;
+            }
+            if (Rows(doc) != Rows(back)) failures.Add($"seed {seed} changed a table.\n" + Diff(Rows(doc), Rows(back)));
+        }
+        if (failures.Count > 0)
+            throw new Xunit.Sdk.XunitException($"{failures.Count} failure(s) over {Seeds} seeds:\n\n" + string.Join("\n\n", failures.Take(12)));
+    }
+
     // The history axis. Undo restores a SNAPSHOT, and a snapshot is a Clone, so walking a random edit
     // sequence backwards checks two things at once: that every earlier state comes back, and that Clone
     // is faithful enough for that to be true. A property Clone drops is invisible in normal editing —

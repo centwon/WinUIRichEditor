@@ -9,8 +9,8 @@ using Xunit;
 
 namespace WinUIRichEditor.Tests;
 
-/// <summary>Filling a table's cells from pasted TSV, by the rules the upstream control has and KanuDoc measured and
-/// chose (its A14 cases S04/S06, S07, S11; 2026-12-03): a cell block is where the grid starts, not a bound; a merged
+/// <summary>Filling a table's cells from pasted TSV, by the rules the upstream control has
+/// (2026-12-03): a cell block is where the grid starts, not a bound; a merged
 /// cell takes one value; a filled cell keeps its format (not its link). This control filled only inside the block,
 /// gave a merge a value per column it spans, and dropped every format.</summary>
 [Collection(UiTests.Collection)]

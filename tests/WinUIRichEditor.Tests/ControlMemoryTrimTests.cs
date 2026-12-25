@@ -204,11 +204,7 @@ public class ControlMemoryTrimTests
         return ed;
     }
 
-    private static void WaitForDraw(RichEditor ed)
-    {
-        int before = UiThread.Run(() => { T.GetMethod("InvalidateCanvas", NP)!.Invoke(ed, null); return ed.DrawPasses; });
-        WaitUntil(() => ed.DrawPasses > before, "a draw pass");
-    }
+    private static void WaitForDraw(RichEditor ed) => UiThread.WaitForDraw(ed);
 
     private static void WaitUntil(Func<bool> condition, string what, int timeoutMs = 8000)
     {

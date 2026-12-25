@@ -31,6 +31,7 @@ public partial class RichEditor
     {
         if (Document == null) return;
         FocusEditor();
+        ClearObjectSelection(); // held on to, it took the next formatting command for the text at the caret
         GoToDocEdge(start: false, shift: false); // scrolls, restarts blink, syncs IME, raises status
     }
 
@@ -48,7 +49,7 @@ public partial class RichEditor
     {
         if (Document == null || IsReadOnly || !AllowTables || rows < 1 || cols < 1) return;
         MoveCaretToInsertionPoint(); // after a selection, which stays
-        if (_caret.Paragraph is not { } p) return;
+        if (_caret.Paragraph is not { } p || TableNesting.DepthAt(p) >= TableNesting.Max) return;
 
         PushUndo(null);
         var tb = new TableBlock(rows, cols);

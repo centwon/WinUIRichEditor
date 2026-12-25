@@ -11,9 +11,11 @@ namespace WinUIRichEditor.Controls;
 // any slot via RichEditorIcons.Provider, which takes precedence over this factory.
 internal static class ToolbarIcons
 {
-    // Segoe Fluent Icons ships on Windows 10 1809+/11; on older builds it resolves to Segoe MDL2 Assets,
-    // which shares these codepoints, so the same glyphs render either way.
-    private static readonly FontFamily SymbolFont = new("Segoe Fluent Icons");
+    // Segoe Fluent Icons ships with Windows 11 only; Windows 10 has Segoe MDL2 Assets, which shares these codepoints. Both
+    // are named, as WinUI's own SymbolThemeFontFamily names them: nothing falls back from a missing font for private-use
+    // characters, and the glyphs were empty boxes on Windows 10.
+    internal const string SymbolFonts = "Segoe Fluent Icons,Segoe MDL2 Assets";
+    private static readonly FontFamily SymbolFont = new(SymbolFonts);
 
     // Private-use-area codepoints (0 = no good symbol-font glyph; caller uses its text fallback). Kept as
     // ints so the source carries no literal PUA characters.

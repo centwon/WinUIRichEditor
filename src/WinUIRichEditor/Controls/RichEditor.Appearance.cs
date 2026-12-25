@@ -97,8 +97,18 @@ public partial class RichEditor
     private static void OnCanvasBackgroundChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         var ed = (RichEditor)d;
-        ed._canvas.ClearColor = ed.CanvasBackground is SolidColorBrush scb ? scb.Color : Colors.Transparent;
+        ed.ApplyCanvasBackground();
         ed.InvalidateCanvas();
+    }
+
+    private bool _deskShown;
+
+    // An opaque colour is the canvas's own too (its text is smoothed for it); any other brush shows through from below.
+    private void ApplyCanvasBackground()
+    {
+        _deskShown = PagedChrome;
+        _canvas.ClearColor = CanvasBackground is SolidColorBrush { Color.A: 255, Opacity: 1 } fill ? fill.Color : Colors.Transparent;
+        _surface.Background = _deskShown ? new SolidColorBrush(DeskColor) : CanvasBackground ?? new SolidColorBrush(Colors.Transparent);
     }
 
     private static void OnAppearanceBrushChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)

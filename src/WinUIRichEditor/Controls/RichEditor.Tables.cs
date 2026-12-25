@@ -42,6 +42,11 @@ public partial class RichEditor
         // here, and building a second transient layout for a number we have is pure waste.
         if (_lineCache.TryGetValue(p, out var lc) && lc.Sig == sig && lc.Width == width)
             return lc.Height;
+        if (_carriedHeights != null && _carriedHeights.TryGetValue((sig, width), out var carried))
+        {
+            _heightCache.AddOrUpdate(p, carried);
+            return carried.Height;
+        }
 
         // Transient: measured then released, never cached. forMeasure drops the colour/underline/
         // strikethrough range calls — DirectWrite DRAWS with those, it does not lay out with them.
@@ -250,7 +255,7 @@ public partial class RichEditor
         // comes later in the list and is found first.
         if (!_printMode && tb.Parent is TableCell)
         {
-            _cellTableRects.Add((tb, new Rect(tl.ColX[0], top, tl.TableWidth, tl.TotalHeight)));
+            RecordCellTableRect(tb, new Rect(tl.ColX[0], top, tl.TableWidth, tl.TotalHeight));
             DrawTableSelectionChrome(ds, tb, tl.ColX[0], top, tl);
         }
         var cellSel = _printMode ? null : _renderCellSel; // per-pass cache (see DrawDocument)
@@ -259,6 +264,7 @@ public partial class RichEditor
         foreach (var (r, c, rect) in tl.AnchorRects)
         {
             var cell = tb.Cells[r][c];
+            if (OutsideDrawn(rect.Y, rect.Bottom) && CellReach(cell) is var past && OutsideDrawn(rect.Y - past, rect.Bottom + past)) continue;
             if (cell.Background is { } bg) ds.FillRectangle(rect, bg);
             // Cell-block selection (drag across cells): tint the selected cells.
             if (cellSel is { } cb && ReferenceEquals(cb.tb, tb)
@@ -404,6 +410,36 @@ public partial class RichEditor
         return (s.tb, rg.r0, rg.c0, rg.r1, rg.c1);
     }
 
+    // How far a block of a cell is drawn outside its slot: text under tight spacing below it, a picture or a table in a line
+    // of a fixed height above it (such a line is not made taller for one: CreateLayout). 0 for all but those.
+    private double DrawnPast(Block b)
+    {
+        if (b is TableBlock tb)
+        {
+            double most = 0;
+            foreach (var (_, _, cell) in tb.LogicalCells()) most = Math.Max(most, CellReach(cell));
+            return most;
+        }
+        if (b is not Paragraph p || (double.IsNaN(p.LineHeight) && !(p.LineSpacing < NaturalLineFactor))) return 0;
+        double past = ReachesPastItsLines(p);
+        if (!double.IsNaN(p.LineHeight) && double.IsNaN(p.LineSpacing))
+            foreach (var inline in p.Inlines)
+                past = Math.Max(past, inline switch
+                {
+                    InlineImage img => img.Height > 0 ? img.Height : 16,
+                    InlineTable it => LayoutTable(it.Table, 0, 0).TotalHeight,
+                    _ => 0,
+                });
+        return past;
+    }
+
+    private double CellReach(TableCell cell)
+    {
+        double most = 0;
+        foreach (var b in cell.Blocks) most = Math.Max(most, DrawnPast(b));
+        return most;
+    }
+
     // Recursive primitive: draws a cell's block list top-to-bottom inside its content box.
     private void DrawCellBlockList(CanvasDrawingSession ds, IList<Block> blocks, double ox, double oy, double innerW)
     {
@@ -414,8 +450,10 @@ public partial class RichEditor
         List<int>? ord = null;
         foreach (var b in blocks)
         {
-            var slot = NextCellSlot(b, ox, oy + by, innerW, ref ord);
+            var slot = NextCellSlot(b, ox, oy + by, innerW, ref ord); // numbers the lists too, drawn or not
             by += slot.Height;
+            if (OutsideDrawn(slot.Y, slot.Y + slot.Height) && DrawnPast(b) is var past
+                && OutsideDrawn(slot.Y - past, slot.Y + slot.Height + past)) continue;
 
             switch (b)
             {
@@ -495,7 +533,9 @@ public partial class RichEditor
             // step — and nothing is deleted. A list item alone steps its level, as before. Only the CARET's item used to
             // move, and without a list the key typed four spaces over the selection. Cells keep cell-first priority.
             var paras = SelectedParagraphs().ToList();
-            if (paras.Count > 1 || _caret.Paragraph is { IsListItem: true })
+            // By the paragraphs the selection touches: one selected with its end (Shift+Down) is one paragraph, and still
+            // not text for the key to type over.
+            if (paras.Count > 1 || HasSelection && !ReferenceEquals(_selStart.Paragraph, _selEnd.Paragraph) || _caret.Paragraph is { IsListItem: true })
             {
                 if (paras.Count == 0) paras.Add(_caret.Paragraph!);
                 if (paras.Any(p => StepIndentChanges(p, shift))) // no undo step that undoes nothing
@@ -813,7 +853,7 @@ public partial class RichEditor
     private bool TableIsInDocument(TableBlock table)
     {
         foreach (var p in AllParagraphs())
-            if (FindCell(p) is { } loc && ReferenceEquals(loc.tb, table)) return true;
+            if (ReferenceEquals(CellTableOf(p), table)) return true;
         return false;
     }
 
@@ -916,17 +956,14 @@ public partial class RichEditor
         AfterStructuralEdit(tb);
     }
 
-    // Removes a table (top-level or nested in a cell) and normalizes, dropping the caret on the first
-    // top-level paragraph.
+    // Removes a table (top-level or nested in a cell) as Delete on the selected table does, the caret at the gap it
+    // leaves. It went to the document's first paragraph, unseen: what was typed next went in at the top.
     private void DeleteTable(TableBlock tb)
     {
         if (Document == null) return;
-        PushUndo(null);
-        RemoveBlockAnywhere(tb);
-        UpdateParents(Document);
-        var first = FirstParagraph();
-        if (first != null) SetCaretToCell(first);
-        AfterStructuralEdit(tb);
+        ClearObjectSelection();
+        _selectedBlock = tb;
+        DeleteSelectedBlock();
     }
 
     private void SetCaretToCell(Paragraph p)
@@ -956,6 +993,9 @@ public partial class RichEditor
     private void AfterStructuralEdit(TableBlock tb)
     {
         DropDetachedObjectSelection(); // a host call edits without clearing it first (DeleteTableRow)
+        // The caret has gone into one of its cells, so the table is no longer what Delete is for: held whole when a host
+        // inserted a row in it, it went whole with the next Delete.
+        if (ReferenceEquals(_selectedBlock, tb) || ReferenceEquals(_selectedInlineTable?.it.Table, tb)) ClearObjectSelection();
         InvalidateTableMeasure(tb);
         _coalesceKey = null;
         RelayoutToViewport();

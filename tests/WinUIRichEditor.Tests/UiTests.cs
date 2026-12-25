@@ -11,7 +11,7 @@ namespace WinUIRichEditor.Tests;
 /// <para>The model and formatter suites (including the fuzz) stay parallel — they touch none of this.</para>
 /// </summary>
 [CollectionDefinition(Collection)]
-public class UiTests
+public class UiTests : ICollectionFixture<ClipboardGuard> // copies and cuts are all over these classes
 {
     public const string Collection = "winui-ui-thread";
 }

@@ -91,16 +91,19 @@ public class RenderPixelOriginTests
     {
         var ed = UiThread.Run(() => new RichEditor { Document = ShortDocument(), PageSize = RichEditorPageSize.Continuous });
         UiThread.Host(ed);
-        bool drew = false;
-        UiThread.RunAsync(async () =>
-        {
-            int before = ed.DrawPasses;
-            typeof(RichEditor).GetMethod("InvalidateCanvas", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(ed, null);
-            for (int i = 0; i < 320 && ed.DrawPasses == before; i++) await System.Threading.Tasks.Task.Delay(25);
-            drew = ed.DrawPasses > before;
-        });
-        Assert.True(drew, "no draw pass");
+        UiThread.WaitForDraw(ed);
         Assert.Equal(CanvasUnits.Pixels, UiThread.Run(() => ed.LastDrawUnits));
+        UiThread.Run(() => ((Microsoft.UI.Xaml.Controls.Panel)ed.Parent).Children.Remove(ed));
+    }
+
+    // Of the tests themselves: somebody minimizing the window they run in does not fail them.
+    [Fact]
+    public void AMinimizedTestWindow_StillDraws()
+    {
+        var ed = UiThread.Run(() => new RichEditor { Document = ShortDocument(), PageSize = RichEditorPageSize.Continuous });
+        UiThread.Host(ed);
+        UiThread.Run(() => UiThread.HostPresenter!.Minimize());
+        UiThread.WaitForDraw(ed);
         UiThread.Run(() => ((Microsoft.UI.Xaml.Controls.Panel)ed.Parent).Children.Remove(ed));
     }
 

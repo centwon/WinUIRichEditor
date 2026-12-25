@@ -185,7 +185,7 @@ public partial class RichEditor
             out bool emptied);
         if (parsed.Blocks.Count == 0 || emptied) return;
         PushUndo(null);
-        InsertDocumentAtCaret(parsed);
+        InsertDocumentAtCaret(FitWebTables(parsed));
         AfterEdit();
     }
 
@@ -204,8 +204,9 @@ public partial class RichEditor
         // reset, the heading-format conversion of older files, and the undo reset.
         ResetInteractionState(); // a selected object, a drag, a pending style: any may refer to what was removed
         NormalizeTableSpans(Document.Blocks);
+        NormalizeRunLineBreaks(Document);
         UpdateParents(Document);  // wires parents and normalizes the block lists (a paragraph after a final table)
-        ClearLayoutCache();
+        ClearLayoutCache(carryMeasures: true); // what the host left alone keeps its measures: they go by content
 
         var paras = AllParagraphs();
         var live = new HashSet<Paragraph>(paras);
@@ -227,6 +228,7 @@ public partial class RichEditor
         _coalesceKey = null;
         MarkTextChanged();
         RelayoutToViewport();
+        EndCarriedMeasures();
         RestartBlink();
         SyncIme();
         RaiseStatusChanged();

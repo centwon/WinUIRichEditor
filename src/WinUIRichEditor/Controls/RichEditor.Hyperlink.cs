@@ -55,7 +55,19 @@ public partial class RichEditor
         var u = string.IsNullOrWhiteSpace(url) ? null : url.Trim();
         if (run.NavigateUri == u) return true; // unchanged: no empty undo step
         PushUndo(null);
-        run.NavigateUri = u;
+        // The whole link, as SetHyperlink changes it (CaretLinkRange): a bold word in a link is a run of its own, and the
+        // rest of the link kept the old address.
+        string old = run.NavigateUri!;
+        if ((run.Parent as Paragraph)?.Inlines is { } inlines && inlines.IndexOf(run) is >= 0 and var at)
+        {
+            bool InLink(int i) => inlines[i] is Run r && (r.NavigateUri == old || string.IsNullOrEmpty(r.Text));
+            int from = at, to = at;
+            while (from > 0 && InLink(from - 1)) from--;
+            while (to < inlines.Count - 1 && InLink(to + 1)) to++;
+            for (int i = from; i <= to; i++)
+                if (inlines[i] is Run r && r.NavigateUri == old) r.NavigateUri = u;
+        }
+        else run.NavigateUri = u;
         AfterFormat();
         return true;
     }
@@ -76,7 +88,7 @@ public partial class RichEditor
     /// offers OK (apply), Remove (clear), and Cancel.</summary>
     public async Task EditHyperlinkAsync()
     {
-        if (Document == null || IsReadOnly || XamlRoot == null) return;
+        if (Document == null || IsReadOnly || XamlRoot == null || HasBlockSelection) return; // a picture held selected is no text to link
         var doc = Document;
         string? current = CurrentLinkUri();
         var box = new TextBox
@@ -125,11 +137,24 @@ public partial class RichEditor
     // nothing at all, so the inserted link looked lost (live check, 2026-09-14).
     private void ApplyHyperlinkFromDialog(string url)
     {
-        var u = url.Trim();
+        var u = DialogAddress(url);
         if (u.Length == 0) return;
         bool blank = CaretLinkRange() == null && ResolveStyleTarget().Pending;
         SetHyperlink(u);          // blank: arms the link for the text typed next
         if (blank) InsertText(u); // …which is the address
+    }
+
+    // The address meant by what is in the link dialog, which opens with "https://" typed: an address pasted after that has
+    // two schemes, one pasted over it may have none ("www.…" was a link that opened nothing), and as it opened it is none.
+    // (Upstream's rule, round 37.)
+    internal static string DialogAddress(string typed)
+    {
+        const string prefix = "https://";
+        typed = typed.Trim();
+        if (typed.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) return prefix + typed;
+        if (!typed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return typed;
+        string rest = typed[prefix.Length..].TrimStart();
+        return rest.Length == 0 || System.Text.RegularExpressions.Regex.IsMatch(rest, @"^([a-zA-Z][a-zA-Z0-9+.\-]*://|mailto:)") ? rest : typed;
     }
 
     /// <summary>Identifies the <see cref="AutoLinkOnType"/> dependency property.</summary>

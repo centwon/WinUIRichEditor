@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 using Windows.ApplicationModel.DataTransfer;
 using WinUIRichEditor.Controls;
@@ -9,43 +12,66 @@ using Xunit;
 
 namespace WinUIRichEditor.Tests;
 
-/// <summary>Saves whatever was on the clipboard and puts the text back afterwards.
+/// <summary>Saves what was on the clipboard before the UI tests and puts it back after them.
 /// <para>These tests drive the REAL system clipboard, because that is the thing under test — the copy
 /// path builds a <c>DataPackage</c> and hands it to Windows, and the paste path reads back whatever
 /// Windows returns, including its own normalizations (LF becomes CRLF, which the internal-snapshot guard
 /// depends on). A fake would test the fake.</para>
-/// <para>⚠ Only the TEXT flavour is restored. Windows exposes no way to snapshot an arbitrary
-/// DataPackage and put it back, so running this suite still costs you any richer clipboard content you
-/// were holding.</para></summary>
+/// <para>Through Win32, every format held in memory: the first WinRT read on a new thread found the clipboard empty, so
+/// nothing was ever put back (2026-12-25). A bitmap handle or metafile is left out; Windows makes the bitmap from the DIB.</para></summary>
 public sealed class ClipboardGuard : IDisposable
 {
-    private readonly string? _saved;
+    private readonly List<(uint Format, byte[] Data)> _saved = new();
 
-    public ClipboardGuard()
-        => _saved = UiThread.Run(() =>
+    public ClipboardGuard() => WithClipboard(() =>
+    {
+        for (uint f = EnumClipboardFormats(0); f != 0; f = EnumClipboardFormats(f))
         {
-            try
-            {
-                var view = Clipboard.GetContent();
-                return view.Contains(StandardDataFormats.Text)
-                    ? view.GetTextAsync().AsTask().GetAwaiter().GetResult()
-                    : null;
-            }
-            catch { return null; }
-        });
+            if (f is 2 or 3 or 9 or 14 or (>= 0x80 and < 0xC000)) continue; // GDI handles, owner-drawn and private formats
+            if (GetClipboardData(f) is not (not 0 and var h) || GlobalLock(h) is not (not 0 and var at)) continue;
+            var data = new byte[(int)GlobalSize(h)];
+            Marshal.Copy(at, data, 0, data.Length);
+            GlobalUnlock(h);
+            _saved.Add((f, data));
+        }
+    });
 
-    public void Dispose()
-        => UiThread.Run(() =>
+    public void Dispose() => WithClipboard(() =>
+    {
+        EmptyClipboard();
+        foreach (var (format, data) in _saved)
         {
-            try
-            {
-                if (_saved == null) { Clipboard.Clear(); return; }
-                var dp = new DataPackage { RequestedOperation = DataPackageOperation.Copy };
-                dp.SetText(_saved);
-                Clipboard.SetContent(dp);
-            }
-            catch { /* restoring is best effort */ }
-        });
+            nint h = GlobalAlloc(2, (nuint)Math.Max(1, data.Length)); // GMEM_MOVEABLE; the clipboard owns it from here
+            Marshal.Copy(data, 0, GlobalLock(h), data.Length);
+            GlobalUnlock(h);
+            SetClipboardData(format, h);
+        }
+    });
+
+    private static void WithClipboard(Action body)
+    {
+        nint owner = CreateWindowExW(0, "STATIC", null, 0, 0, 0, 0, 0, -3, 0, 0, 0); // message-only: without an owner nothing can be set
+        for (int i = 0; i < 40; i++, Thread.Sleep(50)) // another program may have it open
+        {
+            if (!OpenClipboard(owner)) continue;
+            try { body(); } finally { CloseClipboard(); }
+            break;
+        }
+        DestroyWindow(owner);
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint CreateWindowExW(uint ex, string cls, string? name, uint style, int x, int y, int w, int h, nint parent, nint menu, nint inst, nint param);
+    [DllImport("user32.dll")] private static extern bool DestroyWindow(nint h);
+    [DllImport("user32.dll")] private static extern bool OpenClipboard(nint owner);
+    [DllImport("user32.dll")] private static extern bool CloseClipboard();
+    [DllImport("user32.dll")] private static extern bool EmptyClipboard();
+    [DllImport("user32.dll")] private static extern uint EnumClipboardFormats(uint after);
+    [DllImport("user32.dll")] private static extern nint GetClipboardData(uint format);
+    [DllImport("user32.dll")] private static extern nint SetClipboardData(uint format, nint data);
+    [DllImport("kernel32.dll")] private static extern nint GlobalAlloc(uint flags, nuint size);
+    [DllImport("kernel32.dll")] private static extern nint GlobalLock(nint h);
+    [DllImport("kernel32.dll")] private static extern bool GlobalUnlock(nint h);
+    [DllImport("kernel32.dll")] private static extern nuint GlobalSize(nint h);
 }
 
 /// <summary>The clipboard path: what a copy actually puts on the system clipboard, and which flavour a
@@ -53,7 +79,7 @@ public sealed class ClipboardGuard : IDisposable
 /// coverage — the RTF flavour exists because without it a copied table pastes into HWP as plain text,
 /// and that was found by a person trying it.</summary>
 [Collection(UiTests.Collection)]
-public class ControlClipboardTests : IClassFixture<ClipboardGuard>
+public class ControlClipboardTests
 {
     private const BindingFlags NP = BindingFlags.NonPublic | BindingFlags.Instance;
     private static readonly Type T = typeof(RichEditor);

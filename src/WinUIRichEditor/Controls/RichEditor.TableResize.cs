@@ -43,6 +43,15 @@ public partial class RichEditor
         _tableOrigins.Clear();
     }
 
+    // Once per table between relayouts: every repaint — the caret's blink is one — added the tables it drew again, and a
+    // nested table on screen grew the list by two entries a second until the next edit.
+    private void RecordCellTableRect(TableBlock tb, Rect rect)
+    {
+        for (int i = _cellTableRects.Count - 1; i >= 0; i--)
+            if (ReferenceEquals(_cellTableRects[i].tb, tb)) { _cellTableRects[i] = (tb, rect); return; }
+        _cellTableRects.Add((tb, rect));
+    }
+
     private const double TableBorderGrab = 5;
 
     // The table whose column is being dragged is the gesture's (_gesture.ResizingColumnTable).
@@ -85,12 +94,37 @@ public partial class RichEditor
     // so it covers EVERY table — top-level, nested-in-cell, and inline — not just the top level.
     private void RecordTableResizeBoundaries(TableBlock tb, double top, in TableLayout tl)
     {
-        _tableOrigins[tb] = new Point(tl.ColX.Length > 0 ? tl.ColX[0] : 0, top);
+        var origin = new Point(tl.ColX.Length > 0 ? tl.ColX[0] : 0, top);
+        // As recorded by the last frame: a relayout drops the bands (ClearRecordedGeometry), and every caret blink made
+        // the lists of a long table again.
+        if (_columnBoundaries.ContainsKey(tb) && _rowBoundaries.ContainsKey(tb) && _tableOrigins.TryGetValue(tb, out var drawn) && drawn == origin) return;
+        _tableOrigins[tb] = origin;
+        // The edges inside a merged cell are not there to drag: the bands ran on through its text, where a click then took
+        // an edge nobody saw. Bits: 1 no column edge right of the cell, 2 no row edge under it.
+        byte[,]? inside = null;
+        if (tl.AnchorRects.Count < tb.Rows * tb.Columns)
+        {
+            inside = new byte[tb.Rows, tb.Columns];
+            foreach (var (r, c, _) in tl.AnchorRects)
+            {
+                var (cs, rs) = tb.SpanOf(r, c);
+                int lastR = Math.Min(r + rs, tb.Rows) - 1, lastC = Math.Min(c + cs, tb.Columns) - 1;
+                if (lastR == r && lastC == c) continue;
+                for (int i = r; i <= lastR; i++)
+                    for (int k = c; k <= lastC; k++)
+                        inside[i, k] = (byte)((k < lastC ? 1 : 0) | (i < lastR ? 2 : 0));
+            }
+        }
         var cols = new List<(int col, Rect rect)>(tb.Columns);
         for (int c = 0; c < tb.Columns && c + 1 < tl.ColX.Length; c++)
         {
             double x = tl.ColX[c + 1];
-            cols.Add((c, new Rect(x - ColBorderGrab, top, 2 * ColBorderGrab, tl.TotalHeight)));
+            for (int r = 0; r < tb.Rows; r++)
+            {
+                int from = r;
+                while (r < tb.Rows && (inside == null || (inside[r, c] & 1) == 0)) r++;
+                if (r > from) cols.Add((c, new Rect(x - ColBorderGrab, tl.RowY[from], 2 * ColBorderGrab, tl.RowY[r] - tl.RowY[from])));
+            }
         }
         _columnBoundaries[tb] = cols;
 
@@ -100,7 +134,13 @@ public partial class RichEditor
         {
             double y = tl.RowY[r + 1];
             double h = tl.RowY[r + 1] - tl.RowY[r];
-            rows.Add((r, h, new Rect(left, y - ColBorderGrab, tl.TableWidth, 2 * ColBorderGrab)));
+            if (inside == null) { rows.Add((r, h, new Rect(left, y - ColBorderGrab, tl.TableWidth, 2 * ColBorderGrab))); continue; }
+            for (int c = 0; c < tb.Columns; c++)
+            {
+                int from = c;
+                while (c < tb.Columns && (inside[r, c] & 2) == 0) c++;
+                if (c > from) rows.Add((r, h, new Rect(tl.ColX[from], y - ColBorderGrab, tl.ColX[c] - tl.ColX[from], 2 * ColBorderGrab)));
+            }
         }
         _rowBoundaries[tb] = rows;
     }
@@ -151,9 +191,10 @@ public partial class RichEditor
     private void ResizeColumn(Point pt)
     {
         if (_gesture.ResizingColumnTable is not { } tb) return;
-        bool pushed = PushDragUndoOnce(); // snapshot before the first actual write
         const double minW = 20;
         double diff = pt.X - _colResizeStartX;
+        if (_gesture.UndoPending && diff == 0) return; // along the edge: nothing resized yet, and no undo step for it
+        bool pushed = PushDragUndoOnce(); // snapshot before the first actual write
         EnsureColumnWidths(tb);
         if (_resizingLastCol)
         {
@@ -278,9 +319,10 @@ public partial class RichEditor
     private void ResizeRow(Point pt)
     {
         if (_gesture.ResizingRowTable is not { } tb) return;
+        double diff = pt.Y - _rowResizeStartY;
+        if (_gesture.UndoPending && diff == 0) return; // see ResizeColumn
         bool pushed = PushDragUndoOnce(); // snapshot before the first actual write
         EnsureRowHeights(tb);
-        double diff = pt.Y - _rowResizeStartY;
         tb.RowHeights[_resizingRowIndex] = Math.Max(20, _initRowH + diff);
         InvalidateTableMeasure(tb); // this table + ancestor hosts only (see ResizeColumn)
         RelayoutToViewport();

@@ -92,7 +92,7 @@ public partial class RichEditor
     // no change it could make would show. It used to flip a hidden flag there, the screen unchanged.
     private void ToggleCharacterFormat(Func<Run, bool> has, Action<Run, bool> set, Func<Run, Paragraph, bool>? forced = null)
     {
-        if (IsReadOnly) return;
+        if (IsReadOnly || NotForTheHeldObject(text: true)) return;
         var target = ResolveStyleTarget();
         bool Shown(Run r, Paragraph p) => has(r) || (forced?.Invoke(r, p) ?? false);
         bool allOn;
@@ -119,26 +119,37 @@ public partial class RichEditor
     private static readonly double[] FontSizeLadder =
         { 8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 56, 72, 96 };
 
-    /// <summary>Bumps the font size to the next larger step on the standard ladder (based on the caret size).</summary>
+    /// <summary>Bumps the font size to the next larger step on the standard ladder, each size in the selection from its own.</summary>
     public void IncreaseFontSize() => StepFontSize(+1);
-    /// <summary>Drops the font size to the next smaller step on the standard ladder (based on the caret size).</summary>
+    /// <summary>Drops the font size to the next smaller step on the standard ladder, each size in the selection from its own.</summary>
     public void DecreaseFontSize() => StepFontSize(-1);
 
+    // Run by run: the whole selection took one size, a step from the caret's, so "larger" made 20 pt text beside 10 pt
+    // smaller (as upstream).
     private void StepFontSize(int dir)
     {
-        double cur = GetCaretFormat().FontSize;
-        double target;
-        if (dir > 0)
+        var target = ResolveStyleTarget();
+        if (target.Pending)
         {
-            target = FontSizeLadder[^1];
-            foreach (var v in FontSizeLadder) if (v > cur + 0.01) { target = v; break; }
+            // A size, not a step, for the text typed next: a composition is written again with every key and takes the
+            // armed format each time, so "larger" and then one Hangul syllable was three steps up.
+            double size = NextFontSize(GetCaretFormat().FontSize, dir);
+            ApplyStyleToSelection(r => r.FontSize = size, target);
+            return;
         }
-        else
+        ApplyStyleToSelection(r =>
         {
-            target = FontSizeLadder[0];
-            for (int i = FontSizeLadder.Length - 1; i >= 0; i--) if (FontSizeLadder[i] < cur - 0.01) { target = FontSizeLadder[i]; break; }
-        }
-        SetFontSize(target);
+            double cur = DrawnRunSize(r, DefaultFontSize), next = NextFontSize(cur, dir);
+            if (next != cur) r.FontSize = next;
+        }, target);
+    }
+
+    // The ladder's next size; one past its end stays (120 pt "larger" went down to 96).
+    internal static double NextFontSize(double cur, int dir)
+    {
+        if (dir > 0) { foreach (var v in FontSizeLadder) if (v > cur + 0.01) return v; }
+        else for (int i = FontSizeLadder.Length - 1; i >= 0; i--) if (FontSizeLadder[i] < cur - 0.01) return FontSizeLadder[i];
+        return cur;
     }
     /// <summary>Sets the foreground color; pass <see langword="null"/> to clear back to the automatic
     /// default (<see cref="DefaultForeground"/> — matters for dark-theme hosts, where a stamped explicit
@@ -178,7 +189,7 @@ public partial class RichEditor
     /// every paragraph in a table-cell block selection.</summary>
     public void SetTextAlignment(TextAlignment align)
     {
-        if (_caret.Paragraph == null || IsReadOnly) return;
+        if (_caret.Paragraph == null || IsReadOnly || NotForTheHeldObject()) return;
         if (SelectedParagraphs().All(p => p.TextAlignment == align)) return; // no undo step that undoes nothing
         PushUndo(null);
         foreach (var p in SelectedParagraphs()) p.TextAlignment = align;
@@ -189,7 +200,7 @@ public partial class RichEditor
     /// paragraph). Applies to every paragraph in a table-cell block selection.</summary>
     public void SetHeading(int level)
     {
-        if (_caret.Paragraph == null || IsReadOnly) return;
+        if (_caret.Paragraph == null || IsReadOnly || NotForTheHeldObject()) return;
         level = Math.Clamp(level, 0, 6); // a level past h6 is no heading the formats can write (upstream #115)
         // Body to body touches nothing, and neither does the level a title already has while its runs still carry
         // that level's preset: no undo step that undoes nothing. (A run that left the preset makes it an edit —
@@ -214,7 +225,7 @@ public partial class RichEditor
     /// clear back to the HWP default 160%.</summary>
     public void SetLineSpacing(double spacing)
     {
-        if (_caret.Paragraph == null || IsReadOnly) return;
+        if (_caret.Paragraph == null || IsReadOnly || NotForTheHeldObject()) return;
         // NaN clears; any other value must be a real positive spacing - infinity was written into the document (upstream #115).
         if (!double.IsNaN(spacing) && (!double.IsFinite(spacing) || spacing <= 0)) return;
         // Equals: NaN matches NaN. Nothing to change -> no undo step that undoes nothing (upstream round 34).
@@ -228,7 +239,7 @@ public partial class RichEditor
     /// <see cref="double.NaN"/> to clear back to natural spacing.</summary>
     public void SetLineHeight(double height)
     {
-        if (_caret.Paragraph == null || IsReadOnly) return;
+        if (_caret.Paragraph == null || IsReadOnly || NotForTheHeldObject()) return;
         if (!double.IsNaN(height) && (!double.IsFinite(height) || height <= 0)) return; // see SetLineSpacing
         if (SelectedParagraphs().All(p => p.LineHeight.Equals(height) && double.IsNaN(p.LineSpacing))) return; // see SetLineSpacing
         PushUndo(null);
@@ -240,13 +251,18 @@ public partial class RichEditor
     internal static int ShownSpacingPercent(double lineSpacing)
         => (int)Math.Round((double.IsNaN(lineSpacing) || lineSpacing <= 0 ? DefaultLineSpacing : lineSpacing) * 100);
 
-    internal bool SelectionShowsLineSpacing(int percent) => SelectedParagraphs().All(p => ShownSpacingPercent(p.LineSpacing) == percent);
+    // With no paragraph to show it (a picture held selected), no: the box then hears that its value went nowhere.
+    internal bool SelectionShowsLineSpacing(int percent)
+        => SelectedParagraphs().ToList() is { Count: > 0 } all && all.TrueForAll(p => ShownSpacingPercent(p.LineSpacing) == percent);
 
     // The paragraphs the current selection intersects (or the caret paragraph when collapsed). A
     // rectangular table-cell block selection yields every paragraph in the selected cells (the same cells
     // the renderer tints), not the row-major linear span — so paragraph formatting matches the highlight.
+    // The paragraph a selection only ends in front of (Shift+Down from a line's start) has nothing of it highlighted and
+    // is not one of them, as in Word (user decision 2026-12-25, upstream too).
     private System.Collections.Generic.IEnumerable<Paragraph> SelectedParagraphs()
     {
+        if (HasBlockSelection) { if (HeldObjectHost is { } host) yield return host; yield break; }
         if (CellBlockSelection() is { } cb)
         {
             foreach (var (r, c, cell) in cb.tb.LogicalCells())
@@ -259,7 +275,31 @@ public partial class RichEditor
         // The paragraphs the range covers, as character formatting takes them (PositionOrder). Walked from the start's
         // to the end's in document order, a selection from an inline table's cell to the text after it found nothing,
         // and one that began after the table took its cells in.
-        foreach (var c in new TextRange(_selStart, _selEnd).Covered()) yield return c.Paragraph;
+        var range = new TextRange(_selStart, _selEnd);
+        foreach (var c in range.Covered()) if (!range.OnlyEndsBefore(c.Paragraph)) yield return c.Paragraph;
+    }
+
+    // A picture or table held selected is what a command is for. The caret stays where it was when one is clicked, so bold
+    // or centre changed text somewhere else, perhaps off the screen (user decision 2026-12-25). One on a line of text
+    // stands for the paragraph it is in; one that is a block of its own has no format a paragraph has.
+    private Paragraph? HeldObjectHost => _selectedInline?.p ?? _selectedInlineTable?.host;
+
+    // A command on text, or on a paragraph, with an object held selected that has none. The toolbar's boxes and buttons
+    // show the pick before the editor hears of it: the status event puts them back.
+    private bool NotForTheHeldObject(bool text = false)
+    {
+        if (!HasBlockSelection || (!text && HeldObjectHost != null)) return false;
+        RaiseStatusChanged();
+        return true;
+    }
+
+    // The paragraph whose format is reported: the one a paragraph command would change where that is not the caret's.
+    private Paragraph? ReportedParagraph()
+    {
+        if (HeldObjectHost is { } host) return host;
+        if (_caret.Paragraph is { } p && _caret.Offset == 0 && !ReferenceEquals(_selStart.Paragraph, _selEnd.Paragraph)
+            && CellBlockSelection() == null && new TextRange(_selStart, _selEnd).OnlyEndsBefore(p)) return SelectedParagraphs().LastOrDefault() ?? p;
+        return _caret.Paragraph;
     }
 
     /// <summary>Toggles blockquote styling on the selected paragraphs (or the caret paragraph). When the
@@ -267,7 +307,7 @@ public partial class RichEditor
     /// paragraph is already quoted). Applies across a table-cell block selection.</summary>
     public void ToggleQuote()
     {
-        if (_caret.Paragraph == null || IsReadOnly) return;
+        if (_caret.Paragraph == null || IsReadOnly || NotForTheHeldObject()) return;
         var paras = SelectedParagraphs().ToList();
         if (paras.Count == 0) return;
         PushUndo(null);
@@ -280,7 +320,7 @@ public partial class RichEditor
     /// <paramref name="delta"/> px (clamped 0–400). Applies across a table-cell block selection.</summary>
     public void Indent(double delta)
     {
-        if (_caret.Paragraph == null || IsReadOnly) return;
+        if (_caret.Paragraph == null || IsReadOnly || NotForTheHeldObject()) return;
         if (!double.IsFinite(delta)) return; // Math.Clamp passes NaN through (upstream #115)
         // Outdent at 0 (or indent at the cap) changes nothing: no undo step that undoes nothing.
         if (SelectedParagraphs().All(p => Math.Clamp(p.Indent + delta, 0, 400) == p.Indent)) return;
@@ -304,7 +344,7 @@ public partial class RichEditor
     /// table-cell block selection.</summary>
     public void RemoveList()
     {
-        if (_caret.Paragraph == null || IsReadOnly) return;
+        if (_caret.Paragraph == null || IsReadOnly || NotForTheHeldObject()) return;
         // No list anywhere in it: no undo step that undoes nothing.
         if (SelectedParagraphs().All(p => p.ListType == ListKind.None && p.ListMarker == ListMarkerStyle.Default && p.ListLevel == 0)) return;
         PushUndo(null);
@@ -335,7 +375,7 @@ public partial class RichEditor
 
     private void SetListType(ListKind kind, ListMarkerStyle? marker = null)
     {
-        if (_caret.Paragraph == null || Document == null || IsReadOnly) return;
+        if (_caret.Paragraph == null || Document == null || IsReadOnly || NotForTheHeldObject()) return;
         // A style pick on paragraphs that already are that list, with that marker and no hard line to split,
         // changes nothing: no undo step that undoes nothing.
         if (marker is { } m0 && SelectedParagraphs().DefaultIfEmpty(_caret.Paragraph)
@@ -359,10 +399,12 @@ public partial class RichEditor
             AfterFormat();
             return;
         }
-        var targets = new List<Paragraph>();
+        // Only a top-level paragraph with a hard line in it becomes new ones. The rest are set in place: each used to be
+        // looked up in the block list three times and replaced by a copy, which was measured again (as upstream).
+        var targets = new HashSet<Paragraph>();
         foreach (var p in selected)
         {
-            if (Document.Blocks.Contains(p)) { targets.Add(p); continue; }
+            if (p.Parent is FlowDocument && p.Inlines.Any(i => i is Run { Text: { } t } && t.Contains('\n'))) { targets.Add(p); continue; }
             p.ListType = kind;
             ApplyMarker(p);
         }
@@ -387,18 +429,19 @@ public partial class RichEditor
             return (it, Math.Min(off - lineStart, GetParagraphLength(it)));
         }
 
-        foreach (var tp in targets.OrderByDescending(t => Document.Blocks.IndexOf(t)))
+        var blocks = new List<Block>(Document.Blocks.Count + targets.Count);
+        foreach (var block in Document.Blocks)
         {
-            int idx = Document.Blocks.IndexOf(tp);
-            if (idx < 0) { tp.ListType = kind; ApplyMarker(tp); continue; }
+            if (block is not Paragraph tp || !targets.Contains(tp)) { blocks.Add(block); continue; }
             var items = SplitByNewlines(tp);
             foreach (var it in items) { it.ListType = kind; ApplyMarker(it); it.Parent = Document; }
-            Document.Blocks.RemoveAt(idx);
-            for (int k = 0; k < items.Count; k++) Document.Blocks.Insert(idx + k, items[k]);
+            blocks.AddRange(items);
             if (tp == ssP) { var (p2, o2) = MapInto(items, tp, ssO); nSs = new TextPointer(p2, o2); }
             if (tp == seP) { var (p2, o2) = MapInto(items, tp, seO); nSe = new TextPointer(p2, o2); }
             if (tp == cpP) { var (p2, o2) = MapInto(items, tp, cpO); nCp = new TextPointer(p2, o2); }
         }
+        Document.Blocks.Clear();
+        Document.Blocks.AddRange(blocks);
         if (nSs != null) _selStart = nSs;
         if (nSe != null) _selEnd = nSe;
         if (nCp != null) _caret = nCp;
@@ -418,15 +461,31 @@ public partial class RichEditor
         // LineSpacing/LineHeight, MarginRight/MarginTop/Bottom, IsQuote and HeadingLevel — the same loss
         // CloneFormat was introduced to fix for the Enter-split path.
         Paragraph NewPara() => p.CloneFormat();
+        // A blank line's item keeps the character format of the line break that made it: with a plain run its line was
+        // shorter than the ones around it and typed at 10 pt.
+        void Close(Paragraph done, Run? like)
+        {
+            if (done.Inlines.Count == 0)
+            {
+                var empty = like != null ? (Run)like.Clone() : new Run();
+                empty.Text = "";
+                empty.NavigateUri = null;
+                empty.Parent = done;
+                done.Inlines.Add(empty);
+            }
+            result.Add(done);
+        }
         var cur = NewPara();
+        Run? lastBroken = null;
         foreach (var inl in p.Inlines)
         {
             if (inl is Run run && run.Text != null && run.Text.Contains('\n'))
             {
+                lastBroken = run;
                 var parts = run.Text.Split('\n');
                 for (int k = 0; k < parts.Length; k++)
                 {
-                    if (k > 0) { result.Add(cur); cur = NewPara(); }
+                    if (k > 0) { Close(cur, run); cur = NewPara(); }
                     if (parts[k].Length > 0)
                     {
                         var nr = (Run)run.Clone();
@@ -450,9 +509,7 @@ public partial class RichEditor
                 cur.Inlines.Add(inl);
             }
         }
-        result.Add(cur);
-        foreach (var pp in result)
-            if (pp.Inlines.Count == 0) pp.Inlines.Add(new Run { Text = "" });
+        Close(cur, lastBroken);
         return result;
     }
 
@@ -464,6 +521,7 @@ public partial class RichEditor
 
     private StyleTarget ResolveStyleTarget()
     {
+        if (HasBlockSelection) return new StyleTarget(null, null, false); // no text of it: see HeldObjectHost
         // A rectangular table-cell block selection (drag across cells): style every selected cell in
         // full. The linear TextRange path only partially styles the first/last cell (from/to the drag
         // offsets) and, because it walks cells in row-major order, bleeds into cells outside the
@@ -519,7 +577,7 @@ public partial class RichEditor
 
     private void ApplyStyleToSelection(Action<Run> styleAction, StyleTarget? resolved = null)
     {
-        if (IsReadOnly) return;
+        if (IsReadOnly || NotForTheHeldObject(text: true)) return;
         var target = resolved ?? ResolveStyleTarget();
         // A command that would change no run records nothing (TextRange.WouldChange): "no highlight" on text with
         // none, or Clear Formatting on plain text, left an undo step that undid nothing and a modified document.
@@ -560,7 +618,7 @@ public partial class RichEditor
                 if (len > 0)
                     new TextRange(new TextPointer(p, 0), new TextPointer(p, len)).ApplyPropertyValue(styleAction);
                 else
-                    foreach (var inl in p.Inlines) if (inl is Run run) styleAction(run);
+                    foreach (var inl in p.Inlines) if (inl is Run run) TextRange.StyleEmptyRun(run, styleAction);
             }
         }
     }
@@ -594,7 +652,8 @@ public partial class RichEditor
         // TextRange and SelectedParagraphs walk into cells — but the caret-ancestor invalidation below
         // would miss that table, leaving its rows measured for the old formatting. Formatting commands
         // are discrete user actions (not per-keystroke), so clearing every cached row height is cheap.
-        if (HasSelection) _tableRowHeights.Clear();
+        // So is the paragraph of a picture held selected in a cell, which the caret need not be in.
+        if (HasSelection || HasBlockSelection) _tableRowHeights.Clear();
         InvalidateCaretTableMeasure();
         RelayoutToViewport();
         SyncIme();

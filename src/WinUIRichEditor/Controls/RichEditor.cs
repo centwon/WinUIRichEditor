@@ -84,6 +84,9 @@ public partial class RichEditor : ContentControl
 
     // ---- visual tree -------------------------------------------------------
     private readonly CanvasVirtualControl _canvas;
+    // What the canvas lies on. The canvas is as tall as the document; this fills the view, so the space below a short text takes
+    // clicks and has the canvas colour, or the desk's in page view.
+    private readonly Grid _surface = new();
     private readonly ScrollViewer _scroll;
     private readonly ImageCache _images = new();
 
@@ -154,6 +157,16 @@ public partial class RichEditor : ContentControl
 
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Paragraph, HeightEntry> _heightCache = new();
 
+    // What was measured of the paragraphs an undo, a redo or a host's in-place change swaps for others, by content
+    // signature and width — all a height depends on. The paragraphs of the snapshot are new objects, so none had an
+    // entry of its own and every one was shaped again: undoing one letter in 8,000 paragraphs took 0.65 s, 1.4 s in page
+    // view (measured 2026-12-25; upstream had it too). Null outside such a swap (see EndCarriedMeasures).
+    private Dictionary<(long Sig, double Width), HeightEntry>? _carriedHeights;
+    private Dictionary<(long Sig, double Width), LineEntry>? _carriedLines;
+    private Dictionary<long, StatsEntry>? _carriedStats;
+
+    private void EndCarriedMeasures() { _carriedHeights = null; _carriedLines = null; _carriedStats = null; }
+
     private double _measuredHeight;
 
     public RichEditor()
@@ -174,9 +187,12 @@ public partial class RichEditor : ContentControl
         };
         _canvas.RegionsInvalidated += OnRegionsInvalidated;
 
+        _surface.Children.Add(_canvas);
+        ApplyCanvasBackground();
+
         _scroll = new ScrollViewer
         {
-            Content = _canvas,
+            Content = _surface,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollMode = ScrollMode.Auto,
@@ -289,23 +305,39 @@ public partial class RichEditor : ContentControl
     private static void OnDocumentChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         var ed = (RichEditor)d;
-        ed.ClearLayoutCache();
+        // Asked once: a DocumentChanged handler that puts another document in during an undo opens that one, and the
+        // undo that is still running leaves it alone (ApplyHistoryState).
+        var history = ed._applyingHistory;
+        ed._applyingHistory = null;
+        ed.ClearLayoutCache(carryMeasures: history != null);
         // Prune (not Clear): dispose bitmaps the new document doesn't reference. Undo/redo swaps in a
         // snapshot whose images share RawBytes with the cached entries, so those stay warm — no
         // placeholder flash / full re-decode on every Ctrl+Z — and the pictures the step took out are
         // kept within the edit budget, so the matching redo is warm too. A genuine swap frees everything.
-        ed._images.Prune(ed.CollectLiveImageKeys(), ed._applyingHistory ? ed.ImageRetainBytes : 0);
+        ed._images.Prune(ed.CollectLiveImageKeys(), history != null ? ed.ImageRetainBytes : 0);
         // A new document starts a new history; undo and redo, which swap documents through this property too, keep
         // theirs. A host that opened a file by assigning it left the previous file's edits undoable, so Ctrl+Z
         // brought the OLD file back into the new one, for the next save to write (upstream round 35; measured here too).
         // It is also newer than any async load still running, which used to finish later and replace it (as upstream).
         // The typing run ends with it: the next keystroke joined the old document's run and made no undo step of its own.
-        if (!ed._applyingHistory) { ed._undo.Clear(); ed._coalesceKey = null; ed._documentLoadGeneration++; }
-        ed.OnDocumentAssigned();
+        if (history == null) { ed._undo.Clear(); ed._coalesceKey = null; ed._documentLoadGeneration++; }
+        ed.OnDocumentAssigned(history != null);
         ed.SyncPageSetupOnDocumentChanged(); // apply the loaded doc's page setup (or adopt current into it)
-        ed.RelayoutToViewport();
+        // Once, after the whole setup is in: each page property used to clear the caches and measure the document again,
+        // so opening a file whose paper, margins, header and footer differ measured it up to eight times.
+        if (ed._fitWidth && ed.ComputeFitWidthZoom() is > 0 and var fit
+            && Math.Abs(Math.Clamp(fit, MinZoom, MaxZoom) - ed.EffectiveZoom) > 0.001) ed.FitToWidth();
+        else ed.RelayoutToViewport();
+        // The caret of the undone step, before DocumentChanged: its handler saw it in the document the undo had just
+        // taken away, and what it typed there was lost.
+        if (history is { } step && ed.Document is { } restored)
+        {
+            var tp = ed._undo.GetPointerFromGlobalIndex(restored, step.CaretGlobalIndex);
+            ed._caret = new TextPointer(tp.Paragraph, Math.Clamp(step.CaretOffset, 0, ed.GetParagraphLength(tp.Paragraph)));
+            ed.CollapseSelectionToCaret();
+        }
         // Shown from its top, where the caret is: the view stayed where the previous document had been scrolled to.
-        if (!ed._applyingHistory) ed._scroll.ChangeView(0, 0, null, disableAnimation: true);
+        if (history == null) ed._scroll.ChangeView(0, 0, null, disableAnimation: true);
         ed.MarkTextChanged();      // wholesale content swap flushes as TextChanged
         // Before DocumentChanged, so its handlers read the new document's value — as upstream. It was set after the
         // event, in RaiseStatusChanged (1.4.0 audit).
@@ -358,13 +390,16 @@ public partial class RichEditor : ContentControl
     /// <see cref="DefaultFontSizeProperty"/> — this does not restyle editor-created runs).</summary>
     public double DefaultFontSize
     {
-        get => (double)GetValue(DefaultFontSizeProperty);
+        // Text of size 0, or of none, cannot be laid out: it threw out of the layout pass. The property keeps what it was
+        // given, so a binding to a number box that is empty for a moment goes on working.
+        get => (double)GetValue(DefaultFontSizeProperty) is var v && double.IsFinite(v) && v > 0 ? v : BodyFontSizePt;
         set => SetValue(DefaultFontSizeProperty, value);
     }
 
     private static void OnLayoutAffectingChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         var ed = (RichEditor)d;
+        if (ed._syncingPageSetup) return; // a document's own setup: OnDocumentChanged measures once for all of it
         ed.ClearLayoutCache();
         ed.RelayoutToViewport();
         ed.RecordHostPageSetup(e.Property); // a page DP set by code is the host's default (see there)
@@ -400,6 +435,7 @@ public partial class RichEditor : ContentControl
         _paraIndexMap = null;    // belt-and-braces alongside MarkTextChanged (see ComparePositions)
         // The physical canvas is the logical content size × zoom (Win2D re-rasterizes under the scale, so
         // text stays crisp). Geometry/draw code works in logical units under the zoom transform.
+        if (_deskShown != PagedChrome) ApplyCanvasBackground();
         if (PagedChrome)
         {
             int pages = EnsurePageBreaks().Count;
@@ -430,8 +466,19 @@ public partial class RichEditor : ContentControl
     private const double MaxCanvasExtent = 16_000_000;
     private static double CanvasExtent(double v) => double.IsNaN(v) ? 0 : Math.Min(v, MaxCanvasExtent);
 
-    private void ClearLayoutCache()
+    // carryMeasures: the same document in other objects, or most of it; see _carriedHeights.
+    private void ClearLayoutCache(bool carryMeasures = false)
     {
+        EndCarriedMeasures();
+        if (carryMeasures)
+        {
+            _carriedHeights = new();
+            _carriedLines = new();
+            _carriedStats = new();
+            foreach (var (_, e) in _heightCache) _carriedHeights[(e.Sig, e.Width)] = e;
+            foreach (var (_, e) in _lineCache) _carriedLines[(e.Sig, e.Width)] = e;
+            foreach (var (_, e) in _statsCache) _carriedStats[e.Sig] = e;
+        }
         foreach (var entry in _layoutCache.Values) entry.Layout.Dispose();
         _layoutCache.Clear();
         _heightCache.Clear();
@@ -789,6 +836,11 @@ public partial class RichEditor : ContentControl
                     Mix((long)cell.VerticalAlignment);
                     foreach (var b in cell.Blocks)
                     {
+                        // Its margins as well: they are part of this table's height, and no part of ParagraphSig, which is
+                        // for a paragraph's own layout. The line kept the old height when one was changed.
+                        Mix(BitConverter.DoubleToInt64Bits(b.MarginTop));
+                        Mix(BitConverter.DoubleToInt64Bits(b.MarginBottom));
+                        if (b is Paragraph mp) Mix(BitConverter.DoubleToInt64Bits(mp.MarginRight));
                         switch (b)
                         {
                             case Paragraph cp: Mix(ParagraphSig(cp)); break;

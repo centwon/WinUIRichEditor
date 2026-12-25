@@ -30,7 +30,7 @@ namespace WinUIRichEditor.Tests;
 /// entry points, both privacy gates and the toolbar reflection had no test on either side.</para>
 /// </summary>
 [Collection(UiTests.Collection)]
-public class ControlFeatureFlagTests : IClassFixture<ClipboardGuard>
+public class ControlFeatureFlagTests
 {
     private const BindingFlags NP = BindingFlags.NonPublic | BindingFlags.Instance;
     private static readonly Type T = typeof(RichEditor);

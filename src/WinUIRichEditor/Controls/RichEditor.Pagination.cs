@@ -419,6 +419,11 @@ public partial class RichEditor
         long sig = ParagraphSig(p);
         if (_lineCache.TryGetValue(p, out var hc) && hc.Sig == sig && hc.Width == width)
             return (hc.Height, hc.Bottoms);
+        if (_carriedLines != null && _carriedLines.TryGetValue((sig, width), out var carried))
+        {
+            _lineCache.AddOrUpdate(p, carried);
+            return (carried.Height, carried.Bottoms);
+        }
         double h;
         double[] bottoms;
         // Measurement only: no colour or decoration is applied (see CreateLayout's forMeasure).

@@ -45,12 +45,19 @@ public partial class RichEditor
     // A block picture's size, scaled down to the content width - and in page view to the page's height, in the container of
     // `at`: a picture never splits, so the part past the page was cut off, on the screen and on paper.
     private (double w, double h) FitBlockPicture(double w, double h, Block at)
+        => FitPicture(w, h, Math.Max(50, _layoutWidth - 40), at);
+
+    // An inline picture's: modest, no wider than the line it joins, and no taller than the page either.
+    private (double w, double h) FitInlinePicture(double w, double h, Paragraph? p)
+        => FitPicture(w, h, InlinePictureMaxWidth(p), p);
+
+    private (double w, double h) FitPicture(double w, double h, double maxW, Block? at)
     {
-        double maxW = Math.Max(50, _layoutWidth - 40), maxH = double.PositiveInfinity;
+        double maxH = double.PositiveInfinity;
         if (IsPaged)
         {
             maxH = PaperContentHeight;
-            for (object? up = at.Parent; up is not (null or FlowDocument);
+            for (object? up = at?.Parent; up is not (null or FlowDocument);
                  up = up switch { TableCell tc => tc.Parent, Block b => b.Parent, Inline i => i.Parent, _ => null })
                 if (up is TableCell) maxH -= 2 * CellPad;
             maxH = Math.Max(50, maxH);
@@ -89,15 +96,18 @@ public partial class RichEditor
     private void ResetInlineImageNatural(InlineImage img)
     {
         if (NaturalImageSize(img.RawBytes) is not { } nat) return;
-        double w = nat.w, h = nat.h;
-        double maxW = Math.Max(40, Math.Min(_layoutWidth - 40, 240));
-        if (w > maxW) { h *= maxW / w; w = maxW; }
+        var (w, h) = FitInlinePicture(nat.w, nat.h, img.Parent as Paragraph);
         if (img.Width == w && img.Height == h) return; // see ResetBlockImageNatural
         PushUndo(null);
         img.Width = w; img.Height = h;
         _tableRowHeights.Clear();
         AfterEdit();
     }
+
+    // The widest an inline picture goes in: modest, and no wider than the line it joins. In a cell that is the cell's
+    // width: capped to the editor's, the picture stuck out of a narrow cell.
+    private double InlinePictureMaxWidth(Paragraph? p)
+        => Math.Max(40, Math.Min(p != null && FindCell(p) != null ? ParagraphWrapWidth(p) : _layoutWidth - 40, 240));
 
     // "½/⅓/¼": scales an inline image by a factor of its CURRENT displayed size.
     private void ScaleInlineImage(InlineImage img, double factor)
@@ -128,8 +138,24 @@ public partial class RichEditor
         // The cache is keyed by the RawBytes array; drop the OLD bytes' entry (an undo snapshot may
         // still share it — it re-decodes on demand if the user undoes back to it).
         byte[]? oldBytes;
-        if (imageElement is ImageBlock ib) { oldBytes = ib.RawBytes; ib.SetImageData(bytes, mime); }
-        else if (imageElement is InlineImage ii) { oldBytes = ii.RawBytes; ii.SetImageData(bytes, mime); }
+        // The new picture goes in at the width of the old one and its own shape: in a box with the old height too, one of
+        // another shape was drawn stretched.
+        double Height(double w, double h)
+            => w > 0 && h > 0 && NaturalImageSize(bytes) is { } n ? Math.Max(1, w * n.h / n.w) : h;
+        if (imageElement is ImageBlock ib)
+        {
+            oldBytes = ib.RawBytes;
+            ib.SetImageData(bytes, mime);
+            if (ib.Width > 0 && ib.Height > 0) (ib.Width, ib.Height) = FitBlockPicture(ib.Width, Height(ib.Width, ib.Height), ib);
+        }
+        else if (imageElement is InlineImage ii)
+        {
+            oldBytes = ii.RawBytes;
+            ii.SetImageData(bytes, mime);
+            // At the width it had, wider than FitInlinePicture's or not.
+            if (ii.Width > 0 && ii.Height > 0)
+                (ii.Width, ii.Height) = FitPicture(ii.Width, Height(ii.Width, ii.Height), double.PositiveInfinity, ii.Parent as Paragraph);
+        }
         else return;
         if (oldBytes != null) _images.Invalidate(oldBytes);
         _tableRowHeights.Clear(); // a picture with no declared size takes the new one's
@@ -202,8 +228,8 @@ public partial class RichEditor
     // internal, not const: tests shrink it instead of allocating 64 MB of bitmaps.
     internal long ImageRetainBytes = 64L * 1024 * 1024;
 
-    // True while an undo/redo snapshot is being swapped in (ApplyHistoryState), which prunes like an edit.
-    private bool _applyingHistory;
+    // The undo/redo snapshot being swapped in (ApplyHistoryState), which prunes like an edit.
+    private UndoState? _applyingHistory;
 
     // Releases the bitmaps of pictures an EDIT removed, called when an edit's TextChanged is flushed. Before
     // this, only a document swap pruned, so deleted pictures stayed decoded until the next load (see
@@ -351,8 +377,7 @@ public partial class RichEditor
         var (nw, nh) = ImageInfo.GetPixelSize(bytes);
         double w = displayW > 0 ? displayW : (nw > 0 ? nw : 80);
         double h = displayH > 0 ? displayH : (nh > 0 ? nh : 80);
-        double maxW = Math.Max(40, Math.Min(_layoutWidth - 40, 240)); // inline images stay modest
-        if (w > maxW) { h *= maxW / w; w = maxW; }
+        (w, h) = FitInlinePicture(w, h, p); // inline images stay modest
 
         var img = new InlineImage { Width = w, Height = h, Parent = p };
         img.SetImageData(bytes, mimeType ?? ImageMime.Detect(bytes));
@@ -393,9 +418,7 @@ public partial class RichEditor
         // Inside a cell the cap must be the CELL's content width — the document width would let a 240px
         // inline image spill out of a narrow cell box. ParagraphWrapWidth is the single source both the
         // draw and the caret walks already use for exactly this question.
-        double avail = FindCell(anchor) != null ? ParagraphWrapWidth(anchor) : _layoutWidth - 40;
-        double maxW = Math.Max(40, Math.Min(avail, 240));
-        if (w > maxW) { h *= maxW / w; w = maxW; }
+        (w, h) = FitInlinePicture(w, h, anchor);
         var inl = new InlineImage { Width = w, Height = h, AltText = src.AltText }; // the alt text goes along (upstream #117)
         inl.SetImageData(bytes, src.MimeType ?? ImageMime.Detect(bytes));
 

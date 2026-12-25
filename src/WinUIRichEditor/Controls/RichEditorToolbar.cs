@@ -657,8 +657,11 @@ public partial class RichEditorToolbar : UserControl
                 if (WindowHandle != 0) await Target.InsertImageFromFileAsync(WindowHandle);
                 return;
             }
+            var (editor, doc) = (Target, Target.Document);
             var bytes = await _imagePicker();
-            if (bytes is { Length: > 0 }) Target.InsertImageBlock(bytes);
+            // The host's picker can outlast a document swap, as the built-in one can (InsertImageFromFileAsync): the picture
+            // went into the document opened meanwhile, or into the next Target.
+            if (bytes is { Length: > 0 } && ReferenceEquals(editor.Document, doc)) editor.InsertImageBlock(bytes);
         }
         // host picker failed/cancelled
         catch (Exception ex) { RichEditorDiagnostics.Report(ex); }
@@ -740,11 +743,13 @@ public partial class RichEditorToolbar : UserControl
         // Each commit applies a line spacing, and that pushes an undo checkpoint — so one Enter must
         // produce exactly one. Returning focus below raises LostFocus, whose own Commit is suppressed.
         bool committing = false;
+        var box = _spacingBox;
         void Commit()
         {
             // Left as it was shown: a click in and out changes nothing — not even a selection mixing spacings, where the
-            // box shows only the caret's.
-            if (committing || _spacingBox?.Text == _spacingShown) return;
+            // box shows only the caret's. A box the toolbar has replaced since (it was rebuilt while this one had the
+            // focus) has nothing more to say: what is read below is the new one's (upstream round 37).
+            if (committing || !ReferenceEquals(_spacingBox, box) || box.Text == _spacingShown) return;
             committing = true;
             try { ApplySpacingPercent(CurrentSpacingPercent(), onlyIfChanged: true); }
             finally { committing = false; }
@@ -765,7 +770,8 @@ public partial class RichEditorToolbar : UserControl
             if (e.Key != Windows.System.VirtualKey.Enter) return;
             e.Handled = true;
             committing = true;
-            try { ApplySpacingPercent(CurrentSpacingPercent(), onlyIfChanged: true); ReturnFocusToEditor(); }
+            // Sync: a value that went nowhere (a picture is held selected) is not left in the box.
+            try { ApplySpacingPercent(CurrentSpacingPercent(), onlyIfChanged: true); ReturnFocusToEditor(); Sync(); }
             finally { committing = false; }
         };
         _spacingBox.LostFocus += (_, _) => Commit();
@@ -810,7 +816,7 @@ public partial class RichEditorToolbar : UserControl
     {
         var b = new Button
         {
-            Content = new FontIcon { FontFamily = new FontFamily("Segoe Fluent Icons"), Glyph = ((char)(up ? 0xE70E : 0xE70D)).ToString(), FontSize = 8 },
+            Content = new FontIcon { FontFamily = new FontFamily(ToolbarIcons.SymbolFonts), Glyph = ((char)(up ? 0xE70E : 0xE70D)).ToString(), FontSize = 8 },
             Width = 16, Height = 11, Padding = new Thickness(0),
             Background = ClearBrush, BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(2),
             VerticalAlignment = VerticalAlignment.Center, HorizontalContentAlignment = HorizontalAlignment.Center,
@@ -901,7 +907,10 @@ public partial class RichEditorToolbar : UserControl
             if (_font != null)
             {
                 string fam = f.FontFamily ?? rt.DefaultFontFamily;
-                if (fam != _fontReflected) { SelectByContent(_font, fam); _fontReflected = fam; }
+                // Against what the box shows too: a pick that did not take (with a picture selected, say) leaves the caret's
+                // font as it was, and the box went on showing the picked one.
+                string? shown = (_font.SelectedItem as ComboBoxItem)?.Content as string;
+                if (fam != _fontReflected || (shown != null && shown != fam)) { SelectByContent(_font, fam); _fontReflected = fam; }
             }
             if (_size != null)
             {
@@ -1143,9 +1152,10 @@ public partial class RichEditorToolbar : UserControl
         void Apply(Color? c)
         {
             if (Target == null) return;
+            // Before the command: one that does nothing, with a picture held selected, has the button put back (Sync).
+            ReflectPickerColor(highlight, c is { } cc ? new SolidColorBrush(cc) : (highlight ? NoColorBrush : BlackInk));
             if (highlight) Target.SetHighlight(c);
             else Target.SetForeground(c); // null = back to the automatic default (theme-aware)
-            ReflectPickerColor(highlight, c is { } cc ? new SolidColorBrush(cc) : (highlight ? NoColorBrush : BlackInk));
             flyout.Hide();
         }
 
@@ -1205,7 +1215,7 @@ public partial class RichEditorToolbar : UserControl
     // different sizes depending on the fallback font; a 10px FontIcon is identical everywhere.
     private static UIElement SmallChevron() => new FontIcon
     {
-        FontFamily = new FontFamily("Segoe Fluent Icons"),
+        FontFamily = new FontFamily(ToolbarIcons.SymbolFonts),
         Glyph = ((char)0xE70D).ToString(), // ChevronDown
         FontSize = 10,
         VerticalAlignment = VerticalAlignment.Center,

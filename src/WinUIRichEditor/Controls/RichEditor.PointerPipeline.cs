@@ -39,7 +39,8 @@ public partial class RichEditor
 
     /// <summary>One pointer event, reduced to what the handlers actually read from it:
     /// <c>ViewPos</c> is in canvas (physical) coordinates — the handlers call <c>ViewToDoc</c> themselves,
-    /// so the zoom/page mapping stays inside the tested path; <c>RightButton</c>, <c>Ctrl</c> and
+    /// so the zoom/page mapping stays inside the tested path; <c>RightButton</c> says that a button other than
+    /// the left one made the event (<see cref="IsOtherButton"/>); <c>Ctrl</c> and
     /// <c>Shift</c> are the state at the moment of the event; <c>Capture</c> is the pointer capture.</summary>
     internal readonly record struct PointerStep(
         Point ViewPos,
@@ -61,10 +62,16 @@ public partial class RichEditor
     private PointerStep StepFrom(PointerRoutedEventArgs e)
     {
         var p = e.GetCurrentPoint(_canvas);
-        return new PointerStep(p.Position, p.Properties.IsRightButtonPressed, Ctrl, Shift,
+        return new PointerStep(p.Position, IsOtherButton(p.Properties.PointerUpdateKind), Ctrl, Shift,
                                new CanvasCapture(_canvas, e.Pointer), Alt,
                                AppInactive: PointerDragLive && !AppIsForeground());
     }
+
+    // Whether the button that made this event is not the left one: the right one has its menu, and the middle and side
+    // buttons placed the caret and opened links as the left one does. Touch and pen report Other.
+    internal static bool IsOtherButton(Microsoft.UI.Input.PointerUpdateKind kind)
+        => kind is not (Microsoft.UI.Input.PointerUpdateKind.Other or Microsoft.UI.Input.PointerUpdateKind.LeftButtonPressed
+                        or Microsoft.UI.Input.PointerUpdateKind.LeftButtonReleased);
 
     // A drag, resize, drag-select or table draw that holds the pointer.
     private bool PointerDragLive => !_gesture.IsNone || _tableDrawStart != null;

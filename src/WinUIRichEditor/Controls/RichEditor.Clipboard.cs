@@ -173,7 +173,7 @@ public partial class RichEditor
             }
         }
         var copy = CopyAsync();
-        PushUndo(null);
+        if (!SelectionDeleteIsNoOp()) PushUndo(null); // empty cells: an undo step that undid nothing
         DeleteSelectionCore();
         AfterEdit();
         await copy;
@@ -291,9 +291,7 @@ public partial class RichEditor
                 if (!string.IsNullOrEmpty(rtf) && RtfDocumentFormatter.LooksLikeRtf(rtf))
                 {
                     var parsedRtf = RtfDocumentFormatter.Parse(rtf);
-                    bool empty = parsedRtf.Blocks.Count == 0
-                        || (parsedRtf.Blocks.Count == 1 && parsedRtf.Blocks[0] is Paragraph ep && ep.Inlines.Count == 0);
-                    if (!empty)
+                    if (!IsEmptyContent(parsedRtf))
                     {
                         FlowDocument chosen = parsedRtf;
                         // HWP/Word often embed pictures as WMF/EMF, which the RTF parser can't decode.
@@ -309,7 +307,7 @@ public partial class RichEditor
                                 if (!string.IsNullOrWhiteSpace(frag0))
                                 {
                                     var hd = await HtmlDocumentFormatter.ParseHtmlAsync(frag0, AllowImages && AllowLocalFileImagesOnPaste, AllowImages && AllowRemoteImagesOnPaste);
-                                    if (HasAnyImage(hd)) chosen = hd;
+                                    if (HasAnyImage(hd)) chosen = FitWebTables(hd);
                                 }
                             }
                             // keep the RTF result
@@ -346,11 +344,16 @@ public partial class RichEditor
                         out bool emptiedHtml);
                     if (emptiedHtml) return;
                     if (Stale()) return;
-                    PushUndo(null);
-                    if (HasSelection) DeleteSelectionCore();
-                    InsertDocumentAtCaret(pd);
-                    AfterEdit();
-                    return;
+                    // A fragment that gives nothing (a picture that could not be read: Chrome's "Copy image" is one <img>
+                    // beside the bitmap) deleted the selection, put in nothing, and the bitmap was never tried.
+                    if (!IsEmptyContent(pd))
+                    {
+                        PushUndo(null);
+                        if (HasSelection) DeleteSelectionCore();
+                        InsertDocumentAtCaret(FitWebTables(pd));
+                        AfterEdit();
+                        return;
+                    }
                 }
             }
             // fall through to image/TSV/plain text
@@ -413,6 +416,12 @@ public partial class RichEditor
         if (_caret.Paragraph is not { } p) return;
         var pd = new FlowDocument();
         foreach (var b in PlainLineParagraphs(text, p, _caret.Offset)) pd.Blocks.Add(b);
+        // A format turned on at the caret is for what goes in next, as it is for a single pasted line (InsertText). It
+        // was passed over, and then went on what was typed after the paste.
+        if (_pendingCaretStyles is { Count: > 0 } armed)
+            foreach (var run in pd.Blocks.OfType<Paragraph>().SelectMany(q => q.Inlines.OfType<Run>()))
+                foreach (var style in armed) style(run);
+        _pendingCaretStyles = null;
         InsertDocumentAtCaret(pd);
         AfterEdit();
     }
@@ -583,7 +592,7 @@ public partial class RichEditor
         if (rows < lines.Count) lines.RemoveRange(rows, lines.Count - rows);
 
         // A cell block is where the grid starts, not a bound: rows are added past it as from a caret in a cell (as
-        // upstream and KanuDoc, 2026-12-03 — filling only the block put one value into a one-cell F5 block).
+        // upstream, 2026-12-03 — filling only the block put one value into a one-cell F5 block).
         if (CellBlockSelection() is { } cb)
         {
             FillTableCellsFromTsv(cb.tb, cb.r0, cb.c0, lines);
@@ -625,7 +634,7 @@ public partial class RichEditor
     // Fills the table from the anchor of (startR, startC), a line per row: rows are added at the bottom within the cell
     // bound, values past the right edge are dropped. A merged cell takes one value (its anchor), and a value that lands
     // on a cell covered from above is dropped, so the rest of the line keeps its columns. A filled cell keeps its first
-    // paragraph's format and the format typing there would use; a link is not kept. (As upstream and KanuDoc,
+    // paragraph's format and the format typing there would use; a link is not kept. (As upstream,
     // 2026-12-03: a merge took a value per column it spanned, and every format was lost.)
     private void FillTableCellsFromTsv(TableBlock tb, int startR, int startC, List<string> lines)
     {

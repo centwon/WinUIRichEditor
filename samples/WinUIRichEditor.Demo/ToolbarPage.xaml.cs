@@ -44,7 +44,9 @@ public sealed partial class ToolbarPage : Page
         // in the sample because the alternative is indistinguishable from success: a file-open that threw
         // inside the picker looks exactly like one the user cancelled. (That is not hypothetical — it is
         // how the fire-and-forget hole in Import/ExportAsync was found.)
-        WinUIRichEditor.RichEditorDiagnostics.Fault += OnEditorFault;
+        // The event is static: subscribed while the page is shown, or every page ever opened stays alive.
+        Loaded += (_, _) => WinUIRichEditor.RichEditorDiagnostics.Fault += OnEditorFault;
+        Unloaded += (_, _) => WinUIRichEditor.RichEditorDiagnostics.Fault -= OnEditorFault;
 
         Editor.Document = DemoContent.Sample();
     }

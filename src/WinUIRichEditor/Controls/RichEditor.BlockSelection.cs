@@ -297,7 +297,6 @@ public partial class RichEditor
         var resizingImage = _gesture.ResizingImage;
         var resizingInline = _gesture.ResizingInline;
         if (resizingImage == null && resizingInline == null) return false;
-        bool pushed = PushDragUndoOnce(); // snapshot before the first actual write
         double min = resizingImage != null ? 24 : 16;
         double w = _resizeStartW, h = _resizeStartH;
         if (_resizeGrip != ResizeGrip.Bottom)
@@ -306,6 +305,8 @@ public partial class RichEditor
             h = Math.Clamp(_resizeStartH + pt.Y - _resizeStartY, min, MaxImageHeight);
         else if (_resizeGrip == ResizeGrip.Corner && _imageAspect > 0)
             h = w / _imageAspect;
+        if (_gesture.UndoPending && w == _resizeStartW && h == _resizeStartH) return true; // nothing resized yet
+        bool pushed = PushDragUndoOnce(); // snapshot before the first actual write
 
         if (resizingImage != null)
         {
@@ -406,24 +407,15 @@ public partial class RichEditor
         if (Document == null || _selectedBlock is not { } blk) return;
         PushUndo(null);
         _selectedBlock = null;
-        int idx = Document.Blocks.IndexOf(blk);
-        if (idx < 0)
-        {
-            // A block inside a table cell — an image, or (since its border selects it, 2026-09-13) a table
-            // nested there. The caret moves to that cell: it may have been INSIDE the removed table, and would
-            // otherwise point at a paragraph no longer in the document.
-            var cellBlocks = BlockContainerOf(blk);
-            RemoveBlockAnywhere(blk);
-            UpdateParents(Document);
-            var landing = (cellBlocks != null ? ParagraphsInBlocks(cellBlocks).FirstOrDefault() : null) ?? FirstParagraph();
-            if (landing != null) { _caret = new TextPointer(landing, 0); CollapseSelectionToCaret(); }
-            AfterEdit();
-            return;
-        }
-        Document.Blocks.RemoveAt(idx);
+        // Its own list: the document's, or that of the table cell it stands in (an image, or a table nested there). The
+        // caret goes to the gap — it may have been INSIDE the removed table, and would otherwise point at a paragraph no
+        // longer in the document.
+        var blocks = BlockContainerOf(blk) ?? Document.Blocks;
+        int idx = blocks.IndexOf(blk);
+        if (idx < 0) { RemoveBlockAnywhere(blk); idx = 0; }
+        else blocks.RemoveAt(idx);
         UpdateParents(Document); // re-normalizes so a paragraph borders the gap
 
-        var blocks = Document.Blocks;
         Paragraph? target = null;
         for (int i = Math.Min(idx, blocks.Count - 1); i >= 0 && i < blocks.Count; i++)
             if (blocks[i] is Paragraph pp) { target = pp; break; }

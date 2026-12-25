@@ -85,7 +85,7 @@ public class RtfPageChromeTests
         Assert.Contains(@"\chpgn", rtf);
         // Both destinations belong to the document area, BEFORE the body.
         int header = rtf.IndexOf(@"{\header", System.StringComparison.Ordinal);
-        int body = rtf.IndexOf("BODYTEXT", System.StringComparison.Ordinal);
+        int body = HangulLineSpacingTests.Uncut(rtf).IndexOf("BODYTEXT", System.StringComparison.Ordinal);
         Assert.True(header >= 0 && body > header, $"header at {header}, body at {body}");
     }
 

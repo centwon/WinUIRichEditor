@@ -22,6 +22,7 @@ public class ControlImageDecodeTests
     {
         var ed = UiThread.Run(() => new RichEditor { Document = new FlowDocument(), PageSize = RichEditorPageSize.Continuous });
         UiThread.Host(ed);
+        UiThread.WaitForDraw(ed); // the canvas has no device before its first draw, and a window minimized until then never makes one: no picture decoded
         return ed;
     }, LazyThreadSafetyMode.ExecutionAndPublication);
 

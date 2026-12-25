@@ -195,7 +195,7 @@ editor.FontFamilyChoices = new[] { "Segoe UI", "Arial", "맑은 고딕" };      
 - `IsReadOnly`로 보기 전용, `Allow*` 플래그로 기능(그림, 표 등) 끄기
 - 저장 확인·빈 문서 화면을 위한 `IsModified`, `IsDocumentEmpty`, `TextChanged`
 - `ToolbarLevel`(Auto/Minimal/Normal/Maximum)로 툴바에 보일 양 정하기. 툴바와 뷰의 설정은 바인딩할 수 있는 의존성 속성
-- 툴바 아이콘은 기본이 Segoe Fluent Icons이고, `RichEditorIcons.Provider`로 아무것이나 바꿀 수 있습니다
+- 툴바 아이콘은 기본이 Segoe Fluent Icons(Windows 10에서는 Segoe MDL2 Assets)이고, `RichEditorIcons.Provider`로 아무것이나 바꿀 수 있습니다
 - 메뉴·툴바·대화상자의 **현지화** 내장(영어·한국어·스페인어, 언어 추가 가능)
 
 ## 문서 교환 (Interchange)
@@ -204,7 +204,7 @@ editor.FontFamilyChoices = new[] { "Segoe UI", "Arial", "맑은 고딕" };      
 |---|---|---|---|
 | JSON / `.flow` | ✓ | ✓ | 손실 없음. `.flow`는 JSON과 그림을 묶은 zip. [사양서](docs/DOCUMENT_FORMAT.md) |
 | HTML | ✓ | ✓ | 인라인 표까지 손실 없이 왕복. 리치 클립보드 형식이기도 함 |
-| RTF | ✓ | ✓ | Word·한글용. 빈틈: 인라인 표는 블록 표로 가고, 그림 대체 텍스트·행 높이·여백·인용·제목 수준은 쓰지 않음(제목의 모양은 남음). 각주는 문서 끝의 글로 읽음 |
+| RTF | ✓ | ✓ | Word·한글용. 빈틈: 인라인 표는 블록 표로 가고, 그림 대체 텍스트는 쓰지 않으며, 인용은 그쪽에서 왼쪽 테두리로 보임(그쪽에서 다시 저장하지 않은 파일이면 인용으로 되읽음). 각주는 문서 끝의 글로 읽음 |
 | PDF | | ✓ | 추린 글꼴을 쓰는 벡터 글자 |
 | 일반 텍스트 | ✓ | ✓ | 클립보드 |
 

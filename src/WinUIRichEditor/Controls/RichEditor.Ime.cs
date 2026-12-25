@@ -40,8 +40,8 @@ public partial class RichEditor
             _editContext.SelectionUpdating += OnImeSelectionUpdating;
             _editContext.FormatUpdating += OnImeFormatUpdating;
             _editContext.LayoutRequested += OnImeLayoutRequested;
-            _editContext.CompositionStarted += (_, _) => { _composing = true; };
-            _editContext.CompositionCompleted += (_, _) => { _composing = false; _composRange = null; _imeRangeDelta = 0; _coalesceKey = null; _pendingCaretStyles = null; InvalidateCanvas(); };
+            _editContext.CompositionStarted += (_, _) => BeginComposition();
+            _editContext.CompositionCompleted += (_, _) => EndComposition();
             _editContext.FocusRemoved += (_, _) => { _composing = false; _composRange = null; _imeRangeDelta = 0; };
             _imeEnabled = true;
         }
@@ -50,6 +50,24 @@ public partial class RichEditor
             RichEditorDiagnostics.Report(ex);
             _imeEnabled = false; // fall back to CharacterReceived-only input
         }
+    }
+
+    // Composed text is typed text: it goes on with the typing before it, and the next key goes on with it, so one Undo
+    // takes back what was typed in one place, as it does with Latin letters (user decision 2026-12-25, as upstream). A
+    // composition was a step of its own, which made one of every Hangul syllable, each with its copy of the document.
+    internal void BeginComposition()
+    {
+        _composing = true;
+        if (HasSelection) _coalesceKey = null; // text over a selection begins a run (see InsertTextCore)
+    }
+
+    internal void EndComposition()
+    {
+        _composing = false;
+        _composRange = null;
+        _imeRangeDelta = 0;
+        _pendingCaretStyles = null;
+        InvalidateCanvas();
     }
 
     private void ImeNotifyFocusEnter()
@@ -144,12 +162,19 @@ public partial class RichEditor
         => Math.Clamp(reportedCaret + delta, 0, paragraphLength);
 
     private void OnImeTextUpdating(CoreTextEditContext sender, CoreTextTextUpdatingEventArgs args)
+        => args.Result = ComposeText(args.Range.StartCaretPosition, args.Range.EndCaretPosition, args.Text ?? "", args.NewSelection.EndCaretPosition)
+            ? CoreTextTextUpdatingResult.Succeeded : CoreTextTextUpdatingResult.Failed;
+
+    // The handler minus its event args, so that a test drives what an IME does.
+    internal bool ComposeText(int from, int to, string newText, int caretAt)
     {
-        if (Document == null || IsReadOnly || _caret.Paragraph == null) { args.Result = CoreTextTextUpdatingResult.Failed; return; }
+        if (Document == null || IsReadOnly || _caret.Paragraph == null) return false;
         _inTextUpdating = true;
         try
         {
             var p = _caret.Paragraph;
+            // An input service that writes without a composition (the emoji panel) over a selection: see BeginComposition.
+            if (!_composing && HasSelection) _coalesceKey = null;
 
             // A selection spanning paragraphs was reported to the IME as a collapsed caret
             // (CaretSelectionRange), so the IME's range can't cover it. Delete it here — mirroring the
@@ -157,23 +182,19 @@ public partial class RichEditor
             // the composition's ranges by how far the deletion moved the caret.
             if (HasSelection && !(ReferenceEquals(_selStart.Paragraph, p) && ReferenceEquals(_selEnd.Paragraph, p)))
             {
-                PushUndo("ime"); // one undo group with the composition below (same coalesce key)
+                PushUndo("type"); // one undo group with the composition below (same coalesce key)
                 int reported = _caret.Offset;
                 DeleteSelectionCore();
                 p = _caret.Paragraph;
-                if (p == null) { args.Result = CoreTextTextUpdatingResult.Failed; return; }
+                if (p == null) return false;
                 _imeRangeDelta = _caret.Offset - reported;
             }
 
             int len = GetParagraphLength(p);
-            var r = args.Range;
-            var (s, e) = MapImeRange(r.StartCaretPosition, r.EndCaretPosition, _imeRangeDelta, len);
-            string newText = args.Text ?? "";
+            var (s, e) = MapImeRange(from, to, _imeRangeDelta, len);
 
-            // Snapshot before the edit so a composition is undoable. The "ime" coalesce key collapses the
-            // many TextUpdating calls of one composition session into a single undo group; CompositionCompleted
-            // clears the key so the next composition (or edit) starts a fresh group.
-            PushUndo("ime");
+            // Snapshot before the edit so a composition is undoable: in the typing run's group (see BeginComposition).
+            PushUndo("type");
 
             if (e > s) DeleteLocalText(p, s, e - s);
             if (newText.Length > 0)
@@ -186,7 +207,7 @@ public partial class RichEditor
                 ApplyPendingStyles(p, s, newText.Length, clear: !_composing);
             }
 
-            int caret = MapImeCaret(args.NewSelection.EndCaretPosition, _imeRangeDelta, GetParagraphLength(p));
+            int caret = MapImeCaret(caretAt, _imeRangeDelta, GetParagraphLength(p));
             _caret = new TextPointer(p, caret);
             CollapseSelectionToCaret();
             _imeBufferLen = GetParagraphLength(p);
@@ -202,30 +223,36 @@ public partial class RichEditor
             // CharacterReceived -> InsertText -> AfterEdit, did all three.
             // SyncIme inside AfterEdit no-ops here: _inTextUpdating is set for this whole handler.
             AfterEdit();
-            args.Result = CoreTextTextUpdatingResult.Succeeded;
+            return true;
         }
         catch (Exception ex)
         {
             RichEditorDiagnostics.Report(ex);
-            args.Result = CoreTextTextUpdatingResult.Failed;
+            return false;
         }
         finally { _inTextUpdating = false; }
     }
 
     private void OnImeSelectionUpdating(CoreTextEditContext sender, CoreTextSelectionUpdatingEventArgs args)
+        => args.Result = SelectFromIme(args.Selection.StartCaretPosition, args.Selection.EndCaretPosition)
+            ? CoreTextSelectionUpdatingResult.Succeeded : CoreTextSelectionUpdatingResult.Failed;
+
+    // See ComposeText.
+    internal bool SelectFromIme(int from, int to)
     {
         var p = _caret.Paragraph;
-        if (p == null) { args.Result = CoreTextSelectionUpdatingResult.Failed; return; }
+        if (p == null) return false;
         int len = GetParagraphLength(p);
         // Same remapping as OnImeTextUpdating: while _imeRangeDelta is armed the IME is still speaking
         // the PRE-deletion offsets it was told about, so its ranges need the shift too.
-        int a = Math.Clamp(args.Selection.StartCaretPosition + _imeRangeDelta, 0, len);
-        int b = Math.Clamp(args.Selection.EndCaretPosition + _imeRangeDelta, 0, len);
+        int a = Math.Clamp(from + _imeRangeDelta, 0, len);
+        int b = Math.Clamp(to + _imeRangeDelta, 0, len);
+        if (!_composing && (a != b || b != _caret.Offset)) EndTypingRun(); // the touch keyboard moved the caret
         _selStart = new TextPointer(p, a);
         _selEnd = new TextPointer(p, b);
         _caret = new TextPointer(p, b);
         InvalidateCanvas();
-        args.Result = CoreTextSelectionUpdatingResult.Succeeded;
+        return true;
     }
 
     private void OnImeFormatUpdating(CoreTextEditContext sender, CoreTextFormatUpdatingEventArgs args)

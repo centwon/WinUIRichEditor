@@ -12,7 +12,7 @@ HTML 입출력(`HtmlDocumentFormatter.ToHtml`/`ParseHtml`)은 **교환용**이�
 
 `Run.Tag`(호스트 표식)는 **어느 형식에도 쓰이지 않는** 실행 중 데이터다 — JSON/`.flow`·HTML 출력은 Tag가 있든 없든 같은 바이트다(편집·실행 취소·앱 안 복사는 보존한다). 호스트가 직접 쓴 HTML의 `data-are-tag="…"` 속성만 읽을 때 `Run.Tag`로 복원된다.
 
-> 컨트롤 수준 편의 래퍼는 `RichEditor.ToJson()`/`LoadJson()`/`SavePackageAsync()`/`LoadPackageAsync()`다. 에디터의 로드 경로는 **엄격**하다 — `Blocks` 없는 JSON은 `JsonException`, `document.json` 없는 zip은 `InvalidDataException`으로 거부하고 **열린 문서를 지킨다**. 정적 `DocumentSerializer.Deserialize`는 관대한 채다(파싱 실패 시 빈 문서).
+> 컨트롤 수준 편의 래퍼는 `RichEditor.ToJson()`/`LoadJson()`/`SavePackageAsync()`/`LoadPackageAsync()`다. 에디터의 로드 경로는 **엄격**하다 — `Blocks` 없는 JSON은 `JsonException`, `document.json` 없는 zip은 `InvalidDataException`으로 거부하고 **열린 문서를 지킨다**. 정적 `DocumentSerializer.Deserialize`는 그보다 관대하다: 유효하지 않은 JSON은 똑같이 `JsonException`이지만, `Blocks` 없는 객체는 빈 문서로 읽고 더 새로운 메이저 버전도 거부하지 않는다.
 >
 > 구현 소스: [`DocumentSerializer.cs`](../src/WinUIRichEditor/Formatters/DocumentSerializer.cs), [`DocumentPackage.cs`](../src/WinUIRichEditor/Formatters/DocumentPackage.cs). 이 명세와 코드가 다르면 코드가 우선이고, 이 문서를 고친다.
 
@@ -49,7 +49,7 @@ FlowDocument
 ### 2.1 직렬화 일반 규칙
 
 - 인코딩: UTF-8, `System.Text.Json` 소스 생성 컨텍스트(AOT 호환). **들여쓰기 없음**(2026-10-01부터, 상류와 같은 날).
-- **한글 등 비ASCII 글자는 이스케이프하지 않는다**(`JavaScriptEncoder.Create(UnicodeRanges.All)`). HTML에 민감한 `<`·`>`·`&`·`'`·`"`는 여전히 이스케이프한다.
+- **한글 등 비ASCII 글자는 이스케이프하지 않는다**(`JavaScriptEncoder.Create(UnicodeRanges.All)`). HTML에 민감한 `<`·`>`·`&`·`'`·`"`·`+`와 역따옴표, 그리고 기본 다국어 평면 밖의 글자(이모지 등, `\uD83D\uDE00`처럼)는 여전히 이스케이프한다.
 - **판독기가 없을 때 가정하는 값과 같은 필드는 쓰지 않는다**(아래 필드 표의 "읽기 기본값"). `Type`이 `"Paragraph"`/`"Run"`이면 `Type`도 생략한다. 1.0 이후 모든 판독기(상류 포함)가 그대로 읽는다(상류가 구 트리로 직접 확인, 이 포트는 상류가 쓴 구·신 형식 kitchen-sink를 같게 읽는 테스트로 확인).
 - **판독기는 모르는 필드를 무시해야 한다**(System.Text.Json 기본 동작). 전방 호환의 근거.
 - **손상된 입력은 예외다**: 유효하지 않은 JSON은 `JsonException`, `Blocks` 없는 JSON은 로드 경로(`LoadJson`·`LoadJsonAsync`·`LoadPackageAsync`)에서 `JsonException`. 리터럴 `null`은 빈 문서.
@@ -65,7 +65,9 @@ FlowDocument
   },
   "PageSetup": {                 // 선택 — 연속(Continuous) 문서에는 없다
     "PageSize": "A4", "Orientation": "Portrait", "ShowPageBoundaries": true,
-    "Header": null, "Footer": null, "ShowPageNumbers": false
+    "Header": "머리글", "Footer": "꼬리말",   // 없으면 생략
+    "ShowPageNumbers": false,
+    "MarginLeft": 20, "MarginTop": 20, "MarginRight": 20, "MarginBottom": 20 // mm. 기본값 15인 쪽은 생략
   },
   "HeadingFormat": 1             // 선택 — 1이면 제목의 굵게·크기가 이미 런에 적혀 있다
 }
@@ -135,6 +137,7 @@ FlowDocument
 | `ImageBase64` | string? | **v1 레거시 읽기 폴백**: 인라인 base64. `ImageRef`가 풀에서 해석되면 무시 |
 | `MimeType` | string? | `ImageBase64` 바이트의 MIME. 없으면 `image/png`(레거시는 항상 PNG였음) |
 | `Width`, `Height` | number? | 표시 크기 px. NaN이면 생략하고, 없으면 NaN(자연 크기, 렌더 폴백 200) |
+| `Alt` | string? | 대체 텍스트(접근성). 없으면 생략 |
 
 #### `Type: "Table"`
 
@@ -158,8 +161,9 @@ FlowDocument
 | `Type` | string | `"Cell"` |
 | `Blocks` | BlockDto[] | 셀의 블록 리스트(재귀 — 중첩 `Type:"Table"` 포함 가능) |
 | `Background` | string? | 셀 배경색 (§2.5) |
+| `VAlign` | string? | 셀 안 세로 맞춤: `"Center"`/`"Bottom"`. `Top`(기본값)은 쓰지 않는다 |
 
-평범한 1문단 셀은 이 래퍼 없이 Paragraph형 BlockDto로 직렬화되어(배경은 그 DTO의 `Background`에) 구 판독기와 호환된다.
+평범한 1문단 셀은 이 래퍼 없이 Paragraph형 BlockDto로 직렬화되어(셀의 배경과 `VAlign`은 그 DTO에) 구 판독기와 호환된다. 문단이 제 배경색을 가지면 한 필드가 두 배경을 뜻하게 되므로 래퍼를 쓴다.
 
 #### `Type: "Divider"`
 
@@ -184,7 +188,7 @@ FlowDocument
 
 #### `Type: "Image"` (인라인 이미지)
 
-블록 이미지와 동일한 `ImageRef`/`ImageBase64`/`MimeType` 규칙. `Width`/`Height` 없으면 16. 논리 텍스트에서 1글자를 차지한다.
+블록 이미지와 동일한 `ImageRef`/`ImageBase64`/`MimeType`/`Alt` 규칙. `Width`/`Height` 없으면 16. 논리 텍스트에서 1글자를 차지한다.
 
 #### `Type: "Table"` (인라인 표, 마일스톤 B)
 
@@ -285,4 +289,4 @@ FlowDocument
 **스키마를 바꿀 때**
 1. 기존 문서를 깨뜨리는 변경(필드 의미 변경·제거)이면 `CurrentSchemaVersion`을 올리고(SemVer 문자열 — 호환 깨짐은 메이저, 하위호환 추가는 마이너) 읽기 폴백을 추가한다. 필드 *추가*는 버전 증가 없이 가능하다(생략=기본값 규칙 유지).
 2. 이 문서의 버전 이력 표(§2.2)와 필드 표를 갱신한다.
-3. 왕복 테스트(JSON/flow 라운드트립)와 레거시 로드 테스트를 추가한다. (현재 정식 단위 테스트는 보류 — 데모의 자가검증 하니스로 라운드트립을 확인. Phase 6 참조.)
+3. 왕복 테스트(JSON/flow 라운드트립, 2회)와 레거시 로드 테스트를 `tests/WinUIRichEditor.Tests`에 추가하고, 랜덤 문서 퍼즈(`DocumentFuzzTests`)의 시드를 넓혀 돌린다.
