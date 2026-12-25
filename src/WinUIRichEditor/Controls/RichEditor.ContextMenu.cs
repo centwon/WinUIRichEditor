@@ -19,7 +19,7 @@ namespace WinUIRichEditor.Controls;
 // the AvaloniaRichEditor original. Built in code (no XAML).
 public partial class RichEditor
 {
-    private void SetupContextMenu() => _canvas.RightTapped += OnCanvasRightTapped;
+    private void SetupContextMenu() => _surface.RightTapped += OnCanvasRightTapped;
 
     private static string Loc(string k) => RichEditorLocalization.GetString(k);
 

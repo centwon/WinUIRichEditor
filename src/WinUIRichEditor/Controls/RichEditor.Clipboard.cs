@@ -307,7 +307,7 @@ public partial class RichEditor
                                 if (!string.IsNullOrWhiteSpace(frag0))
                                 {
                                     var hd = await HtmlDocumentFormatter.ParseHtmlAsync(frag0, AllowImages && AllowLocalFileImagesOnPaste, AllowImages && AllowRemoteImagesOnPaste);
-                                    if (HasAnyImage(hd)) chosen = hd;
+                                    if (HasAnyImage(hd)) chosen = FitWebTables(hd);
                                 }
                             }
                             // keep the RTF result
@@ -350,7 +350,7 @@ public partial class RichEditor
                     {
                         PushUndo(null);
                         if (HasSelection) DeleteSelectionCore();
-                        InsertDocumentAtCaret(pd);
+                        InsertDocumentAtCaret(FitWebTables(pd));
                         AfterEdit();
                         return;
                     }

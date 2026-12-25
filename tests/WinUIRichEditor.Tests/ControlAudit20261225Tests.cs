@@ -4,12 +4,15 @@ using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Automation.Text;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
 using Windows.Graphics.Printing;
+using Windows.UI;
 using WinUIRichEditor.Controls;
 using WinUIRichEditor.Documents;
 using Xunit;
@@ -19,7 +22,7 @@ namespace WinUIRichEditor.Tests;
 /// <summary>The file-by-file audit of 2026-12-25, controls half: links, pictures, UI Automation, the toolbar, the view and
 /// pasting. Every test here failed on the code before it, except the ones marked "Control".</summary>
 [Collection(UiTests.Collection)]
-public class ControlAudit20261225Tests : IClassFixture<ClipboardGuard>
+public class ControlAudit20261225Tests
 {
     private const BindingFlags NP = BindingFlags.NonPublic | BindingFlags.Instance;
 
@@ -62,6 +65,36 @@ public class ControlAudit20261225Tests : IClassFixture<ClipboardGuard>
         new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52 }.CopyTo(b, 0);
         b[18] = (byte)(w >> 8); b[19] = (byte)w; b[22] = (byte)(h >> 8); b[23] = (byte)h;
         return b;
+    }
+
+    // The canvas ends where the text does. Below it was no part of the editor: a click there did nothing (in a new document
+    // everywhere but on the first line), nor did a right-click or Ctrl+wheel, and the canvas colour and the desk ended there.
+    [Fact]
+    public void TheSpaceBelowTheText_IsTheEditors()
+    {
+        var last = P("two");
+        Hosted(Doc(P("one"), last), ed =>
+        {
+            var content = (UIElement)((ScrollViewer)Field(ed, "_scroll")!).Content;
+            var below = ed.TransformToVisual(null).TransformPoint(new Point(400, 500));
+            Assert.Contains(content, VisualTreeHelper.FindElementsInHostCoordinates(below, ed));
+            Assert.True(content.ActualSize.Y >= 590, $"{content.ActualSize}");
+            Color? Shown() => ((content as Panel)?.Background as SolidColorBrush)?.Color;
+            var red = Color.FromArgb(255, 255, 0, 0);
+            var size = ed.PageSize;
+            try
+            {
+                ed.CanvasBackground = new SolidColorBrush(red);
+                Assert.Equal(red, Shown());
+                ed.PageSize = RichEditorPageSize.A5; ed.ViewMode = RichEditorViewMode.Page;
+                Assert.Equal(Color.FromArgb(255, 0xDA, 0xDA, 0xDA), Shown()); // the desk around the paper
+                ed.ViewMode = RichEditorViewMode.Continuous;
+                Assert.Equal(red, Shown());
+                ed.CanvasBackground = null;
+                Assert.Equal(0, Shown()!.Value.A); // still there to be clicked
+            }
+            finally { ed.CanvasBackground = null; ed.ViewMode = RichEditorViewMode.Continuous; ed.PageSize = size; }
+        });
     }
 
     // ---- links ------------------------------------------------------------------------------------------------
@@ -141,6 +174,36 @@ public class ControlAudit20261225Tests : IClassFixture<ClipboardGuard>
         {
             Assert.Equal((200.0, 400.0), (block.Width, block.Height));
             Assert.Equal((40.0, 80.0), (inline.Width, inline.Height));
+        });
+    }
+
+    // A picture in a line is never taller than the page either: what is past the page's foot is cut off.
+    [Fact]
+    public void AnInlinePicture_FitsItsPage()
+    {
+        var icon = new InlineImage { Width = 240, Height = 180 };
+        icon.SetImageData(Png(400, 300), "image/png");
+        Paragraph line = P("b"), other = P("c"); line.Inlines.Add(icon);
+        var ed = Shared.Value;
+        UiThread.RunAsync(async () =>
+        {
+            ed.Document = Doc(line, other);
+            var (mode, size) = (ed.ViewMode, ed.PageSize);
+            ed.ViewMode = RichEditorViewMode.Page; ed.PageSize = RichEditorPageSize.A4;
+            ed.UpdateLayout();
+            ed.ImageReplacePicker = () => Task.FromResult<byte[]?>(Png(300, 3000));
+            try
+            {
+                await (Task)Call(ed, "ReplaceImageBytesAsync", icon)!;
+                ed.FocusDocumentEnd();
+                ed.InsertInlineImage(Png(300, 3000), "image/png");
+                foreach (var pic in new[] { icon, other.Inlines.OfType<InlineImage>().Single() })
+                {
+                    Assert.InRange(pic.Height, 100, ed.PaperContentHeight);
+                    Assert.Equal(10, pic.Height / pic.Width, 3);
+                }
+            }
+            finally { ed.ImageReplacePicker = null; ed.ViewMode = mode; ed.PageSize = size; }
         });
     }
 

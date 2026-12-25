@@ -60,11 +60,11 @@ public partial class RichEditor
         _canvas.UseSystemFocusVisuals = false;
         ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.IBeam); // text I-beam by default
 
-        _canvas.PointerPressed += OnCanvasPointerPressed;
-        _canvas.PointerMoved += OnCanvasPointerMoved;
-        _canvas.PointerReleased += OnCanvasPointerReleased;
-        _canvas.PointerCaptureLost += OnCanvasPointerCaptureLost;
-        _canvas.PointerWheelChanged += OnCanvasPointerWheel;
+        _surface.PointerPressed += OnCanvasPointerPressed;
+        _surface.PointerMoved += OnCanvasPointerMoved;
+        _surface.PointerReleased += OnCanvasPointerReleased;
+        _surface.PointerCaptureLost += OnCanvasPointerCaptureLost;
+        _surface.PointerWheelChanged += OnCanvasPointerWheel;
 
         _canvas.KeyDown += OnEditorKeyDown;
         _canvas.KeyUp += OnEditorKeyUp; // Ctrl let go mid-drag (RichEditor.DragBlock.cs)

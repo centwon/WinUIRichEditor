@@ -143,6 +143,30 @@ public class TableBlock : Block
                     yield return (r, c, Cells[r][c]);
     }
 
+    // Narrows the table to `room`, its columns in proportion, and the tables in its cells to theirs.
+    internal void FitTo(double room)
+    {
+        while (ColumnWidths.Count < Columns) ColumnWidths.Add(100);
+        double now = ColumnWidths.Take(Columns).Sum();
+        room = Math.Max(20, room);
+        if (!(now > room)) return;
+        for (int c = 0; c < Columns; c++) ColumnWidths[c] *= room / now;
+        FitNested();
+    }
+
+    internal void FitNested()
+    {
+        foreach (var (r, c, cell) in LogicalCells())
+            Fit(cell.Blocks, ColumnWidths.Skip(c).Take(SpanOf(r, c).cs).Sum() - 10); // 5 px of padding on each side
+    }
+
+    internal static void Fit(IEnumerable<Block> blocks, double room)
+    {
+        foreach (var b in blocks)
+            if (b is TableBlock t) t.FitTo(room - t.Indent);
+            else if (b is Paragraph p) foreach (var i in p.Inlines) if (i is InlineTable it) it.Table.FitTo(room - p.Indent - p.MarginRight);
+    }
+
     // Stamps covered markers for an anchor's merged area; (anchorR,anchorC) stays the anchor.
     private void StampCovered(int anchorR, int anchorC, int cs, int rs)
     {
@@ -337,7 +361,9 @@ public class TableBlock : Block
         // formatter, and enough of them leave a table with no logical cells at all. A covered slot
         // reports (0,0) and is therefore skipped here: its anchor is elsewhere in the grid and pulls
         // the range over on its own iteration.
-        bool grew = true;
+        // A range of plain cells straddles no merge — one reaching into it would leave a covered cell in it, or an anchor —
+        // and the scan is of the whole grid, once for each merge the RTF reader makes.
+        bool grew = !AllPlain(r0, c0, r1, c1);
         while (grew)
         {
             grew = false;
@@ -467,6 +493,14 @@ public class TableBlock : Block
             if (b is not Paragraph p) return false;
             if (ParagraphHasContent(p)) return false;
         }
+        return true;
+    }
+
+    private bool AllPlain(int r0, int c0, int r1, int c1)
+    {
+        for (int r = r0; r <= r1; r++)
+            for (int c = c0; c <= c1; c++)
+                if (SpanOf(r, c) != (1, 1)) return false;
         return true;
     }
 

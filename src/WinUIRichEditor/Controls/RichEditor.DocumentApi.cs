@@ -185,7 +185,7 @@ public partial class RichEditor
             out bool emptied);
         if (parsed.Blocks.Count == 0 || emptied) return;
         PushUndo(null);
-        InsertDocumentAtCaret(parsed);
+        InsertDocumentAtCaret(FitWebTables(parsed));
         AfterEdit();
     }
 

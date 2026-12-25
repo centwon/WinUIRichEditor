@@ -89,6 +89,14 @@ public partial class RichEditor
         return Math.Max(20, _layoutWidth - 20);
     }
 
+    // The widths of a web table are those of the page it came from, and a browser narrows it to its window: pasted as it was, it
+    // ran past the edge of the text, where nothing scrolls to it. A file that is opened keeps what it says, and so does RTF.
+    private FlowDocument FitWebTables(FlowDocument pasted)
+    {
+        if (_layoutWidth > 60 || (_caret.Paragraph is { } p && FindCell(p) != null)) TableBlock.Fit(pasted.Blocks, TableDrawRoom());
+        return pasted;
+    }
+
     // The rectangle a drag has drawn, no wider than the table can be — what the preview shows is what inserts.
     private Rect DrawnTableRect(Point start, Point end)
     {

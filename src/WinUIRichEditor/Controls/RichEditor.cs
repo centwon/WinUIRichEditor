@@ -84,6 +84,9 @@ public partial class RichEditor : ContentControl
 
     // ---- visual tree -------------------------------------------------------
     private readonly CanvasVirtualControl _canvas;
+    // What the canvas lies on. The canvas is as tall as the document; this fills the view, so the space below a short text takes
+    // clicks and has the canvas colour, or the desk's in page view.
+    private readonly Grid _surface = new();
     private readonly ScrollViewer _scroll;
     private readonly ImageCache _images = new();
 
@@ -184,9 +187,12 @@ public partial class RichEditor : ContentControl
         };
         _canvas.RegionsInvalidated += OnRegionsInvalidated;
 
+        _surface.Children.Add(_canvas);
+        ApplyCanvasBackground();
+
         _scroll = new ScrollViewer
         {
-            Content = _canvas,
+            Content = _surface,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollMode = ScrollMode.Auto,
@@ -429,6 +435,7 @@ public partial class RichEditor : ContentControl
         _paraIndexMap = null;    // belt-and-braces alongside MarkTextChanged (see ComparePositions)
         // The physical canvas is the logical content size × zoom (Win2D re-rasterizes under the scale, so
         // text stays crisp). Geometry/draw code works in logical units under the zoom transform.
+        if (_deskShown != PagedChrome) ApplyCanvasBackground();
         if (PagedChrome)
         {
             int pages = EnsurePageBreaks().Count;

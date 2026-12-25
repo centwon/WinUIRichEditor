@@ -160,8 +160,8 @@ public class DocumentFuzzTests
                 (failures.Count > 12 ? $"\n\n… and {failures.Count - 12} more" : ""));
     }
 
-    // What RTF does carry, against the ORIGINAL: a paragraph's text, heading level, quote, indent and margins, and a table's
-    // indent and row heights (1.5.0). Every cycle dropping them alike, the idempotency test above was content without them.
+    // What RTF does carry, against the ORIGINAL: a paragraph's text, heading level, quote, indent, margins and line spacing (a
+    // ratio before a height: there is one \sl), and a table's indent and row heights (1.5.0). Every cycle dropping them alike, the idempotency test above was content without them.
     [Fact]
     public void RandomDocuments_KeepWhatRtfCarries()
     {
@@ -169,7 +169,7 @@ public class DocumentFuzzTests
         // of text alone are asked for, and what comes back may have more.
         static List<string> Texts(FlowDocument doc) => BlockWalk.Paragraphs(doc.Blocks).Where(p => p.Inlines.All(i => i is Run))
             .Select(p => (p, text: string.Concat(p.Inlines.Select(i => ((Run)i).Text)))).Where(x => x.text.Length > 0)
-            .Select(x => $"{x.text} h{x.p.HeadingLevel} q{x.p.IsQuote} in{Num(x.p.Indent)} mt{Num(x.p.MarginTop)} mb{Num(x.p.MarginBottom)} mr{Num(x.p.MarginRight)}").ToList();
+            .Select(x => $"{x.text} h{x.p.HeadingLevel} q{x.p.IsQuote} in{Num(x.p.Indent)} mt{Num(x.p.MarginTop)} mb{Num(x.p.MarginBottom)} mr{Num(x.p.MarginRight)} ls{Math.Round(x.p.LineSpacing, 3)} lh{Num(x.p.LineSpacing > 0 ? double.NaN : x.p.LineHeight)}").ToList();
         static IEnumerable<TableBlock> Tables(FlowDocument doc) => BlockWalk.DocumentOrder(doc.Blocks).SelectMany(b => b switch
         {
             TableBlock t => new[] { t },

@@ -398,6 +398,8 @@ public static class HtmlDocumentFormatter
     {
         public Paragraph? Current;
         public bool PendingSpace;
+        public InheritedTextStyle SpaceStyle;
+        public string? SpaceLink;
         public int Start; // the blocks before the element being walked
     }
 
@@ -442,6 +444,7 @@ public static class HtmlDocumentFormatter
         {
             if (!line.PendingSpace) return;
             line.PendingSpace = false;
+            var (inh, linkUri) = (line.SpaceStyle, line.SpaceLink); // as where it stands, not as what follows it
             if (line.Current is { } p && p.Inlines.Count > 0 && p.Inlines[^1] is Run prev
                 && !string.IsNullOrEmpty(prev.Text)
                 && !EndsInSpace(prev.Text))
@@ -610,7 +613,7 @@ public static class HtmlDocumentFormatter
                 {
                     // Only between inline siblings: after a Flush() there is no pending paragraph, so
                     // the newlines a pretty-printer puts BETWEEN blocks stay ignored as before.
-                    line.PendingSpace = true;
+                    (line.PendingSpace, line.SpaceStyle, line.SpaceLink) = (true, inh, linkUri);
                 }
             }
             else if (IsIgnored(name))
@@ -1169,17 +1172,29 @@ public static class HtmlDocumentFormatter
         if (cols.Sum(co => (long)Span(co)) > colCount) cols.RemoveAll(IsHidden);
         foreach (var co in cols)
         {
-            double cw = ReadPx(co, "width", "width");
+            double cw = StatedWidth(co);
             for (int n = Span(co); n > 0 && colWidths.Count < colCount; n--) colWidths.Add(cw);
         }
-        if (colWidths.Count > 0)
+        while (colWidths.Count < colCount) colWidths.Add(0);
+        // Word, Hangul and most pages state the widths on the cells, with no <col>: every column came in at 100. The widest of
+        // a column's own cells; what a merged cell has left over the known ones is shared by the rest. A few px is how a page
+        // says "as narrow as the text", which no column here is.
+        var stated = new double[colCount];
+        foreach (var (col, cs, _, td) in placements.SelectMany(row => row).Where(x => x.Item1 < colCount).OrderBy(x => x.Item2))
+        {
+            if (StatedWidth(td) is not (>= 16 and var w)) continue;
+            if (cs == 1) { stated[col] = Math.Max(stated[col], w); continue; }
+            int end = Math.Min(col + cs, colCount), open = 0;
+            for (int c = col; c < end; c++)
+                if (Math.Max(colWidths[c], stated[c]) is > 0 and var known) w -= known; else open++;
+            for (int c = col; c < end && w >= 16.0 * open; c++)
+                if (!(colWidths[c] > 0) && stated[c] == 0) stated[c] = w / open;
+        }
+        for (int c = 0; c < colCount; c++) if (!(colWidths[c] > 0)) colWidths[c] = stated[c];
+        if (colWidths.Any(w => w > 0))
         {
             tb.ColumnWidths.Clear();
-            for (int c = 0; c < colCount; c++)
-            {
-                double cw = c < colWidths.Count ? colWidths[c] : 0;
-                tb.ColumnWidths.Add(cw > 0 ? cw : 100);
-            }
+            foreach (double w in colWidths) tb.ColumnWidths.Add(w > 0 ? w : 100);
         }
         for (int r = 0; r < R; r++)
             foreach (var (col, cs, rs, td) in placements[r])
@@ -1202,6 +1217,20 @@ public static class HtmlDocumentFormatter
             }
         // Repair overlapping colspan/rowspan declarations in malformed foreign HTML (upstream #116).
         tb.EnsureSpanConsistency();
+        // As in a browser, a column that states no width is as wide as the tables in it, and a table is no wider than its cell. Not
+        // for ours, which name their columns and keep what they were given.
+        if (cols.Count == 0)
+        {
+            foreach (var (r, c, cell) in tb.LogicalCells())
+            {
+                var open = Enumerable.Range(c, tb.SpanOf(r, c).cs).Where(k => !(colWidths[k] > 0)).ToList();
+                if (open.Count == 0) continue;
+                double more = cell.Blocks.OfType<TableBlock>().Select(t => t.Indent + t.ColumnWidths.Sum() + 10).DefaultIfEmpty().Max()
+                              - tb.ColumnWidths.Skip(c).Take(tb.SpanOf(r, c).cs).Sum();
+                if (more > 0) foreach (int k in open) tb.ColumnWidths[k] += more / open.Count;
+            }
+            tb.FitNested();
+        }
         return tb;
     }
 
@@ -1782,17 +1811,26 @@ public static class HtmlDocumentFormatter
         var style = Attr(node, "style").ToLowerInvariant();
         var m = RxMarginLeft.Match(style);
         if (!m.Success) m = RxPaddingLeft.Match(style);
-        // In pixels. Any other unit than pt was read as px: Word's 1.0in indent came in one pixel wide.
-        double unit = m.Groups[2].Value switch
-        {
-            "pt" => 96.0 / 72.0, "pc" => 16, "in" => 96, "cm" => 96 / 2.54, "mm" => 96 / 25.4,
-            "em" or "rem" => 10 * 96.0 / 72.0, // of the 10pt body
-            "%" => 0,
-            _ => 1,
-        };
-        if (m.Success && TryFinite(m.Groups[1].Value, out var v) && v > 0 && TryFinite(v * unit, out var px))
+        if (m.Success && TryFinite(m.Groups[1].Value, out var v) && v > 0 && TryFinite(v * PxPer(m.Groups[2].Value), out var px))
             return px;
         return 0;
+    }
+
+    // Any other unit than pt was read as px: Word's 1.0in indent came in one pixel wide.
+    private static double PxPer(string unit) => unit switch
+    {
+        "pt" => 96.0 / 72.0, "pc" => 16, "in" => 96, "cm" => 96 / 2.54, "mm" => 96 / 25.4,
+        "em" or "rem" => 10 * 96.0 / 72.0, // of the 10pt body
+        "%" => 0,
+        _ => 1,
+    };
+
+    // The width a column or a cell states, in pixels; 0 when it states none, or a share of the table's. Hangul writes points.
+    private static double StatedWidth(HtmlNode node)
+    {
+        if (ReadPx(node, "width", "width") is > 0 and var px) return px;
+        var m = System.Text.RegularExpressions.Regex.Match(ReadStyleValue(node, "width")?.Trim().ToLowerInvariant() ?? "", "^([0-9.]+)(pt|pc|in|cm|mm|r?em)$");
+        return m.Success && TryFinite(m.Groups[1].Value, out var v) && TryFinite(v * PxPer(m.Groups[2].Value), out px) ? px : 0;
     }
 
     // A cell's vertical alignment from the valign attribute or CSS vertical-align.

@@ -45,12 +45,19 @@ public partial class RichEditor
     // A block picture's size, scaled down to the content width - and in page view to the page's height, in the container of
     // `at`: a picture never splits, so the part past the page was cut off, on the screen and on paper.
     private (double w, double h) FitBlockPicture(double w, double h, Block at)
+        => FitPicture(w, h, Math.Max(50, _layoutWidth - 40), at);
+
+    // An inline picture's: modest, no wider than the line it joins, and no taller than the page either.
+    private (double w, double h) FitInlinePicture(double w, double h, Paragraph? p)
+        => FitPicture(w, h, InlinePictureMaxWidth(p), p);
+
+    private (double w, double h) FitPicture(double w, double h, double maxW, Block? at)
     {
-        double maxW = Math.Max(50, _layoutWidth - 40), maxH = double.PositiveInfinity;
+        double maxH = double.PositiveInfinity;
         if (IsPaged)
         {
             maxH = PaperContentHeight;
-            for (object? up = at.Parent; up is not (null or FlowDocument);
+            for (object? up = at?.Parent; up is not (null or FlowDocument);
                  up = up switch { TableCell tc => tc.Parent, Block b => b.Parent, Inline i => i.Parent, _ => null })
                 if (up is TableCell) maxH -= 2 * CellPad;
             maxH = Math.Max(50, maxH);
@@ -89,9 +96,7 @@ public partial class RichEditor
     private void ResetInlineImageNatural(InlineImage img)
     {
         if (NaturalImageSize(img.RawBytes) is not { } nat) return;
-        double w = nat.w, h = nat.h;
-        double maxW = InlinePictureMaxWidth(img.Parent as Paragraph);
-        if (w > maxW) { h *= maxW / w; w = maxW; }
+        var (w, h) = FitInlinePicture(nat.w, nat.h, img.Parent as Paragraph);
         if (img.Width == w && img.Height == h) return; // see ResetBlockImageNatural
         PushUndo(null);
         img.Width = w; img.Height = h;
@@ -147,7 +152,9 @@ public partial class RichEditor
         {
             oldBytes = ii.RawBytes;
             ii.SetImageData(bytes, mime);
-            ii.Height = Height(ii.Width, ii.Height);
+            // At the width it had, wider than FitInlinePicture's or not.
+            if (ii.Width > 0 && ii.Height > 0)
+                (ii.Width, ii.Height) = FitPicture(ii.Width, Height(ii.Width, ii.Height), double.PositiveInfinity, ii.Parent as Paragraph);
         }
         else return;
         if (oldBytes != null) _images.Invalidate(oldBytes);
@@ -370,8 +377,7 @@ public partial class RichEditor
         var (nw, nh) = ImageInfo.GetPixelSize(bytes);
         double w = displayW > 0 ? displayW : (nw > 0 ? nw : 80);
         double h = displayH > 0 ? displayH : (nh > 0 ? nh : 80);
-        double maxW = InlinePictureMaxWidth(p); // inline images stay modest
-        if (w > maxW) { h *= maxW / w; w = maxW; }
+        (w, h) = FitInlinePicture(w, h, p); // inline images stay modest
 
         var img = new InlineImage { Width = w, Height = h, Parent = p };
         img.SetImageData(bytes, mimeType ?? ImageMime.Detect(bytes));
@@ -412,8 +418,7 @@ public partial class RichEditor
         // Inside a cell the cap must be the CELL's content width — the document width would let a 240px
         // inline image spill out of a narrow cell box. ParagraphWrapWidth is the single source both the
         // draw and the caret walks already use for exactly this question.
-        double maxW = InlinePictureMaxWidth(anchor);
-        if (w > maxW) { h *= maxW / w; w = maxW; }
+        (w, h) = FitInlinePicture(w, h, anchor);
         var inl = new InlineImage { Width = w, Height = h, AltText = src.AltText }; // the alt text goes along (upstream #117)
         inl.SetImageData(bytes, src.MimeType ?? ImageMime.Detect(bytes));
 

@@ -365,6 +365,25 @@ public class FormatAudit20261225Tests
         Assert.Equal("D,E", string.Join(",", thin.LogicalCells().Where(x => x.r == 1).Select(x => Text(x.cell.Para)).Where(s => s != "")));
     }
 
+    // Found comparing with upstream (2026-12-25). A \cell while the last paragraph still said \itap2 — the nested row had
+    // ended, and nothing said \itap1 — looked for the nested table a level too deep, and it was gone.
+    [Fact]
+    public void ACellThatEndsAtTheNestedLevel_KeepsItsTable()
+    {
+        var d = Rtf(@"\trowd\cellx2000\pard\intbl\itap2 inner\nestcell{\*\nesttableprops\trowd\itap2\cellx1000\nestrow}{\nonesttables\par}outer\cell\row\pard done\par");
+        Assert.Equal("{{inner}|outer}|done", Shape(d));
+    }
+
+    // The text of a cell that is merged into the one before it, or above it, is that cell's: it was dropped, or stayed in a
+    // covered cell where nothing shows it and no format writes it. The editor's own merge takes it in.
+    [Theory]
+    [InlineData(@"\trowd\clmgf\cellx2000\clmrg\cellx4000\cellx6000\pard\intbl a\cell b\cell c\cell\row", "{a b,,c}")]
+    [InlineData(@"\trowd\clvmgf\cellx2000\cellx4000\pard\intbl a\cell c\cell\row\trowd\clvmrg\cellx2000\cellx4000\pard\intbl b\cell d\cell\row", "{a b,c/,d}")]
+    [InlineData(@"\trowd\clmgf\cellx2000\clmrg\cellx4000\pard\intbl a\cell\cell\row", "{a,}")] // Control: as Word writes it
+    public void TheTextOfAMergedCell_IsKept(string rtf, string shape)
+        => Assert.Equal(shape, Shape(Rtf(rtf + @"\pard\par").Blocks.Take(1)));
+
+
     // The part under a merge may be split in columns of its own.
     [Theory]
     [InlineData(@"\clvmrg\cellx2000\clvmrg\cellx4000\cellx6000", @"\cell\cell C\cell", 2)]
@@ -468,6 +487,36 @@ public class FormatAudit20261225Tests
         Assert.InRange(time.ElapsedMilliseconds, 0, 4000);
     }
 
+    // Word, Hangul and most pages state a table's widths on its cells: with no <col>, every column came in at 100.
+    [Theory]
+    [InlineData("<tr><td width=401 colspan=2 style='width:300.9pt'>a</td><td width=201>b</td></tr><tr><td width=201>c</td><td width=200>d</td><td width=201>e</td></tr>", 201, 200, 201)] // Word
+    [InlineData("<tr><td colspan=2 style='width:120pt'>a</td><td style='width:60.0pt;height:2pt'>b</td></tr><tr><td style='width:60pt'>c</td><td style='width:60pt'>d</td><td>e</td></tr>", 80, 80, 80)] // Hangul
+    [InlineData("<tr><td colspan=2 width=300>a</td><td width=50>b</td></tr><tr><td>c</td><td>d</td><td>e</td></tr>", 150, 150, 50)]
+    [InlineData("<tr><td colspan=3 width=400>a</td></tr><tr><td width=100>c</td><td>d</td><td width=120>e</td></tr>", 100, 180, 120)]
+    [InlineData("<col width=120><col><col style='width:60pt'><tr><td width=50>a</td><td width=130>b</td><td>c</td></tr>", 120, 130, 80)]
+    [InlineData("<tr><td width='50%'>a</td><td width=1>b</td><td>c</td></tr>", 100, 100, 100)] // Control: no widths to go by
+    public void ColumnWidths_ComeFromTheCells(string rows, double a, double b, double c)
+    {
+        var t = Html("<table>" + rows + "</table>").Blocks.OfType<TableBlock>().Single();
+        Assert.Equal(new[] { a, b, c }, t.ColumnWidths.Select(w => Math.Round(w, 3)));
+    }
+
+    // Now that the cells' widths count: a column that states none is as wide as the table in it, as in a browser, and a table
+    // is no wider than its cell. Ours name their columns, and keep what they were given.
+    [Fact]
+    public void ATableInATable_FitsItsCell()
+    {
+        static double[][] Widths(string html)
+        {
+            var t = Html(html).Blocks.OfType<TableBlock>().Single();
+            return [t.ColumnWidths.Select(w => Math.Round(w, 3)).ToArray(), t.Cells[0][0].Blocks.OfType<TableBlock>().Single().ColumnWidths.Select(w => Math.Round(w, 3)).ToArray()];
+        }
+        Assert.Equal([[600.0], [590]], Widths("<table><tr><td width=600><table><tr><td width=600>a</td></tr></table></td></tr></table>"));
+        Assert.Equal([[510.0, 100], [300, 200]], Widths("<table><tr><td><table><tr><td width=300>a</td><td width=200>b</td></tr></table></td><td>c</td></tr></table>"));
+        Assert.Equal([[255.0, 255], [500]], Widths("<table><tr><td colspan=2><table><tr><td width=500>a</td></tr></table></td></tr><tr><td>c</td><td>d</td></tr></table>"));
+        Assert.Equal([[100.0], [200]], Widths("<table><col width=100><tr><td><table><col width=200><tr><td>a</td></tr></table></td></tr></table>")); // Control
+    }
+
     // A hidden column still is one: its cells are there. The last of two declarations counts.
     [Fact]
     public void AHiddenColumn_KeepsItsPlace()
@@ -495,4 +544,67 @@ public class FormatAudit20261225Tests
     [InlineData("<pre><img width=200 height=100 src='data:image/png;base64,PNG'>\n</pre>", "<200x100>")]
     [InlineData("<pre>one\ntwo</pre>", "one\ntwo")] // Control
     public void ALineEndBesideABlock_InPre(string html, string shape) => Assert.Equal(shape, Shape(Html(html.Replace("PNG", Convert.ToBase64String(Convert.FromHexString(Png))))));
+
+    // ---- found reading the RTF readers of the two controls again (2026-12-25) ------------------------------------------
+
+    // A cell stood where its own edges put it: one with no edge, or with one not past the cell before, went in over that
+    // cell, and its text was gone.
+    [Theory]
+    [InlineData(@"\trowd\cellx1000\cellx2000\pard\intbl a\cell b\cell\row\trowd\pard\intbl c\cell d\cell\row", "{a,b/c,d}")]
+    [InlineData(@"\trowd\cellx1000\cellx2000\cellx3000\pard\intbl x\cell y\cell z\cell\row\trowd\cellx1000\pard\intbl a\cell b\cell c\cell\row", "{x,y,z/a,b,c}")]
+    [InlineData(@"\trowd\cellx1000\cellx2000\pard\intbl a\cell b\cell\row\pard\intbl c\cell d\cell e\cell\row", "{a,b,/c,d,e}")]
+    [InlineData(@"\trowd\cellx0\cellx1000\pard\intbl a\cell b\cell\row", "{a,b}")]
+    [InlineData(@"\trowd\cellx2000\cellx1000\pard\intbl a\cell b\cell\row", "{a,,b}")]
+    [InlineData(@"\trowd\cellx5000\pard\intbl\itap2 a\nestcell b\nestcell{\*\nesttableprops\trowd\cellx1000\cellx2000\nestrow}c\nestcell d\nestcell{\*\nesttableprops\trowd\nestrow}\pard\intbl\itap1\cell\row", "{{a,b/c,d}|}")]
+    [InlineData(@"\trowd\cellx1000\cellx3000\pard\intbl a\cell b\cell\row\trowd\cellx3000\pard\intbl c\cell\row", "{a,b/c,}")] // Control: a merge
+    public void ACellIsNeverPutOverAnother(string rtf, string shape) => Assert.Equal(shape + "|done", Shape(Rtf(rtf + @"\pard done\par")));
+
+    // Edges going back and forth made a merge of each pair at one place, and each looked the whole table through.
+    [Fact]
+    public void EdgesThatGoBackAndForth_DoNotHoldUpTheReader()
+    {
+        const int pairs = 4000;
+        var t = new System.Text.StringBuilder(@"\trowd");
+        for (int i = 1; i <= 1000; i++) t.Append(@"\cellx").Append(i * 10);
+        t.Append(@"\cell\row").Insert(t.Length, @"\trowd\cell\row", 240).Append(@"\trowd").Insert(t.Length, @"\cellx1000\cellx3000", pairs).Insert(t.Length, @"\cell", pairs * 2).Append(@"\row\pard done\par");
+        var time = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Equal("done", Text((Paragraph)Rtf(t.ToString()).Blocks[^1]));
+        Assert.True(time.Elapsed.TotalSeconds < 5, $"{time.Elapsed}");
+    }
+
+    // Text of a cell read before anything said there is a table: it was dropped, or left in front of the table.
+    [Theory]
+    [InlineData(@"\pard\intbl Hello\pard\intbl\itap2\trowd\cellx1000\pard\intbl a\cell\row", "{Hello|a}")]
+    [InlineData(@"Hello\pard\itap2 World\par", "Hello|World")]
+    [InlineData(@"\pard\intbl\itap2 x\nestcell{\*\nesttableprops\trowd\cellx1000\nestrow}\pard after\par", "{x}|after")]
+    [InlineData(@"\pard\intbl p1\par p2\cell\trowd\cellx3000\row", "{p1|p2}")] // the row said what it is at its end only
+    [InlineData(@"\pard\intbl\itap2 n0\nestcell n1\par n2\nestcell{\*\nesttableprops\trowd\cellx500\cellx1000\nestrow}\pard\intbl\cell\trowd\cellx3000\row", "{{n0,n1|n2}|}")]
+    [InlineData(@"w0\nestcell w1\par", "{w0}|w1")] // cut off in a table in a table
+    [InlineData(@"\trowd\cellx3000\pard\intbl a\par\itap2 b\nestcell c\par\itap3 d\par e\cell\row", "{a|{b}|c|d|e}")]
+    [InlineData(@"\pard\intbl p1\par\pard p2\par", "p1|p2")] // Control: no table comes
+    [InlineData(@"\pard\intbl p1\par p2\par", "p1|p2")] // Control
+    public void TextBeforeItsTableIsKnown_IsKept(string rtf, string shape) => Assert.Equal(shape + "|done", Shape(Rtf(rtf + @"\pard done\par")));
+
+    // A cell that says it goes on from the one above, with none above it to go on from, lost its own width.
+    [Theory]
+    [InlineData(@"\trowd\clvmrg\cellx2000\pard\intbl X\cell\row\trowd\cellx1000\cellx2000\pard\intbl a\cell b\cell\row", 0, 0)]
+    [InlineData(@"\trowd\cellx1000\cellx3000\pard\intbl a\cell b\cell\row\trowd\cellx500\clvmrg\cellx3000\pard\intbl c\cell X\cell\row", 1, 1)]
+    public void AMergeWithNothingAbove_KeepsItsWidth(string rtf, int row, int col)
+    {
+        var t = Assert.IsType<TableBlock>(Rtf(rtf + @"\pard").Blocks[0]);
+        Assert.Equal("X", Text(t.Cells[row][col].Para));
+        Assert.Equal((2, 1), t.SpanOf(row, col));
+    }
+
+    [Fact]
+    public void AContentsEntryWithNoPageNumber_IsNotText() => Assert.Equal("ab", Shape(Rtf(@"a{\tcn Chapter 1}b\par")));
+
+    // The space before a link that starts with a picture is not the link's.
+    [Fact]
+    public void TheSpaceBeforeALinkedPicture_IsNoLink()
+    {
+        var p = Html($"<div><b>a</b> <a href=\"https://example.org\">{Img(20, 20)}</a></div>").Blocks.OfType<Paragraph>().First();
+        Assert.Equal("a [20x20]", Text(p));
+        Assert.All(p.Inlines.OfType<Run>(), r => Assert.Null(r.NavigateUri));
+    }
 }

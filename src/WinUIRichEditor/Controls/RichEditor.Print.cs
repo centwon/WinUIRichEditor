@@ -113,7 +113,7 @@ public partial class RichEditor
         var breaks = EnsurePageBreaks();
         double docTop = breaks[Math.Clamp(pageIndex, 0, breaks.Count - 1)];
         double sliceH = PageSliceHeight(breaks, Math.Clamp(pageIndex, 0, breaks.Count - 1));
-        using (ds.CreateLayer(1f, new Rect(PagePadLeft, PagePadTop, PaperContentWidth, sliceH)))
+        using (ds.CreateLayer(1f, new Rect(PagePadLeft, PagePadTop, PaperWidth - PagePadLeft, sliceH)))
         {
             // Document space → paper, then the caller's paper → device (row vectors: left applies first).
             ds.Transform = Matrix3x2.CreateTranslation((float)(PagePadLeft - DocContentLeft), (float)(PagePadTop - docTop)) * paperToDevice;
@@ -122,7 +122,7 @@ public partial class RichEditor
             DrawContentWalk(ds, docTop + SliceEdge, docTop + sliceH - SliceEdge, page: true); // only this page's blocks (see SliceEdge)
             ds.Transform = paperToDevice;
         }
-        FlushPageEdgeText(ds, new Rect(PagePadLeft, 0, PaperContentWidth, PaperHeight),
+        FlushPageEdgeText(ds, new Rect(PagePadLeft, 0, PaperWidth - PagePadLeft, PaperHeight),
             Matrix3x2.CreateTranslation((float)(PagePadLeft - DocContentLeft), (float)(PagePadTop - docTop)));
         DrawPageMarginChrome(ds, new Rect(0, 0, PaperWidth, PaperHeight), pageIndex, pageCount);
     }

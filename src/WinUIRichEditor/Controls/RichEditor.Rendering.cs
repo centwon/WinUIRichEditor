@@ -324,7 +324,8 @@ public partial class RichEditor
             double viewContentLeft = PageDeskX + PagePadLeft;
             double viewContentTop = pageTop + PagePadTop;
             double sliceH = PageSliceHeight(breaks, i);
-            var clip = new Rect(viewContentLeft, viewContentTop, PaperContentWidth, sliceH);
+            // To the edge of the paper: a table a little wider than the text, as Word's are, lost its right border at the margin.
+            var clip = new Rect(viewContentLeft, viewContentTop, PaperWidth - PagePadLeft, sliceH);
             using (ds.CreateLayer(1f, clip))
             {
                 var saved = ds.Transform; // the zoom base; compose so the page translate happens in logical units
@@ -334,7 +335,7 @@ public partial class RichEditor
                 DrawContentWalk(ds, breaks[i] + SliceEdge, breaks[i] + sliceH - SliceEdge, page: true);
                 ds.Transform = saved;
             }
-            FlushPageEdgeText(ds, new Rect(viewContentLeft, pageTop, PaperContentWidth, PaperHeight),
+            FlushPageEdgeText(ds, new Rect(viewContentLeft, pageTop, PaperWidth - PagePadLeft, PaperHeight),
                 System.Numerics.Matrix3x2.CreateTranslation(
                     (float)(viewContentLeft - DocContentLeft), (float)(viewContentTop - breaks[i])));
             // A selected picture's or table's border lies OUTSIDE it, and one on the content box's edge lost that side

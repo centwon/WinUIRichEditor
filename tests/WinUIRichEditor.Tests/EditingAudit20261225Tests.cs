@@ -555,6 +555,22 @@ public class EditingAudit20261225Tests
         });
     }
 
+    // Control: with no text after it in the cell. Upstream the caret went to the document's first line, and the typing with it.
+    [Fact]
+    public void DeletingAPictureThatEndsACell_LeavesTheCaretInTheCell()
+    {
+        var t = new TableBlock(1, 1);
+        var img = new ImageBlock { Width = 20, Height = 20 };
+        Fill(t.Cells[0][0], P("a"), P("b"), img);
+        Hosted(Doc(P("top"), t, P("")), ed =>
+        {
+            Set(ed, "_selectedBlock", img);
+            Press(ed, VirtualKey.Delete);
+            Assert.DoesNotContain(img, t.Cells[0][0].Blocks);
+            Assert.Same(t.Cells[0][0], Caret(ed).Paragraph!.Parent);
+        });
+    }
+
     // Each repaint recorded a nested table's rectangle once more, until the next relayout.
     [Fact]
     public void Repainting_KeepsOneRectangleForANestedTable()
@@ -833,6 +849,74 @@ public class EditingAudit20261225Tests
             byte[] whole = Strip(0, line + 60, at, 12);
             Assert.Contains(whole, b => b is > 0 and < 255); // the picture is there
             Assert.Equal(whole, Strip(at, 12, at, 12));
+        });
+    }
+
+    // The widths of a web table are those of the page it came from; a browser narrows it to its window. Pasted, it ran past
+    // the edge of the text, where nothing scrolls to it.
+    [Fact]
+    public void APastedWebTable_FitsTheText()
+    {
+        const string web = "<p>before</p><table><tr><td width=900>a</td><td width=300>b</td></tr></table><p>after</p>";
+        static double[] Widths(TableBlock tb) => tb.ColumnWidths.ToArray();
+        var line = P("");
+        Hosted(Doc(line), ed =>
+        {
+            Set(ed, "_caret", new TextPointer(line, 0));
+            ed.InsertHtml(web);
+            var w = Widths(ed.Document!.Blocks.OfType<TableBlock>().Single());
+            Assert.InRange(w.Sum(), 600, 780);
+            Assert.Equal(3, w[0] / w[1], 3);
+        });
+        var t = new TableBlock(1, 1);
+        t.ColumnWidths[0] = 300;
+        Hosted(Doc(t), ed =>
+        {
+            Set(ed, "_caret", new TextPointer(t.Cells[0][0].Para, 0));
+            ed.InsertHtml(web);
+            Assert.InRange(Widths(t.Cells[0][0].Blocks.OfType<TableBlock>().Single()).Sum(), 250, 290);
+        });
+        line = P("");
+        Hosted(Doc(line), ed =>
+        {
+            Set(ed, "_caret", new TextPointer(line, 0));
+            ed.InsertHtml(web.Replace("900", "200")); // Control
+            Assert.Equal([200, 300], Widths(ed.Document!.Blocks.OfType<TableBlock>().Single()));
+            ed.LoadHtml(web); // Control: a file keeps what it says
+            Assert.Equal([900, 300], Widths(ed.Document!.Blocks.OfType<TableBlock>().Single()));
+        });
+    }
+
+    // A table of Word's hangs out of the text a little on both sides (\trleft-108), and a page ended at the margin: its right
+    // border was not on the screen, in the PDF or on paper.
+    [Fact]
+    public void ATableWiderThanTheText_KeepsItsRightEdge()
+    {
+        var t = new TableBlock(1, 1);
+        t.RowHeights.Add(60);
+        Hosted(Doc(P("a"), t, P("b")), ed =>
+        {
+            var (mode, size) = (ed.ViewMode, ed.PageSize);
+            ed.ViewMode = RichEditorViewMode.Page; ed.PageSize = RichEditorPageSize.A4;
+            try
+            {
+                t.ColumnWidths[0] = ed.PaperContentWidth + 20;
+                ed.NotifyDocumentChanged();
+                ed.UpdateLayout();
+                Draw(ed);
+                int Edge(CanvasRenderTarget rt, double paperLeft) // how far down a dark line runs in the right margin
+                {
+                    var px = rt.GetPixelColors();
+                    int w = (int)rt.SizeInPixels.Width, h = Math.Min(400, (int)rt.SizeInPixels.Height);
+                    int from = (int)(paperLeft + ed.PagePadLeft + ed.PaperContentWidth) + 4;
+                    return Enumerable.Range(from, 40).Max(x => Enumerable.Range(0, h).Count(y => px[y * w + x].R < 170));
+                }
+                using (var page = ed.RenderPrintPage(0, 96)) Assert.InRange(Edge(page, 0), 55, 75);
+                using var rt = new CanvasRenderTarget(CanvasDevice.GetSharedDevice(), 1200, 500, 96);
+                using (var ds = rt.CreateDrawingSession()) { ds.Clear(Microsoft.UI.Colors.White); Call(ed, "DrawDocument", ds, new Rect(0, 0, 1200, 500)); }
+                Assert.InRange(Edge(rt, (double)T.GetProperty("PageDeskX", NP)!.GetValue(ed)!), 55, 75);
+            }
+            finally { ed.ViewMode = mode; ed.PageSize = size; }
         });
     }
 }
