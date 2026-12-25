@@ -358,6 +358,7 @@ internal sealed class RtfParser
         _st.Dest = Dest.Normal;
         _st.LinkUrl = null;
         _st.InTable = false;
+        _st.Para = null; // the body's: the note's last paragraph took it when the group closed
         (_fontNames, _fontCodePages, _encCache) = (body._fontNames, body._fontCodePages, body._encCache);
         (_colors, _codepage, _defaultFont) = (body._colors, body._codepage, body._defaultFont);
         (_lists, _listOfLs, _cellBudget) = (body._lists, body._listOfLs, body._cellBudget);
@@ -413,7 +414,8 @@ internal sealed class RtfParser
                 else if (_st.Dest == Dest.LevelText && _stack.Count == _levelTextDepth) FinalizeLevelText();
                 else FlushRun();
                 bool closedRoot = _stack.Count == 1;
-                if (_stack.Count > 0) { _st = _stack.Pop(); CloseGroupFormat(); }
+                // The root's end is not the end of a paragraph's format: the last one may have no mark of its own.
+                if (_stack.Count > 0) { _st = _stack.Pop(); if (!closedRoot) CloseGroupFormat(); }
                 _i++;
                 // The document ends with its root group: RTF ignores whatever follows. .NET's clipboard puts a NUL
                 // there, which was read as text, and a paste gained a paragraph holding one invisible U+0000.

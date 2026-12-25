@@ -721,6 +721,47 @@ two h0 q0 t8 b0 r0 i0 None Center".ReplaceLineEndings("\n"), Formats(Rtf(@"\pard
         Assert.Equal("one two h0 q0 t0 b0 r0 i0 None Left", Formats(doc));
     }
 
+    // A file or a clipboard fragment may end inside its last paragraph: the document's own group closing is not the end of
+    // that paragraph's format.
+    [Fact]
+    public void Rtf_TheLastParagraphWithoutItsMark_KeepsItsFormat()
+    {
+        var last = (Paragraph)RtfDocumentFormatter.Parse(@"{\rtf1\ansi\pard\ql A\par\pard\qc\li720\sb300\outlinelevel0 B}").Blocks[^1];
+        Assert.Equal(("B", TextAlignment.Center, 48.0, 20.0, 1), (Text(last), last.TextAlignment, last.Indent, last.MarginTop, last.HeadingLevel));
+        // Its own group's is: what goes on after it is as it was before.
+        var own = (Paragraph)RtfDocumentFormatter.Parse(@"{\rtf1\ansi\pard{\pard\qc A\par}B}").Blocks[^1];
+        Assert.Equal(("B", false), (Text(own), own.TextAlignment == TextAlignment.Center));
+    }
+
+    // A note is read by itself: its last paragraph took the format of the body's where the note's group closed.
+    [Fact]
+    public void Rtf_ANotesFormat_IsItsOwn()
+    {
+        var doc = Rtf(@"\pard one\par\pard\qc\sb300 two{\footnote\pard\qr\sa120 note} more\par");
+        Assert.Equal("one h0 q0 t0 b0 r0 i0 None Left\ntwo more h0 q0 t20 b0 r0 i0 None Center\nnote h0 q0 t0 b8 r0 i0 None Right", Formats(doc));
+    }
+
+    [Fact]
+    public void FocusDocumentEnd_LetsGoOfWhatIsHeld()
+    {
+        var pic = Picture();
+        Paragraph p = P("one"), end = P("end");
+        Hosted(Doc(p, pic, end), ed =>
+        {
+            At(ed, p, 0); Set(ed, "_selectedBlock", pic);
+            ed.FocusDocumentEnd();
+            ed.SetTextAlignment(TextAlignment.Center);
+            Assert.Equal(TextAlignment.Center, end.TextAlignment);
+            // By key too.
+            foreach (var key in new[] { VirtualKey.End, VirtualKey.Home, VirtualKey.Left, VirtualKey.Right })
+            {
+                At(ed, p, 1); Set(ed, "_selectedBlock", pic);
+                Press(ed, key, shift: true, ctrl: true);
+                Assert.True(Field(ed, "_selectedBlock") == null, key + " held on to it");
+            }
+        });
+    }
+
     // Opened in the editor, a heading looks as the file says: the text its author un-bolded was made bold again.
     [Fact]
     public void AHeadingFromRtf_IsNotMadeOver()

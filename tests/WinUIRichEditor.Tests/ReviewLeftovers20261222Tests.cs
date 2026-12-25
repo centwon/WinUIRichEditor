@@ -252,6 +252,18 @@ public class ReviewLeftovers20261222EditTests
         Assert.True(a.LineSpacing == 0.9 && !ed.CanUndo, $"box showed {shown}; spacing now {a.LineSpacing}, CanUndo={ed.CanUndo}");
     });
 
+    [Fact] public void SpacingBox_WithAPictureHeld_GoesBack() => Hosted(ed =>
+    {
+        var a = P("a"); var img = Pic(50, 50); Load(ed, a, img, P("x"));
+        var tb = new RichEditorToolbar { Target = ed }; Caret(ed, a, 0); Call(tb, "Sync");
+        var box = (Microsoft.UI.Xaml.Controls.TextBox)Get(tb, "_spacingBox")!;
+        string shown = box.Text;
+        Set(ed, "_selectedBlock", img); box.Text = "250%";
+        Call(tb, "ApplySpacingPercent", 250, true); tb.Target = null;
+        Assert.True(double.IsNaN(a.LineSpacing));
+        Assert.Equal(shown, box.Text);
+    });
+
     [Fact] public void SpacingBox_Decimal() => Hosted(ed =>
     {
         var a = P("a"); Load(ed, a); var tb = new RichEditorToolbar { Target = ed }; Call(tb, "Sync");

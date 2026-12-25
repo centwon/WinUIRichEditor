@@ -251,13 +251,15 @@ public partial class RichEditor
     internal static int ShownSpacingPercent(double lineSpacing)
         => (int)Math.Round((double.IsNaN(lineSpacing) || lineSpacing <= 0 ? DefaultLineSpacing : lineSpacing) * 100);
 
-    internal bool SelectionShowsLineSpacing(int percent) => SelectedParagraphs().All(p => ShownSpacingPercent(p.LineSpacing) == percent);
+    // With no paragraph to show it (a picture held selected), no: the box then hears that its value went nowhere.
+    internal bool SelectionShowsLineSpacing(int percent)
+        => SelectedParagraphs().ToList() is { Count: > 0 } all && all.TrueForAll(p => ShownSpacingPercent(p.LineSpacing) == percent);
 
     // The paragraphs the current selection intersects (or the caret paragraph when collapsed). A
     // rectangular table-cell block selection yields every paragraph in the selected cells (the same cells
     // the renderer tints), not the row-major linear span — so paragraph formatting matches the highlight.
     // The paragraph a selection only ends in front of (Shift+Down from a line's start) has nothing of it highlighted and
-    // is not one of them, as in Word (user decision 2026-12-25; upstream takes it).
+    // is not one of them, as in Word (user decision 2026-12-25, upstream too).
     private System.Collections.Generic.IEnumerable<Paragraph> SelectedParagraphs()
     {
         if (HasBlockSelection) { if (HeldObjectHost is { } host) yield return host; yield break; }

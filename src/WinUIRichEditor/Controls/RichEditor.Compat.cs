@@ -31,6 +31,7 @@ public partial class RichEditor
     {
         if (Document == null) return;
         FocusEditor();
+        ClearObjectSelection(); // held on to, it took the next formatting command for the text at the caret
         GoToDocEdge(start: false, shift: false); // scrolls, restarts blink, syncs IME, raises status
     }
 

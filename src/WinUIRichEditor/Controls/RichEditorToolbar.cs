@@ -770,7 +770,8 @@ public partial class RichEditorToolbar : UserControl
             if (e.Key != Windows.System.VirtualKey.Enter) return;
             e.Handled = true;
             committing = true;
-            try { ApplySpacingPercent(CurrentSpacingPercent(), onlyIfChanged: true); ReturnFocusToEditor(); }
+            // Sync: a value that went nowhere (a picture is held selected) is not left in the box.
+            try { ApplySpacingPercent(CurrentSpacingPercent(), onlyIfChanged: true); ReturnFocusToEditor(); Sync(); }
             finally { committing = false; }
         };
         _spacingBox.LostFocus += (_, _) => Commit();
@@ -1151,9 +1152,10 @@ public partial class RichEditorToolbar : UserControl
         void Apply(Color? c)
         {
             if (Target == null) return;
+            // Before the command: one that does nothing, with a picture held selected, has the button put back (Sync).
+            ReflectPickerColor(highlight, c is { } cc ? new SolidColorBrush(cc) : (highlight ? NoColorBrush : BlackInk));
             if (highlight) Target.SetHighlight(c);
             else Target.SetForeground(c); // null = back to the automatic default (theme-aware)
-            ReflectPickerColor(highlight, c is { } cc ? new SolidColorBrush(cc) : (highlight ? NoColorBrush : BlackInk));
             flyout.Hide();
         }
 
