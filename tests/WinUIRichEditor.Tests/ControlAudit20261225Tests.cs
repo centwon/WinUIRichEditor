@@ -76,8 +76,12 @@ public class ControlAudit20261225Tests
         Hosted(Doc(P("one"), last), ed =>
         {
             var content = (UIElement)((ScrollViewer)Field(ed, "_scroll")!).Content;
-            var below = ed.TransformToVisual(null).TransformPoint(new Point(400, 500));
-            Assert.Contains(content, VisualTreeHelper.FindElementsInHostCoordinates(below, ed));
+            // The foot of the editor, or of the window: nothing is found outside it, and on a small screen it is the shorter.
+            var at = ed.TransformToVisual(null).TransformPoint(new Point(0, 0));
+            var below = new Point(at.X + 100, Math.Min(at.Y + ed.ActualHeight, ed.XamlRoot.Size.Height) - 10);
+            var hit = VisualTreeHelper.FindElementsInHostCoordinates(below, ed).ToList();
+            Assert.DoesNotContain((UIElement)Field(ed, "_canvas")!, hit); // Control: this is below the text
+            Assert.Contains(content, hit);
             Assert.True(content.ActualSize.Y >= 590, $"{content.ActualSize}");
             Color? Shown() => ((content as Panel)?.Background as SolidColorBrush)?.Color;
             var red = Color.FromArgb(255, 255, 0, 0);
