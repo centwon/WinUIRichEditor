@@ -592,7 +592,7 @@ public partial class RichEditor
         if (rows < lines.Count) lines.RemoveRange(rows, lines.Count - rows);
 
         // A cell block is where the grid starts, not a bound: rows are added past it as from a caret in a cell (as
-        // upstream and KanuDoc, 2026-12-03 — filling only the block put one value into a one-cell F5 block).
+        // upstream, 2026-12-03 — filling only the block put one value into a one-cell F5 block).
         if (CellBlockSelection() is { } cb)
         {
             FillTableCellsFromTsv(cb.tb, cb.r0, cb.c0, lines);
@@ -634,7 +634,7 @@ public partial class RichEditor
     // Fills the table from the anchor of (startR, startC), a line per row: rows are added at the bottom within the cell
     // bound, values past the right edge are dropped. A merged cell takes one value (its anchor), and a value that lands
     // on a cell covered from above is dropped, so the rest of the line keeps its columns. A filled cell keeps its first
-    // paragraph's format and the format typing there would use; a link is not kept. (As upstream and KanuDoc,
+    // paragraph's format and the format typing there would use; a link is not kept. (As upstream,
     // 2026-12-03: a merge took a value per column it spanned, and every format was lost.)
     private void FillTableCellsFromTsv(TableBlock tb, int startR, int startC, List<string> lines)
     {

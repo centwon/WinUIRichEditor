@@ -361,7 +361,7 @@ and follows [Semantic Versioning](https://semver.org/).
   내용이다. 편집·실행 취소·다시 실행·`Document` 교체·`NotifyDocumentChanged()` 뒤 `TextChanged`보다 먼저 갱신된다.
   테스트: `ControlIsDocumentEmptyTests`.
 
-### 바뀜 — 표 셀 안 TSV 붙여넣기를 상류·KanuDoc 규칙으로 (2026-12-03)
+### 바뀜 — 표 셀 안 TSV 붙여넣기를 상류의 규칙으로 (2026-12-03)
 
 - 셀 블록은 붙일 범위가 아니라 시작점이다: 블록 첫 셀부터 채우고 모자라면 행을 더한다(블록 안만 채워 F5 한 칸 블록엔 값 하나만 들어갔다).
 - 병합 셀은 값 하나를 받는다(가로 병합이 걸친 열 수만큼 값을 먹어 다음 값이 밀렸다). 위에서 덮인 칸에 오는 값은 전처럼 버린다.
