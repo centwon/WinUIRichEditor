@@ -252,17 +252,40 @@ public static class HtmlDocumentFormatter
     // cells are there (ParseTable).
     private static void DropHidden(HtmlNode root)
     {
-        foreach (var n in root.Descendants().Where(n => n.NodeType == HtmlNodeType.Element && n.Name is not ("col" or "colgroup") && IsHidden(n)).ToList())
+        // Walked with a stack of its own: Descendants() makes an enumerator for every node, text included, and with the
+        // search below run on every element this pass was a seventh of all that reading a page allocated.
+        List<HtmlNode>? hidden = null;
+        var open = new Stack<HtmlNode>();
+        open.Push(root);
+        while (open.Count > 0)
+        {
+            var kids = open.Pop().ChildNodes;
+            for (int i = 0; i < kids.Count; i++)
+            {
+                var n = kids[i];
+                if (n.NodeType != HtmlNodeType.Element) continue;
+                if (n.Name is not ("col" or "colgroup") && IsHidden(n)) (hidden ??= new()).Add(n);
+                if (n.HasChildNodes) open.Push(n);
+            }
+        }
+        if (hidden == null) return;
+        foreach (var n in hidden)
         {
             n.RemoveAllChildren();
             n.Name = "template";
         }
     }
 
-    // The last of several display declarations is the one that counts.
+    // The last of several display declarations is the one that counts. ("none" has to be in the style for that one to be
+    // none — the comparison at the end is the same one — and few styles have it: the search is not run on the others.)
     private static bool IsHidden(HtmlNode n)
-        => n.Attributes.Contains("hidden")
-           || (RxDisplay.Matches(Attr(n, "style")) is { Count: > 0 } all && all[^1].Groups[1].Value.Equals("none", StringComparison.OrdinalIgnoreCase));
+    {
+        if (!n.HasAttributes) return false;
+        if (n.Attributes.Contains("hidden")) return true;
+        string style = Attr(n, "style");
+        return style.Contains("none", StringComparison.OrdinalIgnoreCase)
+               && RxDisplay.Matches(style) is { Count: > 0 } all && all[^1].Groups[1].Value.Equals("none", StringComparison.OrdinalIgnoreCase);
+    }
 
     private static FlowDocument BuildDocument(HtmlDocument doc, string html)
     {
@@ -1735,8 +1758,13 @@ public static class HtmlDocumentFormatter
         }
         var fst = RxFontStyle.Match(s);
         if (fst.Success) style = fst.Groups[1].Value switch { "italic" or "oblique" => FontStyle.Italic, "normal" => FontStyle.Normal, _ => style };
-        if (RxUnderline.IsMatch(s)) underline = true;
-        if (RxLineThrough.IsMatch(s)) strike = true;
+        // Neither can match a style that does not name the property, and each is tried at every character of it: on an
+        // ordinary style the two were half a microsecond each, for nothing.
+        if (s.Contains("text-decoration"))
+        {
+            if (RxUnderline.IsMatch(s)) underline = true;
+            if (RxLineThrough.IsMatch(s)) strike = true;
+        }
 
         var m = RxColor.Match(s);
         if (m.Success)

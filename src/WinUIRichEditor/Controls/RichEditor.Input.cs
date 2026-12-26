@@ -1164,10 +1164,14 @@ public partial class RichEditor
     // The model's line break is '\n'. The layout breaks a line at every Unicode line-break character, so one left in
     // a run looks like a line break and is not one: Word's manual line break comes in plain text as U+000B (its page
     // break as U+000C), web text carries U+2028/U+2029, and the HTML writer put those out as a space (upstream audit,
-    // 2026-12-18). The scan keeps single-character typing allocation-free.
+    // 2026-12-18). The scan keeps single-character typing allocation-free. (Every run of a document read from a file
+    // goes through it too, RunNormalizer: the set is made once, since looking for six characters given as a string
+    // set the search up again for every run.)
+    private static readonly System.Buffers.SearchValues<char> OtherLineBreaks = System.Buffers.SearchValues.Create("\r\v\f\u0085\u2028\u2029");
+
     internal static string NormalizeLineBreaks(string text)
     {
-        if (text.AsSpan().IndexOfAny("\r\v\f\u0085\u2028\u2029") < 0) return text;
+        if (text.AsSpan().IndexOfAny(OtherLineBreaks) < 0) return text;
         return text.Replace("\r\n", "\n").Replace('\r', '\n').Replace('\v', '\n').Replace('\f', '\n')
                    .Replace('\u0085', '\n').Replace('\u2028', '\n').Replace('\u2029', '\n');
     }
