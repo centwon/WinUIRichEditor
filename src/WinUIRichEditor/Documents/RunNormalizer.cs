@@ -39,7 +39,8 @@ internal static class RunNormalizer
                         if (r.FontFamily is { } f) r.FontFamily = Intern(f);
                         // The model's line break is '\n': a file or a pasted fragment may carry another, which looks
                         // like a line break in the layout and is not one (RichEditor.NormalizeLineBreaks).
-                        if (r.Text is { } t) r.Text = Controls.RichEditor.NormalizeLineBreaks(t);
+                        // (The same string comes back when there was none, which is nearly always: nothing to set.)
+                        if (r.Text is { } t && Controls.RichEditor.NormalizeLineBreaks(t) is var n && !ReferenceEquals(n, t)) r.Text = n;
                     }
                     // An INLINE table's cells hold real loaded content but hang off the paragraph's
                     // inlines rather than the block list, so this walk used to skip them entirely — a

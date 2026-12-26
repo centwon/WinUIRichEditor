@@ -168,10 +168,12 @@ internal sealed class RtfParser
         public int Taken;         // … and how many paragraphs had ended by then
     }
 
-    // What \pard resets, as it was at one place in the file.
-    private sealed record ParaFormat(TextAlignment Align, double Indent, Color? Fill, double Spacing, double Height,
+    // What \pard resets, as it was at one place in the file …
+    private readonly record struct ParaValues(TextAlignment Align, double Indent, Color? Fill, double Spacing, double Height,
         double Top, double Bottom, double Right, bool Quote, int Heading, ListKind List, ListMarkerStyle Marker, int Level,
         int SlTwips, bool SlMult, int Ilvl, int Ls, int Style, bool Tight);
+    // … and the one object every group that opened there holds.
+    private sealed class ParaFormat(ParaValues values) { public readonly ParaValues Values = values; }
 
     private ParaFormat? _lastFormat;
     private int _taken; // paragraphs ended so far
@@ -183,11 +185,13 @@ internal sealed class RtfParser
         _st.Para = null;
         if (_st.Dest == Dest.Normal)
         {
-            var now = new ParaFormat(_para.TextAlignment, _para.Indent, _para.Background, _para.LineSpacing, _para.LineHeight,
+            var now = new ParaValues(_para.TextAlignment, _para.Indent, _para.Background, _para.LineSpacing, _para.LineHeight,
                 _para.MarginTop, _para.MarginBottom, _para.MarginRight, _para.IsQuote, _para.HeadingLevel,
                 _para.ListType, _para.ListMarker, _para.ListLevel, _slTwips, _slMult, _ilvl, _ls, _style, _tight);
-            // One object for all the groups of a paragraph: a file may be nothing but opening braces.
-            _st.Para = now == _lastFormat ? _lastFormat : _lastFormat = now;
+            // One object for all the groups of a paragraph: a file may be nothing but opening braces. (And none made only
+            // to be looked at: Word puts every run in a group, and each made one to find it was the last one again.)
+            if (_lastFormat is not { } last || !last.Values.Equals(now)) _lastFormat = new ParaFormat(now);
+            _st.Para = _lastFormat;
             _st.Taken = _taken;
         }
         _stack.Push(_st);
@@ -198,7 +202,8 @@ internal sealed class RtfParser
     // but not the line spacing: that is Hangul's (see the writer's PlanSpacing). (_st is the state the group opened with.)
     private void CloseGroupFormat()
     {
-        if (_st.Para is not { } f) return;
+        if (_st.Para is not { } format) return;
+        ref readonly ParaValues f = ref format.Values; // not a copy: it is nineteen values, and most groups end without needing one
         if (_st.Taken == _taken)
         {
             if (_slTwips == 0) return; // none was given, or {\*\arsl} took it away
@@ -2125,16 +2130,29 @@ internal sealed class RtfParser
     // before it was a picture. Bounded like every other picture source (upstream #117).
     private void ReadPictHex()
     {
-        for (; _i < _s.Length; _i++)
+        // Through a buffer and in locals: asked of the stream for every byte, its length and its write were a third of
+        // the time a photo took. One byte past the bound is kept, as before: that is how FinalizePict tells it was passed.
+        long room = DocumentPackage.MaxPictureBytes + 1 - _pict.Length;
+        Span<byte> buffer = stackalloc byte[1024];
+        ReadOnlySpan<char> s = _s;
+        int held = 0, i = _i, nibble = _pictNibble;
+        for (; i < s.Length; i++)
         {
-            char c = _s[_i];
-            if (c is '{' or '}' or '\\') return;
+            char c = s[i];
+            if (c is '{' or '}' or '\\') break;
             int digit = char.IsAsciiHexDigit(c) ? (c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10) : -1;
             if (digit < 0) continue;
-            if (_pictNibble < 0) { _pictNibble = digit; continue; }
-            if (_pict.Length <= DocumentPackage.MaxPictureBytes) _pict.WriteByte((byte)((_pictNibble << 4) | digit));
-            _pictNibble = -1;
+            if (nibble < 0) { nibble = digit; continue; }
+            if (room > 0)
+            {
+                room--;
+                buffer[held++] = (byte)((nibble << 4) | digit);
+                if (held == buffer.Length) { _pict.Write(buffer); held = 0; }
+            }
+            nibble = -1;
         }
+        (_i, _pictNibble) = (i, nibble);
+        if (held > 0) _pict.Write(buffer.Slice(0, held));
     }
 
     // \binN: a picture's bytes are its data; any others are passed over.
