@@ -1697,6 +1697,10 @@ public partial class RichEditor
         RelayoutToViewport();
         EndCarriedMeasures();
         UpdateDesiredX();
+        // What the step changed may be off screen: the view goes there, as it does for typing (and as upstream's does).
+        // It stayed where it was, so an undo of something scrolled away from looked like nothing had happened. A step
+        // whose place is on screen moves nothing, and none goes to the top (OnDocumentChanged).
+        ScrollCaretIntoView();
         RestartBlink();
         SyncIme();
         InvalidateCanvas();
