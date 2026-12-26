@@ -391,10 +391,26 @@ public partial class RichEditor
         // scroll, so ask the ancestors (a host page's ScrollViewer) to bring the caret in, as upstream's BringIntoView does.
         // Without this the editor grew past the host's viewport and the caret went off-screen (2026-11-08).
         if (_scroll.ScrollableHeight <= 0 && double.IsFinite(top) && double.IsFinite(bottom))
-            _canvas.StartBringIntoView(new BringIntoViewOptions
-            {
-                TargetRect = new Rect(v.X, top - margin, 2, bottom - top + 2 * margin),
-                AnimationDesired = false,
-            });
+            AskTheHostToShow(new Rect(v.X, top - margin, 2, bottom - top + 2 * margin));
+    }
+
+    // One request for however many came before the UI thread was next free, for the place the last of them named.
+    // The framework queues each StartBringIntoView and works them off later, and that work grows faster than their number:
+    // 200 made in one go held every frame of the window back for a third of a second, 2,000 for twenty seconds (measured
+    // 2026-12-26). A host typing in a loop into an editor that shows all of its text froze its window that way, and so did
+    // one undoing in a loop, once an undo asked too.
+    private Rect _hostShowTarget;
+    private bool _hostShowQueued;
+
+    private void AskTheHostToShow(Rect target)
+    {
+        _hostShowTarget = target;
+        if (_hostShowQueued) return;
+        // Low: after the edits already waiting, and not while the framework is still at work on the last request.
+        _hostShowQueued = DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            _hostShowQueued = false;
+            _canvas.StartBringIntoView(new BringIntoViewOptions { TargetRect = _hostShowTarget, AnimationDesired = false });
+        });
     }
 }

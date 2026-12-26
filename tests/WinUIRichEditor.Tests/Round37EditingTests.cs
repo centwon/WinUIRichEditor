@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Foundation;
@@ -380,25 +381,77 @@ public class Round37EditingTests
             Assert.Equal("ab\ncd|e\nf", Shape(ed.Document));
         });
 
-    // Undo and redo leave the view where it was, even when what they changed is far away.
+    // An undo of something scrolled away from left the view where it was, and so did a redo: nothing seemed to happen.
+    // The view goes to the place, as it does for typing (and as upstream's does).
+    // Where the view is gets looked at again before each step (ViewAt). This test passed with no scroll in the undo at
+    // all: a scroll that an earlier test of this editor had left on its way landed after the one asked for here, and the
+    // view was back at the top before the step. Run alone it was red (2026-12-26).
     [Fact]
-    public void AnUndoFarAway_BringsItsPlaceIntoView()
+    public void AnUndoOrRedoFarAway_BringsItsPlaceIntoView()
     {
         var doc = Doc(Enumerable.Range(0, 300).Select(i => (Block)P("line " + i)).ToArray());
         Hosted(doc, ed =>
         {
             At(ed, (Paragraph)doc.Blocks[2], 1);
             ed.InsertText("X");
-            var scroll = (ScrollViewer)T.GetField("_scroll", NP)!.GetValue(ed)!;
-            ed.UpdateLayout();
-            scroll.ChangeView(null, 4000, null, true);
-            ed.UpdateLayout();
         });
-        System.Threading.Thread.Sleep(200);
-        UiThread.Run(() => Shared.Value.Undo());
-        System.Threading.Thread.Sleep(300);
-        double y = UiThread.Run(() => ((ScrollViewer)T.GetField("_scroll", NP)!.GetValue(Shared.Value)!).VerticalOffset);
-        Assert.True(y < 200, $"still at {y}");
+        var editor = Shared.Value;
+        var scroll = UiThread.Run(() => (ScrollViewer)T.GetField("_scroll", NP)!.GetValue(editor)!);
+        UiThread.RunAsync(async () =>
+        {
+            foreach (string step in new[] { "undo", "redo" })
+            {
+                await ViewAt(editor, scroll, 4000);
+                if (step == "undo") editor.Undo(); else editor.Redo();
+                for (int i = 0; i < 60 && scroll.VerticalOffset >= 200; i++) await Task.Delay(50); // the caret's own scroll is animated
+                Assert.True(scroll.VerticalOffset < 200, $"{step}: still at {scroll.VerticalOffset}");
+                Assert.Equal(2, editor.Document!.Blocks.IndexOf(Caret(editor).Paragraph!));
+            }
+        });
+    }
+
+    // Control: a step whose place is on screen moves nothing, to the top or anywhere else.
+    [Fact]
+    public void AnUndoOrRedoOnScreen_LeavesTheViewWhereItIs()
+    {
+        var doc = Doc(Enumerable.Range(0, 300).Select(i => (Block)P("line " + i)).ToArray());
+        Hosted(doc, ed =>
+        {
+            At(ed, (Paragraph)doc.Blocks[200], 1); // some 300 below the top of a view at 4000, which shows 600
+            ed.InsertText("X");
+        });
+        var editor = Shared.Value;
+        var scroll = UiThread.Run(() => (ScrollViewer)T.GetField("_scroll", NP)!.GetValue(editor)!);
+        UiThread.RunAsync(async () =>
+        {
+            foreach (string step in new[] { "undo", "redo" })
+            {
+                await ViewAt(editor, scroll, 4000);
+                if (step == "undo") editor.Undo(); else editor.Redo();
+                await Settle(editor);
+                await Task.Delay(600);
+                Assert.True(Math.Abs(scroll.VerticalOffset - 4000) <= 1, $"{step}: moved to {scroll.VerticalOffset}");
+                Assert.Equal(200, editor.Document!.Blocks.IndexOf(Caret(editor).Paragraph!));
+            }
+        });
+    }
+
+    private static async Task Settle(RichEditor ed)
+    {
+        for (int i = 0; i < 5; i++) { ed.UpdateLayout(); await Task.Delay(30); }
+    }
+
+    // The view at y, and still there once whatever was on its way has landed.
+    private static async Task ViewAt(RichEditor ed, ScrollViewer scroll, double y)
+    {
+        for (int i = 0; i < 8; i++)
+        {
+            await Settle(ed);
+            if (Math.Abs(scroll.VerticalOffset - y) > 1) { scroll.ChangeView(null, y, null, true); continue; }
+            await Task.Delay(150);
+            if (Math.Abs(scroll.VerticalOffset - y) <= 1) return;
+        }
+        Assert.Fail($"setup: the view would not stay at {y}: it is at {scroll.VerticalOffset}");
     }
 
     // ---- pictures, links ------------------------------------------------------------------------------------

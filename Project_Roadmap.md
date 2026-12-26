@@ -20,7 +20,7 @@ WinUI 3 + Win2D 리치텍스트 에디터. `AvaloniaRichEditor`의 WinUI 포트�
 | 미릴리스 (main) | PR #100~#109 — 상류 #115~#119 대조(호스트 API·`Run.Tag`·보안), HTML 왕복 2건, 포인터 제스처 통합, 상류 12-18 감사 백포트 3차까지, 클립보드 RTF 끝 NUL, 창 비활성 시 끌기 종료. CHANGELOG `[1.5.0]` |
 | 다음 버전 | **1.5.0**(마이너) — 버전·릴리스 노트·CHANGELOG·`PublicAPI` 이관(11줄) 끝, 태그 전 |
 | 빌드 | 라이브러리 0 warn / 0 err (테스트 프로젝트에 xUnit1031 1건 — 블로킹 대기, 기존) |
-| 테스트 | **2,171**(`claude/speed-candidates`, 2026-12-26): 2,170 통과, 1건 빨강 — `AnUndoFarAway_BringsItsPlaceIntoView`(이번 변경 전에도 같다. 단언과 정한 동작이 어긋난다: 아래 첫 절). 한 프로세스로 약 5분, 클래스를 다섯으로 나눠 함께 돌리면 약 80초. 간헐적으로 빨강이던 `HugeButFiniteSizesInAFile…`의 원인을 찾았다 — 누가 테스트 창을 **최소화**하면 창이 그리지 않는다. 이제 기다리는 쪽이 창을 포커스 없이 되살린다(`UiThread.WaitForDraw`). 첫 그리기 **전에** 최소화되면 캔버스에 장치가 없어 그림 디코드도 실패한다(`ControlImageDecodeTests`, 같은 방법으로 막음). OS 클립보드 테스트는 여전히 경합으로 간헐적 빨강. 실기 확인과 동시에 돌리지 말 것 |
+| 테스트 | **2,174**(`claude/undo-follows-caret`, 2026-12-26): 모두 통과(전에 빨강이던 `AnUndoFarAway_BringsItsPlaceIntoView`는 아래 첫 절에서 고쳤다). 한 프로세스로 4~6분(같은 기계에서 다른 작업이 돌면 길어진다), 클래스를 다섯으로 나눠 함께 돌리면 약 80초. 간헐적으로 빨강이던 `HugeButFiniteSizesInAFile…`의 원인을 찾았다 — 누가 테스트 창을 **최소화**하면 창이 그리지 않는다. 이제 기다리는 쪽이 창을 포커스 없이 되살린다(`UiThread.WaitForDraw`). 첫 그리기 **전에** 최소화되면 캔버스에 장치가 없어 그림 디코드도 실패한다(`ControlImageDecodeTests`, 같은 방법으로 막음). OS 클립보드 테스트는 여전히 경합으로 간헐적 빨강. 실기 확인과 동시에 돌리지 말 것 |
 | AOT | 마지막 동등성 스윕 2026-12-25(1.5.0 준비 때): `control`·`toolbar` 되읽은 문서·여백 기록 JIT/AOT 바이트 동일, fault 0. ⚠ **그 뒤 전수조사(아래 첫 절)가 들어왔으므로 게시 전에 다시 돌려야 한다.** 네이티브 게시 빌드는 그 변경까지 넣고 통과했다(새 경고 0, exe 15.9MB) |
 | 공개 표면 | Shipped **686**줄, Unshipped 0줄 |
 
@@ -34,8 +34,37 @@ WinUI 3 + Win2D 리치텍스트 에디터. `AvaloniaRichEditor`의 WinUI 포트�
    2026-12-22 두 레포에서 함께 고침.
 3. **실기에만 있는 검증 항목**: AltGr 자판(`KeyRoutedEventArgs`를 만들 수 없어 자동 검증 밖), IME 조합, 포커스·캐럿 깜빡임.
 4. 양쪽이 남긴 것: 그래핌 클러스터 안에서 멈추는 ←/→·Backspace. 아래 "보류 / 백로그"의 마이너 후보 2건(찾기 막대 컨트롤, 인쇄 분리).
+5. **문서를 연 직후의 스크롤이 가끔 모자란 자리에서 멈춘다**(2026-12-26 발견, 아래 첫 절의 "남은 것") — 1.5.0에 든 "문서를 열면 맨 위부터"(#114)와 겹칠 때다. 게시 전에 정할 것.
 
 ## main의 미릴리스 변경 (1.4.1 이후, 최신이 위)
+
+### 실행 취소·다시 실행이 되돌린 자리를 화면에 들인다 (2026-12-26, 브랜치 `claude/undo-follows-caret`)
+- `ApplyHistoryState`가 `ScrollCaretIntoView()`를 부른다(타자의 `AfterEdit`와 같게). 전에는 되돌린 자리가 화면 밖이어도 화면이 그대로였다: 2번 문단을 고치고 4000으로 스크롤한 뒤 Ctrl+Z를 누르면 캐럿만 돌아가고
+  화면은 4000에 남았다(1.4.1도 같은 코드). 상류는 2026-11-02(#82)부터 따라간다(`_bringCaretIntoView = true`). 되돌린 자리가 화면 안이면 움직이지 않고, 맨 위로 가지도 않는다(#114의
+  `ADocumentJustOpened_IsShownFromItsTop_AndUndoIsNot`는 그대로 통과). 공개 API 변경 없음.
+- ⚠ **빈 통과였다**: #118이 넣은 `Round37EditingTests.AnUndoFarAway_BringsItsPlaceIntoView`는 이 동작을 기대했는데 코드는 없었고, 클래스 단위 실행과 CI에서는 초록이었다. 테스트가 `ChangeView(4000)`으로 옮긴 지
+  약 20 ms 뒤, 같은 에디터를 쓴 앞 테스트의 스크롤 요청이 늦게 도착해 화면을 0으로 되돌렸고, 실행 취소 전에 이미 `y < 200`이었다. 단독으로 돌리면 빨강("still at 4000")이었다.
+  **스크롤을 옮기고 단언하는 테스트는 행동 직전에 자리를 다시 읽어 전제를 단언할 것**(`ViewAt`).
+- ⚠ 아래 절에 처음 적었던 "상류 테스트도 자리를 지키는 쪽"은 **틀렸다**. 상류 테스트(`Undo_DoesNotGoToTheTop`)는 맨 위로 가지 않는다는 것만 말한다. CHANGELOG의 "보던 자리를 지킨다"(#114)도 같은 뜻이었고, 문장을 고쳤다.
+- 테스트: `AnUndoOrRedoFarAway_BringsItsPlaceIntoView`(실행 취소와 다시 실행, 전제 단언), 대조군 `AnUndoOrRedoOnScreen_LeavesTheViewWhereItIs`. 반증: 호출을 빼면 단독·클래스 모두 빨강, 맨 위로 보내면 대조군과
+  #114의 테스트가 빨강, 다시 실행에서만 빼도 빨강.
+- ⚠ **이 변경이 드러낸 기존 결함 — 호스트에게 보내는 "캐럿을 보여 달라" 요청이 쌓이면 창이 멈춘다(고쳤다)**: 에디터가 글을 다 보여 주는 높이일 때(`ScrollableHeight <= 0`, `StackPanel` 안이나 짧은 문서)
+  `ScrollPointerIntoView`는 편집마다 `_canvas.StartBringIntoView`를 불렀다(2026-11-08, 1.4.1에도 있는 코드). WinUI는 이 요청을 줄 세워 두었다가 나중에 처리하는데, 그 시간이 개수보다 빠르게 는다: 한 번에
+  200개는 0.3초, **2,000개는 17~27초** 동안 창이 한 프레임도 그리지 않았다(타자 2,000번도, 실행 취소 2,000번도 같다. 그동안 CPU 한 코어 100%, 화면 스레드의 보통 우선순위 일은 돌고 낮은 우선순위 일과 프레임은 0).
+  실행 취소가 이 요청을 내기 시작하자 테스트가 먼저 걸렸다: `ControlCommandFuzzTests`가 내는 요청이 1,096 → 3,869개, `CommandMatrixTests`가 8,005 → 12,804개로 늘어, 그 뒤 약 3분 동안 창이 멈췄고 그때 에디터를
+  새로 띄우는 클래스가 "The hosted content never loaded"로 실패했다(전체 실행 다섯 번 모두, 7~51건. 변경 없는 `main`은 0건). 위의 새 테스트가 전체 실행에서 한 번 "undo: still at 4000"으로 빨강이었던 것도 같은 멈춤이다.
+  - 수정(`AskTheHostToShow`): 요청을 바로 보내지 않고 낮은 우선순위로 한 번 예약하고, 그 사이에 온 것은 **마지막 자리**만 남긴다. 한꺼번에 온 편집이 몇 개든 요청은 하나다. 2,000·20,000개를 넣어도 프레임이 그대로였고,
+    재현되던 클래스 다섯 묶음은 156초·7건 실패에서 10초·0건이 됐다. 실행 취소 한 번의 비용은 그대로다(1,000번에 1.1초, 호출이 있든 없든).
+  - 테스트 시간: 명령마다 실행 취소·다시 실행을 따로 올리는 `CommandMatrixTests.Editing_EveryChangeIsOneUndoStep…`가 33~36초 → 52~63초(번갈아 3회씩). `ScrollPointerIntoView` 자체는 5,137번에 0.2초이고, 늘어난 것은
+    실행 취소 단계마다 호스트로 가는 요청 하나를 프레임워크가 처리하는 몫이다(타자 한 글자와 같다).
+  - 상류에는 옮길 것이 없다: Avalonia의 `BringIntoView`는 그 자리에서 처리되는 이벤트라 쌓이지 않는다.
+  - 테스트(`ControlFitHeightTests`): `ManyEditsInOneGo_AskTheHostOnce`(타자 300번, 실행 취소·다시 실행 300번에 호스트가 받은 요청 수), `SeveralEditsInOneGo_TheHostShowsThePlaceOfTheLast`. 반증: 예전처럼 매번 보내면
+    "Actual: 300", 예약만 하고 안 보내면 세 테스트 빨강, 처음 자리를 남기면 둘째 테스트 빨강.
+  - **여러 클래스에서 "hosted content never loaded"가 나오면 그 클래스가 아니라 앞 테스트를 볼 것.** 화면 스레드가 응답해도 프레임이 안 도는 상태가 있다. 그때 잰 것: 1초 동안 `CompositionTarget.Rendering` 횟수,
+    낮은 우선순위로 올린 일이 도는지, 프로세스 CPU. `-xml`로 남긴 테스트별 시각으로 멈춤 직전의 클래스를 찾았다.
+- ⚠ **남은 것 — 간헐적 결함(고치지 않았다)**: 아래로 스크롤해 둔 문서 위에 새 문서를 열고 같은 차례에 `FocusDocumentEnd()`를 부르면, 25번 중 3번 화면이 목표보다 정확히 앞 문서의 스크롤만큼 모자란 자리에서
+  멈춘다(5822.9 대신 3822.9, 캐럿은 화면 밖). 문서를 열 때 맨 위로 보내는 요청(`ChangeView(0, 0, disableAnimation)`, #114)과 캐럿으로 가는 움직임 있는 요청이 겹칠 때다. 스크롤하지 않은 문서에서 열면 매번 맞았다.
+  1.4.1에서는 재지 않았다(코드로는 맨 위로 보내는 요청이 없다).
 
 ### HTML·RTF 읽기 속도를 1.4.1 수준으로 (2026-12-26, 브랜치 `claude/speed-candidates`)
 - `v1.4.1` 태그와 지금 코드에 같은 프로브를 넣어 견주다 찾았다: 큰 문서 경로는 60~600배 빨라졌는데 보통 HTML·RTF 읽기는 느려져 있었다. 원인 다섯은 모두 전수조사(#118)가 더한 코드이고,
@@ -52,8 +81,7 @@ WinUI 3 + Win2D 리치텍스트 에디터. `AvaloniaRichEditor`의 WinUI 포트�
   데모를 모는 `fault-sweep`은 돌리지 않았다 — 게시 전 확인에 그대로 남아 있다.
 - **남긴 것**: 표 칸마다 +0.7 µs(이 판이 더한 동작), `RxColor`·`RxBackground`(1.4.1에서도 300~400 ns), RTF 그룹 하나를 여닫는 값(1.4.1 24 ns, 고치기 전 70 ns, 지금 62 ns — 열아홉 값을 견주는 값), 제어어마다 +10 ns(`Apply`의 case가 124 → 186개).
 - **상류**에도 같은 다섯 곳이 있다(옮기지 않았다).
-- ⚠ **이번 변경과 무관하게 빨강인 테스트 하나**: `Round37EditingTests.AnUndoFarAway_BringsItsPlaceIntoView`(변경을 뺀 빌드에서도 같다). 단언은 실행 취소 뒤 화면이 위로 옮겨지길 기대하는데, 실행 취소 경로(`ApplyHistoryState`)에는
-  화면을 옮기는 코드가 없고 CHANGELOG는 "실행 취소와 다시 실행은 보던 자리를 지킨다"고 적는다(상류 테스트도 그렇다). 클래스만 돌리면 통과할 때가 있다. 어느 쪽이 맞는지 정해야 한다 — 손대지 않았다.
+- ~~이번 변경과 무관하게 빨강인 테스트 하나(`Round37EditingTests.AnUndoFarAway_BringsItsPlaceIntoView`)~~ → 같은 날 조사해 고쳤다(위 절). 여기 적었던 "상류 테스트도 그렇다"는 틀렸다.
 
 ### 속도·메모리 후보 넷 (2026-12-25, 브랜치 `claude/speed-candidates`)
 - 전수조사에서 남긴 후보 가운데 속도와 메모리 넷이다. 잰 값은 CHANGELOG `[1.5.0]`. 공개 API 변경 없음. 테스트 `ControlCaretBlinkTests`·`ControlPictureCostTests`, 고친 곳을 하나씩 되돌려 빨강을 확인했다.

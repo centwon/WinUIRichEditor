@@ -85,6 +85,88 @@ public class ControlFitHeightTests
         UiThread.Run(() => outer.Visibility = Visibility.Collapsed);
     }
 
+    // The framework queues each request to the host and works them off later, at a cost that grows faster than their
+    // number: 2,000 made in one go held every frame of the window back for twenty seconds (measured 2026-12-26). A host
+    // typing in a loop did that, and one undoing in a loop once an undo asked as well: a test class that undoes thousands
+    // of steps froze the window for the classes after it. However many edits come in one go, the host is asked once.
+    [Fact]
+    public void ManyEditsInOneGo_AskTheHostOnce()
+    {
+        RichEditor ed = null!;
+        StackPanel panel = null!;
+        int asked = 0;
+        UiThread.Run(() =>
+        {
+            ed = new RichEditor();
+            ed.LoadHtml(Paras(3));
+            panel = new StackPanel { Width = 600, VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Left };
+            panel.Children.Add(ed);
+            panel.BringIntoViewRequested += (_, _) => asked++;
+        });
+        UiThread.Host(panel);
+        Settle(panel);
+        Assert.Equal(0, UiThread.Run(() => InnerScroller(ed).ScrollableHeight), 1); // precondition: the editor shows all of its text
+
+        // The requests that reached the host by the time the window is drawing again: while the framework works a
+        // queue of them off it draws nothing, and none has reached the host yet.
+        int Asked()
+        {
+            int n = 0;
+            UiThread.RunAsync(async () =>
+            {
+                int frames = 0;
+                EventHandler<object> onFrame = (_, _) => frames++;
+                Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += onFrame;
+                try { for (int i = 0; i < 900 && frames < 10; i++) await System.Threading.Tasks.Task.Delay(50); }
+                finally { Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= onFrame; }
+                await System.Threading.Tasks.Task.Delay(300);
+                n = asked;
+                asked = 0;
+            });
+            return n;
+        }
+
+        UiThread.Run(ed.FocusDocumentEnd);
+        Assert.InRange(Asked(), 1, 2); // precondition: an edit does ask the host
+
+        UiThread.Run(() => { for (int i = 0; i < 300; i++) ed.InsertText("y"); });
+        Assert.InRange(Asked(), 1, 2);
+
+        UiThread.Run(() => { for (int i = 0; i < 150; i++) { ed.Undo(); ed.Redo(); } });
+        Assert.InRange(Asked(), 1, 2);
+        UiThread.Run(() => panel.Visibility = Visibility.Collapsed);
+    }
+
+    // And for the place the last of them named: the first would leave the host showing where the caret no longer is.
+    [Fact]
+    public void SeveralEditsInOneGo_TheHostShowsThePlaceOfTheLast()
+    {
+        RichEditor ed = null!;
+        ScrollViewer outer = null!;
+        UiThread.Run(() =>
+        {
+            ed = new RichEditor();
+            ed.LoadHtml(Paras(40));
+            var panel = new StackPanel();
+            panel.Children.Add(ed);
+            outer = new ScrollViewer
+            {
+                Content = panel, Width = 600, Height = 300,
+                VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Left,
+            };
+        });
+        UiThread.Host(outer);
+        Settle(outer);
+        Assert.Equal(0, UiThread.Run(() => outer.VerticalOffset), 1);
+
+        UiThread.Run(() => { ed.InsertText("a"); ed.FocusDocumentEnd(); }); // at the top, then at the end
+        for (int i = 0; i < 40 && UiThread.Run(() => outer.VerticalOffset) < 100; i++) Settle(outer);
+        double offset = UiThread.Run(() => outer.VerticalOffset);
+        double height = UiThread.Run(() => ed.ActualHeight);
+        Assert.True(offset > height - 300 - 100, $"host offset {offset}, editor {height}");
+        UiThread.Run(() => outer.Visibility = Visibility.Collapsed);
+    }
+
     [Fact]
     public void WithMaxHeight_TheEditorGrowsToTheCap_ThenScrollsItself()
     {
