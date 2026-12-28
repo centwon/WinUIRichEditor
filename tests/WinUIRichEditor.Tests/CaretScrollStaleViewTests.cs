@@ -49,6 +49,11 @@ public class CaretScrollStaleViewTests
         return doc;
     }
 
+    // With Windows' animations off, as they are on the server that CI runs on, every scroll is a jump: there is no view on its
+    // way to act on. Only that skips a test: on a machine that animates, a view never seen on its way is still a failure.
+    private static bool Animated => new Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
+    private const string NotAnimated = "Windows has its animations off here: a scroll jumps, and there is no view on its way to test";
+
     private static async Task Settle(RichEditor ed, int rounds = 5)
     {
         for (int i = 0; i < rounds; i++) { ed.UpdateLayout(); await Task.Delay(30); }
@@ -303,6 +308,7 @@ public class CaretScrollStaleViewTests
     [InlineData(true)] // a caret move on the first line asks for the top, where the view is: nothing to wait for, or to allow for
     public void AViewTakenElsewhereOnTheWay_IsReadAsItIs(bool afterAMoveOnTheFirstLine)
     {
+        Assert.SkipUnless(Animated, NotAnimated);
         var ed = Shared.Value;
         UiThread.RunAsync(async () =>
         {
@@ -361,6 +367,7 @@ public class CaretScrollStaleViewTests
     [Fact]
     public void AViewStoppedShortOfWhereItWasGoing_IsReadAsItIs_BeforeLong()
     {
+        Assert.SkipUnless(Animated, NotAnimated);
         var ed = Shared.Value;
         UiThread.RunAsync(async () =>
         {
@@ -783,6 +790,7 @@ public class CaretScrollStaleViewTests
     [InlineData(120)]
     public void ADocumentOpenedWhileSomethingElseMovesTheView_IsShownFromItsTop(int afterMs)
     {
+        Assert.SkipUnless(Animated, NotAnimated);
         var ed = Shared.Value;
         UiThread.RunAsync(async () =>
         {
@@ -808,6 +816,7 @@ public class CaretScrollStaleViewTests
     [InlineData(500, 80)]
     public void ACaretMoveWhileSomethingElseMovesTheView_IsOnScreen(double to, int afterMs)
     {
+        Assert.SkipUnless(Animated, NotAnimated);
         var ed = Shared.Value;
         UiThread.RunAsync(async () =>
         {
@@ -824,6 +833,7 @@ public class CaretScrollStaleViewTests
     [Fact]
     public void ACaretMoveWhereTheViewWasBeingMovedBeforeItWasMovedOn_IsOnScreen()
     {
+        Assert.SkipUnless(Animated, NotAnimated);
         var ed = Shared.Value;
         UiThread.RunAsync(async () =>
         {
@@ -888,6 +898,7 @@ public class CaretScrollStaleViewTests
     [InlineData(40)]
     public void ACaretMoveWhileSomethingElseMovesTheViewSideways_IsOnScreen(int afterMs)
     {
+        Assert.SkipUnless(Animated, NotAnimated);
         var ed = Shared.Value;
         UiThread.RunAsync(async () =>
         {
@@ -914,6 +925,7 @@ public class CaretScrollStaleViewTests
     [Fact]
     public void ACaretMoveToWhereTheViewIsBeingMoved_LetsItGoOn()
     {
+        Assert.SkipUnless(Animated, NotAnimated);
         var ed = Shared.Value;
         UiThread.RunAsync(async () =>
         {
