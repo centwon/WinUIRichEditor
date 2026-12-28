@@ -16,7 +16,7 @@ It is drawn with Win2D and runs under Native AOT.
 
 <!-- Plain Markdown image with an ABSOLUTE URL: this file is the package README (PackageReadmeFile), and nuget.org
      neither renders raw HTML nor resolves repo-relative paths. -->
-![The demo's control + toolbar page: headings, a table with bulleted, centred and shaded cell paragraphs, a hyperlink, a blockquote and lists](https://raw.githubusercontent.com/centwon/WinUIRichEditor/main/docs/screenshot.png)
+![RichEditorView in page view: the toolbar, formatted text with a small picture and Korean, a table with a merged header, a list, a picture and a nested table in its cells, a table inside a line of text, and the status bar](https://raw.githubusercontent.com/centwon/WinUIRichEditor/main/docs/screenshot.png)
 
 > The public API follows [SemVer](https://semver.org) and is tracked in `PublicAPI.Shipped.txt`, so it cannot change
 > unnoticed. Behaviour changes are marked ⚠ in the
@@ -197,9 +197,15 @@ not the rest of the view.
 ### Hosting
 
 - Commands a host can call for its own toolbar or menu: formatting toggles, `CopyAsync`/`CutAsync`/`PasteAsync`,
-  table row and column commands, link editing, picture insertion
+  `SelectAll`/`DeleteSelection`, table row and column commands, link editing, picture insertion
+- `HyperlinkClicked` comes before a link is opened; set `Handled` to open it yourself. While it has a subscriber,
+  links with your own scheme (`entry:42`) can be clicked too; otherwise only `http` and `https` links open
+- `SetRunTag` puts your own marker on the selected text (`Run.Tag`). It follows editing, undo and copying inside the
+  app, and is not written to any file format
 - `IsReadOnly` turns the editor into a viewer, and the `Allow*` flags turn off features (pictures, tables, …)
 - `IsModified`, `IsDocumentEmpty` and `TextChanged` for save prompts and empty-state UI
+- `Paragraph.TabStops` and `FlowDocument.DefaultTabStop` hold the tab stops read from RTF or JSON, so opening and
+  saving a file keeps them (they are not laid out here yet)
 - `ToolbarLevel` (Auto/Minimal/Normal/Maximum) sets how much the toolbar shows; the toolbar and view settings are
   bindable dependency properties
 - Toolbar icons are Segoe Fluent Icons (Segoe MDL2 Assets on Windows 10) by default; replace any of them with `RichEditorIcons.Provider`
@@ -210,8 +216,8 @@ not the rest of the view.
 | Format | Read | Write | Notes |
 |---|---|---|---|
 | JSON / `.flow` | ✓ | ✓ | Lossless. `.flow` is the JSON plus its pictures in one zip. [Specification](https://github.com/centwon/WinUIRichEditor/blob/main/docs/DOCUMENT_FORMAT.md) |
-| HTML | ✓ | ✓ | Round-trips losslessly, inline tables included; also the rich clipboard format |
-| RTF | ✓ | ✓ | For Word and HWP. Gaps: an inline table arrives there as a block table, picture alt text is not written, and a quote is a left border to them (it is read back as a quote unless they saved the file). Footnotes are read as text at the end |
+| HTML | ✓ | ✓ | Round-trips nearly everything, inline tables included; also the rich clipboard format. Gaps: tab stops and table row heights are not written |
+| RTF | ✓ | ✓ | For Word and HWP. Gaps: an inline table arrives there as a block table, picture alt text is not written, and a quote is a left border to them (it is read back as a quote unless they saved the file). Footnotes are read as text at the end. Tab stops are read and written, but not laid out here yet |
 | PDF | | ✓ | Vector text with subset fonts |
 | Plain text | ✓ | ✓ | Clipboard |
 
@@ -230,7 +236,7 @@ The editor exposes an automation peer (`AutomationControlType.Edit`) with the va
 Native AOT publish works end to end and is checked again for every release. The library uses source-generated JSON,
 no reflection serialization and code-only controls, and a self-contained AOT publish of the demo
 (`PublishAot` + `SelfContained` + `PublishSingleFile` + `PublishTrimmed`, `WindowsAppSDKSelfContained=true`) builds
-with no trim or AOT warnings: at 1.3, a 15.2 MB native exe with no `coreclr.dll`, `clrjit.dll` or managed
+with no trim or AOT warnings: at 1.5, a native exe of about 16 MB with no `coreclr.dll`, `clrjit.dll` or managed
 `WinUIRichEditor.dll` in the output.
 
 Building and drawing is not proof that AOT behaves like JIT: 1.1.0 shipped with a caret that could not move across a
@@ -240,8 +246,8 @@ compares the faults and the resulting documents.
 
 ## How it's built
 
-The editor is written from scratch in C# on Win2D's DirectWrite-backed `CanvasTextLayout`. It is a port of
-[AvaloniaRichEditor](https://github.com/centwon/AvaloniaRichEditor), with the same document model and formatters,
+The editor is written from scratch in C# on Win2D's DirectWrite-backed `CanvasTextLayout`. Its document model
+and formatters are the same as those of [AvaloniaRichEditor](https://github.com/centwon/AvaloniaRichEditor),
 and the two projects exchange fixes both ways. Layout, rendering, hit-testing, selection, pagination and IME
 (`CoreTextEditContext`) are all implemented in this library, and one `CanvasTextLayout` per paragraph is the single
 source for drawing, the caret and hit-testing.
@@ -252,7 +258,6 @@ source for drawing, the caret and hit-testing.
 |---|---|
 | [Document format specification](https://github.com/centwon/WinUIRichEditor/blob/main/docs/DOCUMENT_FORMAT.md) | JSON document format and the `.flow` package |
 | [Changelog](https://github.com/centwon/WinUIRichEditor/blob/main/CHANGELOG.md) | Release history and upgrade notes |
-| [Roadmap](https://github.com/centwon/WinUIRichEditor/blob/main/Project_Roadmap.md) | Current status and what is pending |
 
 API documentation ships with the package as XML docs, so IntelliSense covers every public member.
 
@@ -286,5 +291,6 @@ project's own tests cannot see.
 
 [MIT](https://github.com/centwon/WinUIRichEditor/blob/main/LICENSE) © 2026 centwon. Depends on the
 [Windows App SDK](https://github.com/microsoft/WindowsAppSDK), [Win2D](https://github.com/microsoft/Win2D) and
-[HtmlAgilityPack](https://html-agility-pack.net/) (all MIT); see
+[HtmlAgilityPack](https://html-agility-pack.net/). HtmlAgilityPack is MIT; the NuGet packages of the first two come
+under Microsoft's own license terms. See
 [THIRD-PARTY-NOTICES.md](https://github.com/centwon/WinUIRichEditor/blob/main/THIRD-PARTY-NOTICES.md).

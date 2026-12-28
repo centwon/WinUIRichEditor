@@ -63,7 +63,7 @@ public partial class RichEditorToolbar : UserControl
         foreach (var f in choices)
         {
             var item = new ComboBoxItem { Content = f, FontFamily = SafeFontFamily(f) };
-            ReapplyOnRepick(_font, item, ci => Target?.SetRunFontFamily((string)ci.Content));
+            ReapplyOnRepick(_font, item, static (ed, ci) => ed.SetRunFontFamily((string)ci.Content));
             _font.Items.Add(item);
         }
         if (prev != null) { _suppress = true; try { SelectByContent(_font, prev); } finally { _suppress = false; } }
@@ -74,16 +74,19 @@ public partial class RichEditorToolbar : UserControl
     // (HeadingStyle.Retype). SelectionChanged cannot see that pick: the selection does not change. The press records
     // whether the item was ALREADY the selected one and the release applies only then, so picking a different item is
     // applied once, by SelectionChanged.
-    private static void ReapplyOnRepick(ComboBox combo, ComboBoxItem item, Action<ComboBoxItem> apply)
+    // The handlers know the toolbar and the box weakly: the collector does not see what an AddHandler handler refers to, and
+    // a toolbar that had shown one size never went away, nor did the editor it was for.
+    private void ReapplyOnRepick(ComboBox combo, ComboBoxItem item, Action<RichEditor, ComboBoxItem> apply)
     {
         bool shown = false;
-        item.AddHandler(UIElement.PointerPressedEvent,
-            new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => shown = ReferenceEquals(combo.SelectedItem, item)), true);
-        item.AddHandler(UIElement.PointerReleasedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) =>
+        var (toolbar, box) = (new WeakReference<RichEditorToolbar>(this), new WeakReference<ComboBox>(combo));
+        item.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(
+            (s, _) => shown = box.TryGetTarget(out var c) && ReferenceEquals(c.SelectedItem, s)), true);
+        item.AddHandler(UIElement.PointerReleasedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((s, _) =>
         {
             if (!shown) return;
             shown = false;
-            apply(item);
+            if (toolbar.TryGetTarget(out var t) && t.Target is { } editor) apply(editor, (ComboBoxItem)s);
         }), true);
     }
 
@@ -274,50 +277,60 @@ public partial class RichEditorToolbar : UserControl
         Unloaded += (_, _) => { RichEditorLocalization.LanguageChanged -= OnLanguageChanged; UnhookTarget(); };
     }
 
-    // Idempotent: the `-=` before the `+=` means a Loaded that arrives while already hooked (reparenting,
-    // or Loaded firing after the Target setter already hooked) can't double-subscribe.
+    // Idempotent: a Loaded that arrives while already hooked (reparenting, or Loaded firing after the Target setter
+    // already hooked) can't double-subscribe.
     private void HookTarget()
     {
-        if (_target == null) return;
-        _target.StatusChanged -= OnTargetStatusChanged;
-        _target.StatusChanged += OnTargetStatusChanged;
-        _target.FontFamilyChoicesChanged -= OnTargetFontChoicesChanged;
-        _target.FontFamilyChoicesChanged += OnTargetFontChoicesChanged;
-        _target.FindUiChanged -= OnTargetStatusChanged;
-        _target.FindUiChanged += OnTargetStatusChanged;
-        // Page setup set by host code raises no StatusChanged, so the paper, orientation and margin fields kept showing
-        // the old values until the caret next moved (upstream #115, for the margin).
-        UnhookPageSetup();
-        _pageSetupTarget = _target;
-        foreach (var dp in new[] { RichEditor.PageSizeProperty, RichEditor.PageOrientationProperty, RichEditor.PageMarginProperty })
-            _pageSetupTokens.Add((dp, _target.RegisterPropertyChangedCallback(dp, OnTargetPageSetupChanged)));
-    }
-
-    private RichEditor? _pageSetupTarget;
-    private readonly List<(DependencyProperty dp, long token)> _pageSetupTokens = new();
-
-    private void OnTargetPageSetupChanged(DependencyObject sender, DependencyProperty dp) => Sync();
-
-    private void UnhookPageSetup()
-    {
-        if (_pageSetupTarget != null)
-            foreach (var (dp, token) in _pageSetupTokens) _pageSetupTarget.UnregisterPropertyChangedCallback(dp, token);
-        _pageSetupTokens.Clear();
-        _pageSetupTarget = null;
+        UnhookTarget();
+        if (_target != null) _hook = new TargetHook(this, _target);
     }
 
     private void UnhookTarget()
     {
-        if (_target == null) return;
-        _target.StatusChanged -= OnTargetStatusChanged;
-        _target.FontFamilyChoicesChanged -= OnTargetFontChoicesChanged;
-        _target.FindUiChanged -= OnTargetStatusChanged;
-        UnhookPageSetup();
+        _hook?.Remove();
+        _hook = null;
     }
 
-    // A rebuild, not an in-place refill: mutating a ComboBox's Items from a sync path is what crashed the toolbar
-    // once already (the storm crash), and a curated font list changes rarely.
-    private void OnTargetFontChoicesChanged(object? sender, EventArgs e) { Content = Build(); Sync(); }
+    private TargetHook? _hook;
+
+    // What the target holds instead of the toolbar: one that was never shown is never unloaded either, and stayed, its whole
+    // strip with it, for as long as the editor did.
+    private sealed class TargetHook
+    {
+        private readonly WeakReference<RichEditorToolbar> _toolbar;
+        private readonly RichEditor _target;
+        private readonly List<(DependencyProperty dp, long token)> _tokens = new();
+
+        public TargetHook(RichEditorToolbar toolbar, RichEditor target)
+        {
+            (_toolbar, _target) = (new(toolbar), target);
+            target.StatusChanged += OnChanged;
+            target.FindUiChanged += OnChanged;
+            target.FontFamilyChoicesChanged += OnFontChoicesChanged;
+            // Page setup set by host code raises no StatusChanged, so the paper, orientation and margin fields kept showing
+            // the old values until the caret next moved (upstream #115, for the margin).
+            foreach (var dp in new[] { RichEditor.PageSizeProperty, RichEditor.PageOrientationProperty, RichEditor.PageMarginProperty })
+                _tokens.Add((dp, target.RegisterPropertyChangedCallback(dp, (_, _) => { if (_toolbar.TryGetTarget(out var t)) t.Sync(); })));
+        }
+
+        public void Remove()
+        {
+            _target.StatusChanged -= OnChanged;
+            _target.FindUiChanged -= OnChanged;
+            _target.FontFamilyChoicesChanged -= OnFontChoicesChanged;
+            foreach (var (dp, token) in _tokens) _target.UnregisterPropertyChangedCallback(dp, token);
+            _tokens.Clear();
+        }
+
+        private void OnChanged(object? sender, EventArgs e) { if (_toolbar.TryGetTarget(out var t)) t.Sync(); else Remove(); }
+
+        // A rebuild, not an in-place refill: mutating a ComboBox's Items from a sync path is what crashed the toolbar
+        // once already (the storm crash), and a curated font list changes rarely.
+        private void OnFontChoicesChanged(object? sender, EventArgs e)
+        {
+            if (_toolbar.TryGetTarget(out var t)) { t.Content = t.Build(); t.Sync(); } else Remove();
+        }
+    }
 
     // LanguageChanged is raised synchronously on whatever thread set RichEditorLocalization.Language, and
     // rebuilding the strip touches XAML — so a host that switches language from a background thread (a
@@ -329,8 +342,6 @@ public partial class RichEditorToolbar : UserControl
     }
 
     private void RebuildForLanguage() { Content = Build(); Sync(); }
-
-    private void OnTargetStatusChanged(object? sender, EventArgs e) => Sync();
 
     private ToolbarWrapPanel? _strip; // current strip, kept so a rebuild can detach reused host items
 
@@ -476,8 +487,9 @@ public partial class RichEditorToolbar : UserControl
             // numeric value lives in Tag, keeping display text and the sync/apply value separate.
             var size = MakeCombo(86, Loc("FontSize")); _size = size;
             foreach (var s in FontSizes) size.Items.Add(new ComboBoxItem { Content = PtText(s), Tag = s });
+            WidenToEntries(size);
             size.SelectionChanged += (_, _) => { if (!_suppress && size.SelectedItem is ComboBoxItem ci && ci.Tag is double v) Target?.SetFontSize(v); };
-            foreach (var item in size.Items.OfType<ComboBoxItem>()) ReapplyOnRepick(size, item, ci => Target?.SetFontSize((double)ci.Tag));
+            foreach (var item in size.Items.OfType<ComboBoxItem>()) ReapplyOnRepick(size, item, static (ed, ci) => ed.SetFontSize((double)ci.Tag));
             Add(size);
 
             if (normal)
@@ -486,8 +498,9 @@ public partial class RichEditorToolbar : UserControl
                 var heading = MakeCombo(108, Loc("ParagraphStyle")); _heading = heading;
                 heading.Items.Add(new ComboBoxItem { Content = Loc("BodyText"), Tag = 0 });
                 for (int i = 1; i <= 6; i++) heading.Items.Add(new ComboBoxItem { Content = Loc("Heading" + i), Tag = i });
+                WidenToEntries(heading);
                 heading.SelectionChanged += (_, _) => { if (!_suppress && heading.SelectedItem is ComboBoxItem ci) Target?.SetHeading((int)ci.Tag); };
-                foreach (var item in heading.Items.OfType<ComboBoxItem>()) ReapplyOnRepick(heading, item, ci => Target?.SetHeading((int)ci.Tag));
+                foreach (var item in heading.Items.OfType<ComboBoxItem>()) ReapplyOnRepick(heading, item, static (ed, ci) => ed.SetHeading((int)ci.Tag));
                 Add(heading);
 
                 var align = MakeCombo(96, Loc("Alignment")); _align = align;
@@ -496,6 +509,7 @@ public partial class RichEditorToolbar : UserControl
                 AddAlign(Loc("AlignCenter"), TextAlignment.Center);
                 AddAlign(Loc("AlignRight"), TextAlignment.Right);
                 AddAlign(Loc("AlignJustify"), TextAlignment.Justify);
+                WidenToEntries(align);
                 align.SelectionChanged += (_, _) => { if (!_suppress && align.SelectedItem is ComboBoxItem ci) Target?.SetTextAlignment((TextAlignment)ci.Tag); };
                 Add(align); AddSep();
 
@@ -1085,6 +1099,27 @@ public partial class RichEditorToolbar : UserControl
         b.Resources["ToggleButtonBorderBrushCheckedPressed"] = ClearBrush;
     }
 
+    private const double ComboPadLeft = 10, ComboPadRight = 6;
+    private const double ComboArrowWidth = 38; // the arrow's column in WinUI's ComboBox template
+
+    // Widens a filled box to its longest entry, so none is cut in whatever language the strip speaks: the width given to
+    // MakeCombo is only the least. Leaving Width unset would not do — a ComboBox then takes the width of the entry that is
+    // chosen, and every pick moves what stands after it. The font box is left alone: how long a font's name gets is not ours.
+    private static void WidenToEntries(ComboBox c)
+    {
+        var text = new TextBlock { FontSize = ComboFontSize };
+        double widest = 0;
+        foreach (var item in c.Items)
+        {
+            text.Text = (item as ComboBoxItem)?.Content as string ?? "";
+            text.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+            widest = Math.Max(widest, text.DesiredSize.Width);
+        }
+        // + 2: at a display scale such as 125 % the padding and the arrow's column are each rounded to whole pixels.
+        c.Width = Math.Max(c.Width, Math.Ceiling(widest + ComboPadLeft + ComboPadRight + ComboArrowWidth) + 2);
+    }
+
+    // `width` is the least the box gets; see WidenToEntries.
     private ComboBox MakeCombo(double width, string tip)
     {
         // No margin: the wrap panel's HorizontalSpacing is the single source of gaps, so the space
@@ -1099,7 +1134,7 @@ public partial class RichEditorToolbar : UserControl
             FontSize = ComboFontSize,
             Height = CtlHeight,
             MinHeight = CtlHeight,
-            Padding = new Thickness(10, 0, 6, 0),
+            Padding = new Thickness(ComboPadLeft, 0, ComboPadRight, 0),
             VerticalContentAlignment = VerticalAlignment.Center,
         };
         ToolTipService.SetToolTip(c, tip);

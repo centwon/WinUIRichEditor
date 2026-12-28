@@ -6,7 +6,7 @@ namespace WinUIRichEditor.Documents;
 /// HWP show margins in mm, paper sizes are defined in mm, and RTF carries them as twips of physical
 /// length. A deliberate type rather than <see cref="Microsoft.UI.Xaml.Thickness"/>, which means device
 /// pixels everywhere else in a UI framework — the same four numbers in a different unit is exactly the
-/// mix-up worth making impossible. (Ported from AvaloniaRichEditor, 2026-09-23.)</para></summary>
+/// mix-up worth making impossible.</para></summary>
 /// <param name="Left">Left margin in millimetres.</param>
 /// <param name="Top">Top margin in millimetres.</param>
 /// <param name="Right">Right margin in millimetres.</param>

@@ -26,7 +26,7 @@ public partial class RichEditorView : UserControl
     private Border _statusBar = null!; // the status-bar container, toggled by ShowStatusBar
 
     /// <summary>Whether the status bar (character/word count · caret line/column · page count) is shown at
-    /// the bottom. Default true. Mirrors the original AvaloniaRichEditor's <c>RichEditorView.ShowStatusBar</c>.</summary>
+    /// the bottom. Default true.</summary>
     public bool ShowStatusBar
     {
         get => (bool)GetValue(ShowStatusBarProperty);
@@ -48,8 +48,7 @@ public partial class RichEditorView : UserControl
         }));
 
     /// <summary>The editor's zoom factor (1.0 = 100%). A thin proxy over <see cref="RichEditor.Zoom"/> /
-    /// <see cref="RichEditor.SetZoom"/> — the port keeps zoom on the editor (engine-level crisp scaling),
-    /// and this restores the original AvaloniaRichEditor's <c>RichEditorView.ZoomFactor</c> surface.</summary>
+    /// <see cref="RichEditor.SetZoom"/>: the zoom is the editor's own, so that text stays crisp at every scale.</summary>
     public double ZoomFactor
     {
         get => Editor.Zoom;
@@ -142,8 +141,6 @@ public partial class RichEditorView : UserControl
         Content = grid;
 
         Editor.StatusChanged += (_, _) => { UpdateStatus(); SyncFindBarState(); };
-        // The match counter follows edits too: it kept the count from before a typed or deleted match (upstream #117).
-        Editor.TextChanged += (_, _) => { if (_findBarHost.Visibility == Visibility.Visible) UpdateMatchLabel(); };
         // The page count follows the paper: it stayed at the old paper's count until the caret next moved.
         // (Upstream code review 2026-11-01.)
         foreach (var dp in new[] { RichEditor.PageSizeProperty, RichEditor.PageOrientationProperty,

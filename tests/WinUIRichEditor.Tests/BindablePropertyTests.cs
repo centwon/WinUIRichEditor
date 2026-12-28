@@ -47,11 +47,11 @@ public class BindablePropertyTests
             Assert.Same(b, tb.Target);
             Assert.False(ViewToolbar()); // rebuilt for b, which is editable
             // And it let go of a. (Behaviourally invisible — Sync reads the CURRENT target — so the subscriber list
-            // is checked: a toolbar still subscribed would be kept alive by the editor it no longer drives.)
-            bool Listens(RichEditor ed) => typeof(RichEditor).GetField("StatusChanged", NP)!.GetValue(ed) is System.Delegate d
-                && System.Array.Exists(d.GetInvocationList(), h => ReferenceEquals(h.Target, tb));
-            Assert.False(Listens(a), "the toolbar still listens to the editor it was re-bound away from");
-            Assert.True(Listens(b));
+            // is checked: one still subscribed would go on working for the editor it no longer drives.) What listens is the
+            // toolbar's hook, never the toolbar: the editor would keep that alive.
+            int Listeners(RichEditor ed) => (typeof(RichEditor).GetField("StatusChanged", NP)!.GetValue(ed) as System.Delegate)?.GetInvocationList().Length ?? 0;
+            Assert.Equal((0, 1), (Listeners(a), Listeners(b)));
+            Assert.Same(typeof(RichEditorToolbar).GetField("_hook", NP)!.GetValue(tb), ((System.Delegate)typeof(RichEditor).GetField("StatusChanged", NP)!.GetValue(b)!).Target);
         });
     }
 

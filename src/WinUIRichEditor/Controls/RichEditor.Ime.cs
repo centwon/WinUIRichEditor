@@ -172,6 +172,7 @@ public partial class RichEditor
         _inTextUpdating = true;
         try
         {
+            ClearObjectSelection(); // the emoji panel writes with no key press before it (see InsertTextCore)
             var p = _caret.Paragraph;
             // An input service that writes without a composition (the emoji panel) over a selection: see BeginComposition.
             if (!_composing && HasSelection) _coalesceKey = null;
@@ -282,7 +283,7 @@ public partial class RichEditor
         {
             if (CaretToDocPoint(_caret) is not { } dp) return default;
             double scale = _canvas.XamlRoot?.RasterizationScale ?? 1.0;
-            var top = DocPointToScreen(new Point(dp.X, dp.Y));
+            var top = CanvasPointToScreen(CaretToView(_caret, dp));
             return new Rect(top.X, top.Y, 2 * scale, dp.Height * EffectiveZoom * scale);
         }
         catch (Exception ex) { RichEditorDiagnostics.Report(ex); return default; }
@@ -294,16 +295,15 @@ public partial class RichEditor
     // the offset here as well counted it twice), and the rasterization scale to pixels; ClientToScreen of
     // the active top-level window adds the on-screen client origin (valid while this window is
     // focused/active — for background automation queries the origin degrades to client-relative).
-    private Point DocPointToScreen(Point d)
+    private Point CanvasPointToScreen(Point cv)
     {
-        var cv = DocToView(d);
         var tl = _canvas.TransformToVisual(null).TransformPoint(cv);
         double scale = _canvas.XamlRoot?.RasterizationScale ?? 1.0;
         var (ox, oy) = ClientOriginOnScreen();
         return new Point(ox + tl.X * scale, oy + tl.Y * scale);
     }
 
-    // Inverse of DocPointToScreen up to the view (pre-ViewToDoc) coordinate space.
+    // Inverse of CanvasPointToScreen: the view (pre-ViewToDoc) coordinate space.
     private Point? ScreenPointToView(Point screen)
     {
         double scale = _canvas.XamlRoot?.RasterizationScale ?? 1.0;
@@ -315,8 +315,9 @@ public partial class RichEditor
 
     internal Rect DocRectToScreen(Rect r)
     {
-        var tl = DocPointToScreen(new Point(r.X, r.Y));
-        var br = DocPointToScreen(new Point(r.Right, r.Bottom));
+        int page = PagedChrome ? PageOfDocY(r.Y + SliceEdge) : 0; // of a line: its foot is where the next page starts, or past it
+        var tl = CanvasPointToScreen(DocToViewOn(page, new Point(r.X, r.Y)));
+        var br = CanvasPointToScreen(DocToViewOn(page, new Point(r.Right, r.Bottom)));
         return new Rect(Math.Min(tl.X, br.X), Math.Min(tl.Y, br.Y), Math.Abs(br.X - tl.X), Math.Abs(br.Y - tl.Y));
     }
 

@@ -264,13 +264,14 @@ public partial class RichEditor
         foreach (var (r, c, rect) in tl.AnchorRects)
         {
             var cell = tb.Cells[r][c];
-            if (OutsideDrawn(rect.Y, rect.Bottom) && CellReach(cell) is var past && OutsideDrawn(rect.Y - past, rect.Bottom + past)) continue;
+            // On a page, what a line reaches past its place is drawn on the line's own page (DrawCellParagraph).
+            if (OutsideDrawn(rect.Y, rect.Bottom) && (_page != null || (CellReach(cell) is var past && OutsideDrawn(rect.Y - past, rect.Bottom + past)))) continue;
             if (cell.Background is { } bg) ds.FillRectangle(rect, bg);
             // Cell-block selection (drag across cells): tint the selected cells.
             if (cellSel is { } cb && ReferenceEquals(cb.tb, tb)
                 && r >= cb.r0 && r <= cb.r1 && c >= cb.c0 && c <= cb.c1)
                 ds.FillRectangle(rect, SelectionFill);
-            ds.DrawRectangle(topLevel ? InsetTableEdges(rect, tableBox) : rect, GrayBorderColor, 1f);
+            ds.DrawRectangle(OnPage(topLevel ? InsetTableEdges(rect, tableBox) : rect), GrayBorderColor, 1f);
             DrawCellBlockList(ds, cell.Blocks, rect.X + CellPad, rect.Y + CellPad + CellContentOffsetY(cell, rect),
                 Math.Max(10, rect.Width - 2 * CellPad));
         }
@@ -452,15 +453,15 @@ public partial class RichEditor
         {
             var slot = NextCellSlot(b, ox, oy + by, innerW, ref ord); // numbers the lists too, drawn or not
             by += slot.Height;
-            if (OutsideDrawn(slot.Y, slot.Y + slot.Height) && DrawnPast(b) is var past
-                && OutsideDrawn(slot.Y - past, slot.Y + slot.Height + past)) continue;
+            if (OutsideDrawn(slot.Y, slot.Y + slot.Height) && (_page != null || (DrawnPast(b) is var past
+                && OutsideDrawn(slot.Y - past, slot.Y + slot.Height + past)))) continue;
+            if (b is ImageBlock or DividerBlock && !ItemOnPage(slot.Y, slot.Y + slot.Height)) continue;
 
             switch (b)
             {
                 case Paragraph para:
                     // The same painting the top-level walk does, because it is literally the same code.
-                    DrawParagraphContent(ds, para, BuildTextLayout(para, slot.ParaWidth),
-                        slot.ParaX, slot.Y, slot.ParaWidth, slot.Height, leftLimit: ox, slot.OrderedStart);
+                    DrawCellParagraph(ds, para, slot, leftLimit: ox);
                     break;
                 case ImageBlock cimg:
                 {

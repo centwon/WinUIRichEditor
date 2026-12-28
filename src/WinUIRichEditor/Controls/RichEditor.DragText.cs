@@ -135,6 +135,12 @@ public partial class RichEditor
         if (ComparePositions(s, drop) <= 0 && ComparePositions(drop, e) <= 0) { InvalidateCanvas(); return; }
 
         var content = BuildSelectionDocument(new TextRange(s, e)); // cloned; independent of the edits below
+        // A copy is an insert (see AdaptToCapabilities); a move brings nothing in.
+        if (copy)
+        {
+            content = AdaptToCapabilities(content, out bool emptied);
+            if (emptied) { InvalidateCanvas(); return; }
+        }
         PushUndo(null);
 
         if (copy)

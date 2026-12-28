@@ -110,6 +110,7 @@ public partial class RichEditor
 
     private void RaiseStatusChanged()
     {
+        if (_textChangedPending) _findMatches = null;
         StatusChanged?.Invoke(this, EventArgs.Empty);
         if (_textChangedPending)
         {

@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Numerics;
 using Windows.Foundation;
@@ -386,13 +387,14 @@ public partial class RichEditor
         // Right button is handled by RightTapped (context menu); don't collapse the selection here. The middle and side
         // buttons do nothing.
         if (s.RightButton) return;
-        var ptp = ViewToDoc(s.ViewPos); // doc space (identity unless paged)
+        var ptp = ViewToDoc(s.ViewPos); // doc space (identity unless paged): the caret's place
+        var on = HitPoint(s.ViewPos);   // and that of what is under the pointer
         if (TableDrawPointerPressed(ptp, s)) return;  // "draw table" mode: drag from the caret to size it
-        if (BeginResizeDragAt(ptp)) { MeasureResizeOnSurface(s.ViewPos); s.Capture.Capture(); return; } // picture handle / table boundary
+        if (BeginResizeDragAt(on)) { MeasureResizeOnSurface(s.ViewPos); s.Capture.Capture(); return; } // picture handle / table boundary
         // Table left/top border -> select the whole table, and arm dragging it (RichEditor.DragBlock.cs).
-        if (TrySelectTableBlock(ptp)) { ArmObjectDrag(_selectedBlock, ptp, s); return; }
-        if (TrySelectInlineTable(ptp)) { ArmObjectDrag(_selectedInlineTable?.it, ptp, s); return; }
-        if (TryBeginImageInteraction(ptp, s)) { MeasureResizeOnSurface(s.ViewPos); return; } // image resize handle or selection
+        if (TrySelectTableBlock(on)) { ArmObjectDrag(_selectedBlock, ptp, s); return; }
+        if (TrySelectInlineTable(on)) { ArmObjectDrag(_selectedInlineTable?.it, ptp, s); return; }
+        if (TryBeginImageInteraction(on, s)) { MeasureResizeOnSurface(s.ViewPos); return; } // image resize handle or selection
         ClearObjectSelection(); // any other press clears an image selection
         var tp = GetPositionFromPoint(ptp);
         if (tp == null) return;
@@ -400,7 +402,7 @@ public partial class RichEditor
         var now = DateTime.UtcNow;
         bool repeat = (now - _lastPressTime).TotalMilliseconds < _multiClickMs
             && Math.Abs(ptp.X - _lastPressPos.X) + Math.Abs(ptp.Y - _lastPressPos.Y) < MultiClickSlop;
-        var press = ChooseTextPress(s.Ctrl, s.Shift, repeat, CanArmTextDragAt(tp));
+        var press = ChooseTextPress(s.Ctrl, s.Shift, repeat, on != Nowhere && CanArmTextDragAt(tp));
 
         // Ctrl+click on a hyperlink opens it (Word/browser convention); the caret still moves there.
         if (press == TextPress.CtrlClick && tp.Paragraph != null && !s.Alt)
@@ -410,7 +412,7 @@ public partial class RichEditor
             EndTypingRun();
             CollapseSelectionToCaret();
             // The link under the POINTER, not the run before the caret (see LinkRunAtPoint).
-            if (LinkRunAtPoint(ptp)?.NavigateUri is { Length: > 0 } link)
+            if (LinkRunAtPoint(on)?.NavigateUri is { Length: > 0 } link)
             {
                 RestartBlink();
                 SyncIme();
@@ -426,7 +428,7 @@ public partial class RichEditor
         // drag-selection happened in between; Ctrl+click is the branch above.
         // Alt places the caret inside the link text to edit it, and Shift extends the selection: neither opens it
         // (upstream #115).
-        if (!s.Shift && !s.Ctrl && !s.Alt && LinkRunAtPoint(ptp)?.NavigateUri is { Length: > 0 } roUri)
+        if (!s.Shift && !s.Ctrl && !s.Alt && LinkRunAtPoint(on)?.NavigateUri is { Length: > 0 } roUri)
             _pressLink = (roUri, new Point(ptp.X, ptp.Y));
 
         _clickCount = repeat ? _clickCount + 1 : 1;
@@ -491,7 +493,7 @@ public partial class RichEditor
         if (_gesture.ResizingImage != null || _gesture.ResizingInline != null) { TryResizeImage(SurfacePoint(vpos)); return; }
         if (_gesture.DraggedObject != null) { DragObjectMoved(pt, s.Ctrl); return; }
         if (_gesture.IsTextDrag) { DragTextMoved(pt); return; }
-        UpdateHoverCursor(pt, s.Alt || s.Shift);
+        UpdateHoverCursor(HitPoint(vpos), s.Alt || s.Shift);
         if (!_gesture.IsSelecting) return;
         var tp = GetPositionFromPoint(pt);
         if (tp == null) return;
@@ -875,7 +877,6 @@ public partial class RichEditor
         if (_composing) return false;
         if (IsReadOnly || _caret.Paragraph == null) return false;
         if (char.IsControl(ch) && ch != '\t') return false; // control chars (Ctrl+Backspace is U+007F) handled in KeyDown
-        ClearObjectSelection(); // typing dismisses an image selection
         TypeText(ch.ToString());
         return true;
     }
@@ -905,6 +906,7 @@ public partial class RichEditor
         var deferral = e.GetDeferral();
         try
         {
+            var pictures = new List<byte[]>();
             foreach (var item in await e.DataView.GetStorageItemsAsync())
             {
                 if (item is not Windows.Storage.StorageFile file) continue;
@@ -918,13 +920,26 @@ public partial class RichEditor
                     // Only insert recognized image formats (a non-image file otherwise becomes a broken
                     // 200×200 box). GetPixelSize returns (0,0) for unrecognized headers.
                     var (iw, _) = ImageInfo.GetPixelSize(bytes);
-                    if (iw > 0) InsertImageBlock(bytes);
+                    if (iw > 0) pictures.Add(bytes);
                 }
                 catch (Exception ex) { RichEditorDiagnostics.Report(ex); }
             }
+            InsertDroppedPictures(pictures);
         }
         catch (Exception ex) { RichEditorDiagnostics.Report(ex); }
         finally { deferral.Complete(); }
+    }
+
+    // One drop, one undo step, however many files it was — in one document: a host may answer the first with another one.
+    internal void InsertDroppedPictures(IReadOnlyList<byte[]> pictures)
+    {
+        FlowDocument? stepIn = null;
+        foreach (var bytes in pictures)
+        {
+            var document = Document;
+            InsertImageBlock(bytes, null, 0, 0, pushUndo: stepIn != document);
+            stepIn = document;
+        }
     }
 
     // A key with an object selected (a picture, or a table selected as an object): Delete/Backspace removes it; Ctrl+C/X
@@ -1181,6 +1196,7 @@ public partial class RichEditor
         if (Document == null || IsReadOnly || _caret.Paragraph == null) return;
         if (string.IsNullOrEmpty(text) && !HasSelection) return; // nothing to insert, nothing to replace: no undo step
         text = NormalizeLineBreaks(text ?? "");
+        ClearObjectSelection(); // no key let go of it: the next Backspace took the picture, not the text
         // Typed over a selection, the text begins a run of its own, with the deletion in it: that was a step of its own, so
         // one Undo gave back neither the typing nor the selection.
         if (HasSelection) _coalesceKey = null;
@@ -1304,27 +1320,47 @@ public partial class RichEditor
         CollapseSelectionToCaret();
     }
 
-    // One caret step through a paragraph's plain text.
-    //
-    // A UTF-16 surrogate pair — every character above U+FFFF: emoji, extended CJK, many historic
-    // scripts — occupies TWO chars but ONE caret position. Stepping by a single char parked the caret
-    // between the halves, and Backspace then deleted one half: "a😀" became [0061 D83D] (measured), an
-    // unpaired surrogate that renders as a replacement glyph and is carried into every format the
-    // document is then saved to. Inline objects need no special case — U+FFFC is not a surrogate.
-    //
-    // Deliberately code POINTS, not grapheme clusters: a combining mark or a ZWJ emoji sequence still
-    // deletes one code point at a time, which is what a caret-per-code-point model can express and
-    // never produces an invalid string.
+    // One caret step through a paragraph's plain text: one character as it is seen (a grapheme cluster): an emoji with what
+    // is joined to it, a flag, a letter with its accents. A step into one parks the caret where nothing shows it, and
+    // Backspace there leaves a part that is another character, or none: "a😀" became [0061 D83D] by UTF-16 units, and a family
+    // lost its members one by one by code points (1.5.0; upstream the same). An object in the line is always one.
     internal static int StepOffset(string text, int offset, bool forward)
     {
         if (forward)
         {
             if (offset < 0 || offset >= text.Length) return offset;
-            return offset + (offset + 1 < text.Length && char.IsSurrogatePair(text[offset], text[offset + 1]) ? 2 : 1);
+            if (text[offset] == ObjChar) return offset + 1;
+            int len = StringInfo.GetNextTextElementLength(text, offset);
+            int obj = text.IndexOf(ObjChar, offset, len);
+            return obj < 0 ? offset + len : obj;
         }
         if (offset <= 0 || offset > text.Length) return offset;
-        return offset - (offset >= 2 && char.IsSurrogatePair(text[offset - 2], text[offset - 1]) ? 2 : 1);
+        // Forward from the nearest place that is a boundary whatever stands further back, not from the paragraph's start:
+        // where the letter before it ends, with its marks. (Two halves of flags are never told apart: those are counted.)
+        int at = LetterBefore(text, offset);
+        for (int before; at > 0; at = before)
+        {
+            before = LetterBefore(text, at);
+            if (StringInfo.GetNextTextElementLength(text.AsSpan(before, Math.Min(at + 2, text.Length) - before)) == at - before) break;
+        }
+        for (int next; (next = StepOffset(text, at, forward: true)) < offset;) at = next;
+        return at;
     }
+
+    // The last one before i that is no mark, skin tone or joiner to what is before it.
+    private static int LetterBefore(string text, int i)
+    {
+        do i--;
+        while (i > 0 && (char.IsSurrogatePair(text[i - 1], text[i]) || text[i] is '\uFF9E' or '\uFF9F' // marks too, though they count as letters
+            || CharUnicodeInfo.GetUnicodeCategory(text, i) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark
+                or UnicodeCategory.EnclosingMark or UnicodeCategory.ModifierSymbol or UnicodeCategory.Format));
+        return i;
+    }
+
+    // Where the character that `offset` is inside of starts; `offset` itself between two.
+    internal static int CharacterStart(string text, int offset)
+        => offset > 0 && offset < text.Length && StepOffset(text, offset, forward: false) is var start
+            && StepOffset(text, start, forward: true) > offset ? start : offset;
 
     // PushUndo runs only once an edit is certain — a no-op keypress (Backspace at the document start,
     // Delete at the end) must not leave an empty undo step or fire a phantom TextChanged.
@@ -1834,7 +1870,7 @@ public partial class RichEditor
             UpdateDesiredX(); ApplyArrowSelection(shift); return;
         }
 
-        // StepOffset, not -1: a surrogate pair is one caret position (see StepOffset).
+        // StepOffset, not -1: a character is one caret position, however many it is in the text.
         if (_caret.Offset > 0) { _caret = new TextPointer(p, StepOffset(BuildPlain(p), _caret.Offset, forward: false)); UpdateDesiredX(); ApplyArrowSelection(shift); return; }
 
         // Paragraph start. Inside an inline-table cell: prev cell, or exit just before the table.
@@ -2349,18 +2385,21 @@ public partial class RichEditor
     }
 
     // ---- word / document / page navigation --------------------------------
-    // Word boundaries on plain text: a word is a run of non-whitespace (so a Korean eojeol = one word).
+    // Word boundaries on plain text: a word is a run of non-whitespace (so a Korean eojeol = one word). An object in the
+    // line is none of it, but a stop of its own: Ctrl+Backspace after a word took the table before it too.
     private static int PrevWord(string text, int offset)
     {
         int i = Math.Clamp(offset, 0, text.Length);
+        if (i > 0 && text[i - 1] == ObjChar) return i - 1;
         while (i > 0 && char.IsWhiteSpace(text[i - 1])) i--;
-        while (i > 0 && !char.IsWhiteSpace(text[i - 1])) i--;
+        while (i > 0 && !char.IsWhiteSpace(text[i - 1]) && text[i - 1] != ObjChar) i--;
         return i;
     }
     private static int NextWord(string text, int offset)
     {
         int i = Math.Clamp(offset, 0, text.Length);
-        while (i < text.Length && !char.IsWhiteSpace(text[i])) i++;
+        if (i < text.Length && text[i] == ObjChar) return i + 1;
+        while (i < text.Length && !char.IsWhiteSpace(text[i]) && text[i] != ObjChar) i++;
         while (i < text.Length && char.IsWhiteSpace(text[i])) i++;
         return i;
     }
@@ -2659,11 +2698,11 @@ public partial class RichEditor
         if (_printMode || !_hasFocus) return;
         if (IsReadOnly && !ShowCaretWhenReadOnly) return; // viewer: no caret unless the host asks for one
         if (!IsCaretInParagraph(p)) return;
-        var (cx, cy, ch, _, _) = CaretInLayout(layout, p, _caret.Offset, _caret.AtLineEnd);
+        var (cx, cy, ch, lineTop, lineBottom) = CaretInLayout(layout, p, _caret.Offset, _caret.AtLineEnd);
         float x = (float)(px + cx);
         // For the next blink, whether the caret is lit now or not. A paragraph that goes on over a page break is drawn on
-        // each of its pages: only the page the caret is on counts.
-        if (oy + cy + ch / 2 is var middle && middle >= _drawTop && middle <= _drawBottom)
+        // each of its pages: only the page the caret's line is on counts.
+        if (_page != null ? ItemOnPage(oy + lineTop, oy + lineBottom) : oy + cy + ch / 2 is var middle && middle >= _drawTop && middle <= _drawBottom)
             _caretDrawnAt = ControlRect(SessionToControlDips(ds, _originShift), new Rect(x - CaretThickness / 2, oy + cy, CaretThickness, ch));
         if (_caretOn) ds.DrawLine(x, (float)(oy + cy), x, (float)(oy + cy + ch), CaretColor, CaretThickness);
     }

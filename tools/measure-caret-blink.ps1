@@ -16,8 +16,8 @@
 #    near CursorBlinkRate. Only a 0 that follows a good control run is evidence.
 #
 # Procedure:
-#   1. Start the demo:  WinUIRichEditor.Demo.exe --page=toolbar     (see Project_Roadmap.md for the
-#      build-order trap -- build the slnx first, the demo consumes the AnyCPU library output)
+#   1. Start the demo:  WinUIRichEditor.Demo.exe --page=toolbar     (build the slnx first:
+#      the demo consumes the AnyCPU library output)
 #   2. Click once in the editor body so a caret appears.
 #   3. Run this. Expect "average gap" near CursorBlinkRate. <- the control
 #   4. `control keyboard`, drag "cursor blink rate" to None, OK.

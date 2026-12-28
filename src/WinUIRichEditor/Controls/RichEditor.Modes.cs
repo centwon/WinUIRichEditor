@@ -13,7 +13,8 @@ public partial class RichEditor
 {
     /// <summary>Identifies the <see cref="MaxRecommendedImages"/> dependency property.</summary>
     public static readonly DependencyProperty MaxRecommendedImagesProperty = DependencyProperty.Register(
-        nameof(MaxRecommendedImages), typeof(int), typeof(RichEditor), new PropertyMetadata(50));
+        nameof(MaxRecommendedImages), typeof(int), typeof(RichEditor),
+        new PropertyMetadata(50, (d, _) => ((RichEditor)d).RearmImageLimit()));
 
     /// <summary>Soft limit on the document's image count. When the count first exceeds this value,
     /// <see cref="RecommendedImageLimitExceeded"/> is raised once; editing is never blocked. Zero or
@@ -64,6 +65,12 @@ public partial class RichEditor
             }
             return n;
         }
+    }
+
+    // A limit raised past the count, which only an edit used to notice: the one that passed the new limit went unreported.
+    private void RearmImageLimit()
+    {
+        if (_imageLimitNotified && (MaxRecommendedImages <= 0 || GetImageCount() <= MaxRecommendedImages)) _imageLimitNotified = false;
     }
 
     // Edge-triggered soft-limit check, run after each content edit (AfterEdit).

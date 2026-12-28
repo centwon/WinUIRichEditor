@@ -84,6 +84,17 @@ public class Paragraph : Block
     public bool IsQuote { get; set; } = false;
     /// <summary>Nested list depth (0 = top level).</summary>
     public int ListLevel { get; set; } = 0;
+    /// <summary>The paragraph's own tab positions, by increasing <see cref="TabStop.Position"/>. Empty by default.</summary>
+    /// <remarks><para>They are read from and written to JSON, <c>.flow</c> and RTF. This control does not lay text out by them
+    /// yet: a tab is drawn as wide as in any other paragraph.</para>
+    /// <para>Setting it copies the stops and puts them in order; a position given twice, a negative one and one that is
+    /// not a number are left out, and so is everything past the 64th. To change a stop, assign a new list.</para></remarks>
+    public IReadOnlyList<TabStop> TabStops { get => _tabStops; set => _tabStops = TabStop.Normalize(value); }
+    // Never changed in place, so paragraphs may share it: a clone does, and so do the paragraphs of an RTF file, where
+    // every one after a \tx has the stops.
+    private TabStop[] _tabStops = [];
+    // The same without the copy, for stops that are normalized already.
+    internal TabStop[] SharedTabStops { set => _tabStops = value; }
 
     /// <summary><see langword="true"/> if this paragraph is a bullet or numbered list item.</summary>
     public bool IsListItem => ListType != ListKind.None;
@@ -106,6 +117,7 @@ public class Paragraph : Block
         Indent = src.Indent;
         IsQuote = src.IsQuote;
         ListLevel = src.ListLevel;
+        _tabStops = src._tabStops;
     }
 
     /// <summary>Creates an EMPTY paragraph carrying all of this paragraph's paragraph-level formatting

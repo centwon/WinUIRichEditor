@@ -13,6 +13,12 @@ public class FlowDocument
     /// (the editor keeps its current/host defaults). Persisted in JSON/.flow and applied to the editor on load.</summary>
     public PageSetup? PageSetup { get; set; }
 
+    /// <summary>Distance between the default tab positions, in device-independent pixels, counted from the left edge of the
+    /// text column: where a tab goes in a paragraph with <see cref="Paragraph.TabStops"/> when none is right of it.
+    /// <see cref="double.NaN"/> (the default) = 48, Word's half inch. Read and written like the stops, and like them not
+    /// laid out by this control yet.</summary>
+    public double DefaultTabStop { get; set; } = double.NaN;
+
     // True once headings carry their format on their runs (HeadingStyle.Materialize). A document built
     // before that, or by upstream, has it false and is converted once when the editor receives it.
     internal bool HeadingFormatsApplied { get; set; }
@@ -21,7 +27,10 @@ public class FlowDocument
     /// Image bytes are reference-shared (not copied) for efficiency.</summary>
     public FlowDocument Clone()
     {
-        var doc = new FlowDocument { PageSetup = PageSetup?.Clone(), HeadingFormatsApplied = HeadingFormatsApplied };
+        var doc = new FlowDocument
+        {
+            PageSetup = PageSetup?.Clone(), DefaultTabStop = DefaultTabStop, HeadingFormatsApplied = HeadingFormatsApplied
+        };
         foreach (var block in Blocks)
         {
             var clone = block.Clone() as Block;

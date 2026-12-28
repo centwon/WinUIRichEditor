@@ -158,7 +158,7 @@ public class Round35BackportTests(ITestOutputHelper output)
         html.Append("</table>");
         var tb = HtmlDocumentFormatter.ParseHtml(html.ToString()).Blocks.OfType<TableBlock>().Single();
         output.WriteLine($"{tb.Rows} x {tb.Columns}");
-        Assert.True((long)tb.Rows * tb.Columns <= 250_000);
+        Assert.True((long)tb.Rows * tb.Columns <= 250_000 + 2 * 2_001); // what the file holds comes on top
     }
 
     [Fact]

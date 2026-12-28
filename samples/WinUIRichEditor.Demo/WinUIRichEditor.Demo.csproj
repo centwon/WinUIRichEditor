@@ -54,7 +54,7 @@
 
        Windows-ML (~39MB): onnxruntime + DirectML, for AI APIs this editor never calls.
        Feature stacks (~7.7MB): the WebView2/AI/Widgets set the WinAppSDK METAPACKAGE drags in. The
-       library itself avoids the metapackage for exactly this reason (see CLAUDE.md), but an app that
+       library itself avoids the metapackage for exactly this reason, but an app that
        publishes self-contained must reference it — Microsoft.WindowsAppSDK.Runtime ships only there —
        so the app pays, and trims here instead.
 

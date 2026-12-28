@@ -138,18 +138,22 @@ public partial class RichEditor
     private int _documentPageSetupEdit;
 
     // Runs a page-setup change that edits the OPEN DOCUMENT (the toolbar's pickers), not the host defaults. It is saved
-    // with the document, so it counts as a change to it (1.5.0); a page property the host sets does not, nor does a
-    // viewer's, which has nothing to save.
+    // with the document, so it counts as a change to it and is an undo step of its own (1.5.0); a page property the host
+    // sets is neither, nor is a viewer's, which has nothing to save.
     internal void EditDocumentPageSetup(System.Action change)
     {
         var before = (PageSize, PageOrientation, ShowPageBoundaries, PageMargin);
+        var old = Document?.PageSetup;
         _documentPageSetupEdit++;
         try { change(); }
         finally { _documentPageSetupEdit--; }
         if (Document == null || IsReadOnly || before == (PageSize, PageOrientation, ShowPageBoundaries, PageMargin)) return;
-        EditStamp++;
-        SetModified(true);
-        ReportModified();
+        // Checkpointed only now, with the setup of before put back for it: picking what is there already is no step.
+        var picked = Document.PageSetup;
+        Document.PageSetup = old;
+        PushUndo();
+        Document.PageSetup = picked;
+        RaiseStatusChanged();
     }
 
     private void RecordHostPageSetup(DependencyProperty changed)
@@ -386,17 +390,17 @@ public partial class RichEditor
     internal const double DocContentLeft = 10; // listIndent: the doc-space left origin of content
 
     // Page-start positions in continuous document space, recomputed on relayout. Line-aware: a page
-    // breaks between paragraph lines / table rows so glyphs and rows are never sliced.
-    private List<double>? _pageBreaks;
+    // breaks between paragraph lines / table rows so glyphs, and rows that fit a page, are never sliced.
+    private PageList? _pageBreaks;
 
-    private List<double> EnsurePageBreaks()
+    private PageList EnsurePageBreaks()
         => _pageBreaks ??= ComputePageBreaks(PaperContentWidth, PaperContentHeight);
 
     private int PageOfDocY(double docY)
     {
         var br = EnsurePageBreaks();
         int i = br.Count - 1;
-        while (i > 0 && docY < br[i]) i--;
+        while (i > 0 && docY < br[i] - 0.001) i--; // a line's top is added up in another order than the break made at it
         return i;
     }
 
@@ -439,22 +443,51 @@ public partial class RichEditor
         return (h, bottoms);
     }
 
+    // Where each page starts in the document, and where it ends. The two differ where a page ends inside the cells of a
+    // table: the next page starts at the first line that did not fit, whichever cell it is in, and a line that began above it
+    // in the cell beside goes on below that place, on the page it began on (`Over`). What stands in a cell is on the page its
+    // top is on (ItemOnPage).
+    internal sealed class PageList : List<double>
+    {
+        private readonly List<(double End, List<Rect> Over)> _ends = new();
+
+        public PageList() => Add(0);
+
+        public void Break(double at, double end, List<Rect> over) { _ends.Add((end, over)); Add(at); }
+
+        public double EndOf(int page) => page < _ends.Count ? _ends[page].End : double.PositiveInfinity;
+
+        // Where a page (not the last) ends at x: the foot of the line or picture that goes on there below where the next one
+        // starts, or that place when nothing does.
+        public double FootAt(int page, double x)
+        {
+            foreach (var r in _ends[page].Over)
+                if (x >= r.X && x < r.Right) return r.Bottom;
+            return this[page + 1];
+        }
+    }
+
+    private const double BreakEps = 0.01; // float noise must not split an exactly-full page
+    private static readonly List<Rect> NothingOver = new();
+
     // Walks the document (mirroring the render advance) and returns the doc-space Y where each page
     // begins. Atoms are paragraph lines and table rows; an atom that would overflow the current page
-    // starts the next one. Mirrors the Avalonia original's ComputePageBreaks.
-    internal List<double> ComputePageBreaks(double contentWidth, double pageContentHeight)
+    // starts the next one. A row taller than a page goes on at a line of its cells (CellBreaker): it was one atom too, and
+    // what its page did not hold was on none. Mirrors the Avalonia original's ComputePageBreaks.
+    internal PageList ComputePageBreaks(double contentWidth, double pageContentHeight)
     {
-        var breaks = new List<double> { 0 };
+        var breaks = new PageList();
         if (Document == null || pageContentHeight <= 0) return breaks;
 
         const double listIndent = 10;
         double y = 0, pageStart = 0;
-        const double eps = 0.01;
+        const double eps = BreakEps;
+        CellBreaker? cells = null;
 
         void PlaceAtom(double height)
         {
             if (y + height > pageStart + pageContentHeight + eps && y > pageStart)
-            { breaks.Add(y); pageStart = y; }
+            { breaks.Break(y, y, NothingOver); pageStart = y; }
             y += height;
         }
 
@@ -471,7 +504,7 @@ public partial class RichEditor
                 foreach (double atomBottom in bottoms)
                 {
                     if (paraTop + atomBottom > pageStart + pageContentHeight + eps && paraTop + atomTop > pageStart)
-                    { breaks.Add(paraTop + atomTop); pageStart = paraTop + atomTop; }
+                    { pageStart = paraTop + atomTop; breaks.Break(pageStart, pageStart, NothingOver); }
                     atomTop = atomBottom;
                 }
                 y = paraTop + paraH;
@@ -479,8 +512,16 @@ public partial class RichEditor
             else if (block is TableBlock tb)
             {
                 var tl = LayoutTable(tb, listIndent + tb.Indent, y);
-                for (int r = 0; r < tb.Rows && r + 1 < tl.RowY.Length; r++)
-                    PlaceAtom(tl.RowY[r + 1] - tl.RowY[r]);
+                y += tl.TotalHeight;
+                while (y > pageStart + pageContentHeight + eps)
+                {
+                    var (at, end, over) = (cells ??= new CellBreaker(this, pageContentHeight)).NextPage(tb, tl, pageStart);
+                    // The rest is room with nothing in it, or a picture taller than the page; or so far down (a file may state
+                    // a height of 1e300) that a page more is the same number.
+                    if (!(at < y - eps && at > pageStart)) break;
+                    breaks.Break(at, end, over);
+                    pageStart = at;
+                }
             }
             else
             {
@@ -508,42 +549,82 @@ public partial class RichEditor
 
     private double PageDeskX => System.Math.Max(0, (CanvasLogicalWidth - PaperWidth) / 2); // centered on the desk
 
-    // How much of the content box page `i` fills: its slice of the document, to the next page's break. A page whose slice
+    // How much of the content box page `i` fills: its slice of the document, to where it ends. A page whose slice
     // stops short (a table row or a picture that did not fit moved to the next page) has room left at the bottom, and
     // clipped to the whole box it drew the top of the next page's content there too — the same row on both pages
     // (2026-11-08). As the Avalonia control. An oversized atom keeps the whole box (Min).
-    private double PageSliceHeight(System.Collections.Generic.IReadOnlyList<double> breaks, int i)
-        => i + 1 < breaks.Count ? System.Math.Min(PaperContentHeight, breaks[i + 1] - breaks[i]) : PaperContentHeight;
+    private double PageSliceHeight(PageList breaks, int i) => Math.Min(PaperContentHeight, breaks.EndOf(i) - breaks[i]);
 
     // Converts a canvas/view point (physical, zoom-scaled) to document space. Zoom is divided out first so
     // the rest works in logical units; the paged page-stack transform is then applied (identity if not paged).
     private Point ViewToDoc(Point v)
     {
-        double z = EffectiveZoom;
-        v = new Point(v.X / z, v.Y / z);
-        if (!PagedChrome) return v;
-        var br = EnsurePageBreaks();
-        double stride = PaperHeight + PageGap;
-        int i = System.Math.Clamp((int)((v.Y - PageGap) / System.Math.Max(1, stride)), 0, br.Count - 1);
-        double viewContentLeft = PageDeskX + PagePadLeft;
-        double viewContentTop = PageGap + i * stride + PagePadTop;
+        var (i, at) = OnPage(v);
+        if (!PagedChrome) return at;
         // Kept in the page's slice: a click on the room left below a short slice (or on a margin) is that page's last line,
         // not the next page's first content, which is no longer drawn there (PageSliceHeight). Clamped to the slice's very
         // end it landed in the grab zone of the object that moved (its top edge sits at the break), and the room acted like
-        // that table or picture — so kept clear of every edge grab zone (≤ 5). 2026-11-08.
-        double local = v.Y - viewContentTop;
-        if (i + 1 < br.Count)
-        {
-            double slice = br[i + 1] - br[i] - 0.01;
-            local = local > slice ? System.Math.Max(0, slice - 6) : System.Math.Max(0, local);
-        }
-        else if (i > 0) local = System.Math.Max(0, local); // the last page's top margin is that page's, not the one before
-        return new Point(v.X - (viewContentLeft - DocContentLeft), br[i] + local);
+        // that table or picture — so kept clear of every edge grab zone (≤ 5). 2026-11-08. An edge that stands higher than
+        // the foot, a table's in a line of text or in a cell, is kept clear of where it is.
+        var br = EnsurePageBreaks();
+        double local = at.Y, x = at.X, foot = PageFoot(i, x);
+        if (br[i] + local > foot - 0.01) local = AboveRowEdges(x, foot - 6.01) - br[i];
+        if (br.Count > 1) local = Math.Max(0, local); // a page's top margin is that page's, not the one before
+        return new Point(x, br[i] + local);
+    }
+
+    // The page a view point is on or beside, and where it is from the top of that page's content (its x is the document's).
+    private (int page, Point at) OnPage(Point v)
+    {
+        double z = EffectiveZoom;
+        v = new Point(v.X / z, v.Y / z);
+        if (!PagedChrome) return (0, v);
+        double stride = PaperHeight + PageGap;
+        int i = Math.Clamp((int)((v.Y - PageGap) / Math.Max(1, stride)), 0, EnsurePageBreaks().Count - 1);
+        return (i, new Point(v.X - (PageDeskX + PagePadLeft - DocContentLeft), v.Y - (PageGap + i * stride + PagePadTop)));
+    }
+
+    // Where in the document what a page shows at x ends. A line taller than a page ends below it, on the last page too. That
+    // one has no other end: a table is drawn past it.
+    private double PageFoot(int page, double x)
+    {
+        var br = EnsurePageBreaks();
+        double end = br[page] + PaperContentHeight;
+        if (page + 1 < br.Count) return Math.Min(br.FootAt(page, x), end);
+        return EnsureBlockLayout(_layoutWidth) is [.., var last] && last.top + last.height > end + BreakEps ? end : double.PositiveInfinity;
+    }
+
+    // Where in the document to look for what is under the pointer: Nowhere on a page's margins, in the gap between two pages
+    // and in the room below a short one. The caret goes from there to the nearest line (ViewToDoc), but what stands on that
+    // line is not under the pointer: a drag made a row higher or a column wider, or moved the selected text or the picture or
+    // table the page began with, and a click opened the link. The edge of a table at the page's very top is, to its width, and
+    // so is the handle of the selected picture at its foot.
+    private Point HitPoint(Point v)
+    {
+        var at = ViewToDoc(v);
+        double off = OffPage(v);
+        bool there = off == 0
+            || (off < 0 && off >= -TableBorderGrab && (OverRowBoundary(at) || OnTableSelectBorder(at, out _) || OverInlineTableBorder(at)))
+            || (off > 0 && off < HandleReach && !IsReadOnly && SelectedGripAt(at).grip != ResizeGrip.None);
+        return there ? at : Nowhere;
+    }
+
+    private static readonly Point Nowhere = new(-1e7, -1e7);
+    private const double HandleReach = 9;
+
+    // How far a view point is above (less than 0) or below what its page shows; 0 on the page.
+    private double OffPage(Point v)
+    {
+        if (!PagedChrome) return 0;
+        var (page, at) = OnPage(v);
+        return at.Y < 0 ? at.Y : Math.Max(0, EnsurePageBreaks()[page] + at.Y - (PageFoot(page, at.X) - 0.01));
     }
 
     // Converts a document point to canvas/view space (physical, zoom-scaled). The paged transform maps to
     // logical view units; the zoom factor then scales to physical canvas coordinates.
-    private Point DocToView(Point d)
+    private Point DocToView(Point d) => DocToViewOn(PagedChrome ? PageOfDocY(d.Y) : 0, d);
+
+    private Point DocToViewOn(int page, Point d)
     {
         double z = EffectiveZoom;
         Point lv;
@@ -552,11 +633,165 @@ public partial class RichEditor
         {
             var br = EnsurePageBreaks();
             double stride = PaperHeight + PageGap;
-            int i = PageOfDocY(d.Y);
             double viewContentLeft = PageDeskX + PagePadLeft;
-            double viewContentTop = PageGap + i * stride + PagePadTop;
-            lv = new Point(d.X + (viewContentLeft - DocContentLeft), viewContentTop + (d.Y - br[i]));
+            double viewContentTop = PageGap + page * stride + PagePadTop;
+            lv = new Point(d.X + (viewContentLeft - DocContentLeft), viewContentTop + (d.Y - br[page]));
         }
         return new Point(lv.X * z, lv.Y * z);
+    }
+
+    // The caret at `tp`, on the page its line is on: a line of a split row may go on below the start of the next page
+    // (PageList), and the caret stand in that part of it. In a table that stands in a line, it is that line's page.
+    private Point CaretToView(TextPointer tp, (double X, double Y, double Height, double LineTop, double LineBottom) at)
+    {
+        var place = new Point(at.X, at.Y);
+        if (!PagedChrome) return DocToView(place);
+        double lineTop = at.LineTop;
+        for (var p = tp.Paragraph; p != null && FindInlineTableHost(p) is { } host; p = host.host)
+            if (CaretToDocPoint(new TextPointer(host.host, host.objOffset)) is { } line && line.LineBottom - line.LineTop <= PaperContentHeight)
+                lineTop = line.LineTop;
+        return DocToViewOn(PageOfDocY(lineTop + SliceEdge), place);
+    }
+
+    // Finds where a page ends in a table. Made for one walk over the pages: it keeps where the blocks of a cell stand, which
+    // every page of a cell that takes a hundred of them asks for.
+    private sealed class CellBreaker(RichEditor editor, double pageHeight)
+    {
+        private readonly Dictionary<TableCell, List<CellSlot>> _slots = new();
+        private readonly Dictionary<TableBlock, List<(int r, int c, Rect rect)>> _spans = new();
+        private bool _wholeRows = true; // see InTable
+
+        // The end of the page that starts at `pageStart` and that the table goes on past: where the next one starts, where
+        // this one's cells end, and what of them goes on below that start.
+        public (double at, double end, List<Rect> over) NextPage(TableBlock tb, in TableLayout tl, double pageStart)
+        {
+            double limit = pageStart + pageHeight, at = InTable(tb, tl, limit, pageStart);
+            // A row kept whole beside a merged cell begins a page that ends a few pixels on where that cell goes on with what has
+            // no room there either: a page with nothing on it. That row is split in any case, so it is split here.
+            if (CellsAcross(tb, tl, at).Any())
+            {
+                _wholeRows = false;
+                double split = InTable(tb, tl, limit, pageStart);
+                _wholeRows = true;
+                if (split > at + BreakEps && split <= limit + BreakEps && InTable(tb, tl, at + pageHeight, at) <= split + BreakEps) at = split;
+            }
+            double end = at;
+            var over = new List<Rect>();
+            foreach (var (r, c, rect) in CellsAcross(tb, tl, at)) AddOver(tb.Cells[r][c], rect, at, over);
+            foreach (var o in over) end = Math.Max(end, o.Bottom);
+            return (at, Math.Min(end, limit), over);
+        }
+
+        // Where a page with room down to `limit` ends in the table, which goes on past it: at a row that fits a page, or at
+        // the first thing in the cells that is not above the limit.
+        private double InTable(TableBlock tb, in TableLayout tl, double limit, double pageStart)
+        {
+            int row = RowAt(tl, limit);
+            double top = tl.RowY[row], at = tl.RowY[row + 1];
+            bool whole = top >= limit - BreakEps || (_wholeRows && Fits(tl, row, pageStart));
+            if (whole) at = top;
+            foreach (var (r, c, rect) in CellsAcross(tb, tl, limit))
+                if (!whole || rect.Y < top - BreakEps) // not the cells of a row that moves whole
+                    at = Math.Min(at, InCell(tb.Cells[r][c], rect, limit, pageStart));
+            // Not between a row's edge and its first line; and a row that fits a page is not split for the sake of a merged
+            // cell beside it (except to see where it would be, NextPage).
+            if (!_wholeRows) return at;
+            int cut = RowAt(tl, at);
+            top = tl.RowY[cut];
+            if (top > pageStart + BreakEps && at > top + BreakEps && (at <= top + CellPad + BreakEps || Fits(tl, cut, pageStart))) at = top;
+            return at;
+        }
+
+        private bool Fits(in TableLayout tl, int row, double pageStart)
+            => tl.RowY[row + 1] - tl.RowY[row] <= pageHeight + BreakEps && tl.RowY[row] > pageStart + BreakEps;
+
+        // The first of `count` that ends below y, by where each ends; `count` when none does.
+        private static int FirstBelow(int count, Func<int, double> bottom, double y)
+        {
+            int lo = 0, hi = count;
+            while (lo < hi) { int mid = (lo + hi) >> 1; if (bottom(mid) > y + BreakEps) hi = mid; else lo = mid + 1; }
+            return lo;
+        }
+
+        private static int RowAt(TableLayout tl, double y) => Math.Min(FirstBelow(tl.RowY.Length - 1, r => tl.RowY[r + 1], y), tl.RowY.Length - 2);
+
+        // The cells that begin above `y` and end below it. (By row, not all of them: a table may have thousands.)
+        private IEnumerable<(int r, int c, Rect rect)> CellsAcross(TableBlock tb, TableLayout tl, double y)
+        {
+            if (!_spans.TryGetValue(tb, out var spans)) _spans[tb] = spans = tl.AnchorRects.FindAll(a => tb.SpanOf(a.r, a.c).rs > 1);
+            int row = RowAt(tl, y);
+            if (tl.RowY[row] < y - BreakEps && tl.RowY[row + 1] > y + BreakEps)
+                for (int i = FirstBelow(tl.AnchorRects.Count, a => tl.AnchorRects[a].r, row - 1); i < tl.AnchorRects.Count && tl.AnchorRects[i].r == row; i++)
+                    if (tb.SpanOf(row, tl.AnchorRects[i].c).rs <= 1) yield return tl.AnchorRects[i];
+            foreach (var a in spans)
+                if (tl.RowY[a.r] < y - BreakEps && tl.RowY[Math.Min(a.r + tb.SpanOf(a.r, a.c).rs, tb.Rows)] > y + BreakEps) yield return a;
+        }
+
+        // Where the blocks of a cell stand: as the walks that draw it and look for a click in it place them.
+        private List<CellSlot> Slots(TableCell cell, Rect rect)
+        {
+            if (_slots.TryGetValue(cell, out var slots)) return slots;
+            _slots[cell] = slots = new List<CellSlot>(cell.Blocks.Count);
+            double y = rect.Y + CellPad + editor.CellContentOffsetY(cell, rect);
+            List<int>? ord = null;
+            foreach (var b in cell.Blocks)
+            {
+                var slot = editor.NextCellSlot(b, rect.X + CellPad, y, Math.Max(10, rect.Width - 2 * CellPad), ref ord);
+                slots.Add(slot);
+                y += slot.Height;
+            }
+            return slots;
+        }
+
+        private static int SlotAt(List<CellSlot> slots, double y) => FirstBelow(slots.Count, i => slots[i].Y + slots[i].Height, y);
+
+        // The top of the first line, picture, rule or row of the cell that does not end above the limit; infinity when all do.
+        // One that began the page and is taller than it has had its page: what comes after it.
+        private double InCell(TableCell cell, Rect rect, double limit, double pageStart)
+        {
+            var slots = Slots(cell, rect);
+            int i = SlotAt(slots, limit);
+            if (i == slots.Count) return double.PositiveInfinity;
+            double top = slots[i].Y, after = i + 1 < slots.Count ? slots[i + 1].Y : double.PositiveInfinity;
+            if (top >= limit - BreakEps) return top;
+            // What begins under the padding of a cell that begins the page begins it too: else that page held the padding alone.
+            if (rect.Y <= pageStart + BreakEps) pageStart = Math.Max(pageStart, rect.Y + CellPad);
+            switch (cell.Blocks[i])
+            {
+                case Paragraph p:
+                    var bottoms = editor.ParagraphLines(p, slots[i].ParaWidth).bottoms;
+                    double LineTop(int l) => l == 0 ? top : top + bottoms[l - 1];
+                    int line = FirstBelow(bottoms.Length, l => top + bottoms[l], limit);
+                    if (LineTop(line) <= pageStart + BreakEps) line++;
+                    return line < bottoms.Length ? LineTop(line) : after;
+                case TableBlock nt:
+                    return InTable(nt, slots[i].Table!.Value, limit, pageStart);
+                default:
+                    return top > pageStart + BreakEps ? top : after;
+            }
+        }
+
+        // What began above `y` in the cell and goes on below it.
+        private void AddOver(TableCell cell, Rect rect, double y, List<Rect> over)
+        {
+            var slots = Slots(cell, rect);
+            int i = SlotAt(slots, y);
+            if (i == slots.Count || slots[i].Y >= y - SliceEdge) return; // by as much as ItemOnPage lets a page begin with
+            double top = slots[i].Y, bottom = top + slots[i].Height;
+            if (cell.Blocks[i] is TableBlock nt)
+            {
+                var tl = slots[i].Table!.Value;
+                foreach (var (r, c, inner) in CellsAcross(nt, tl, y)) AddOver(nt.Cells[r][c], inner, y, over);
+                return;
+            }
+            if (cell.Blocks[i] is Paragraph p)
+            {
+                var bottoms = editor.ParagraphLines(p, slots[i].ParaWidth).bottoms;
+                int line = FirstBelow(bottoms.Length, l => top + bottoms[l], y);
+                if (line >= bottoms.Length || (line > 0 && top + bottoms[line - 1] >= y - SliceEdge)) return;
+                bottom = top + bottoms[line];
+            }
+            over.Add(new Rect(rect.X, y, rect.Width, bottom - y));
+        }
     }
 }

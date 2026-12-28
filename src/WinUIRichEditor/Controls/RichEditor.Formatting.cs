@@ -531,10 +531,8 @@ public partial class RichEditor
         if (_caret.Paragraph is not { } p) return new StyleTarget(null, null, false);
         string plain = BuildPlain(p);
         int off = Math.Clamp(_caret.Offset, 0, plain.Length);
-        static bool IsWord(char ch) => char.IsLetterOrDigit(ch) || ch == '_';
-        bool inWord = (off < plain.Length && IsWord(plain[off])) || (off > 0 && IsWord(plain[off - 1]));
-        if (!inWord) return new StyleTarget(null, null, true);
         var (ws, we) = WordBoundsAt(plain, off);
+        if (ws == we) return new StyleTarget(null, null, true);
         return new StyleTarget(null, new TextRange(new TextPointer(p, ws), new TextPointer(p, we)), false);
     }
 
@@ -623,12 +621,13 @@ public partial class RichEditor
         }
     }
 
+    // Empty (off, off) where no word touches the place. By each character's own letter: the marks on it are part of it.
     private static (int start, int end) WordBoundsAt(string s, int off)
     {
-        static bool IsWord(char ch) => char.IsLetterOrDigit(ch) || ch == '_';
-        int a = Math.Clamp(off, 0, s.Length), b = a;
-        while (a > 0 && IsWord(s[a - 1])) a--;
-        while (b < s.Length && IsWord(s[b])) b++;
+        bool IsWord(int i) => s[i] == '_' || (System.Text.Rune.TryGetRuneAt(s, i, out var letter) && System.Text.Rune.IsLetterOrDigit(letter));
+        int a = CharacterStart(s, Math.Clamp(off, 0, s.Length)), b = a;
+        while (a > 0 && StepOffset(s, a, forward: false) is var before && IsWord(before)) a = before;
+        while (b < s.Length && IsWord(b)) b = StepOffset(s, b, forward: true);
         return (a, b);
     }
 

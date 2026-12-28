@@ -10,6 +10,8 @@ using Microsoft.UI.Xaml;
 using Microsoft.Graphics.Canvas;
 using WinUIRichEditor.Controls;
 using WinUIRichEditor.Documents;
+using TabAlignment = WinUIRichEditor.Documents.TabAlignment; // not Microsoft.UI.Text's
+using TabLeader = WinUIRichEditor.Documents.TabLeader;
 
 namespace WinUIRichEditor.Formatters;
 
@@ -98,6 +100,7 @@ public static class DocumentSerializer
                 MarginRight = Unless(ps.Margin.Right, PageSetup.DefaultMargin.Right),
                 MarginBottom = Unless(ps.Margin.Bottom, PageSetup.DefaultMargin.Bottom),
             };
+        if (document.DefaultTabStop > 0 && double.IsFinite(document.DefaultTabStop)) dto.DefaultTabStop = document.DefaultTabStop;
         return dto;
     }
 
@@ -202,6 +205,7 @@ public static class DocumentSerializer
                 ShowPageNumbers = psd.ShowPageNumbers,
                 Margin = ReadMargin(psd),
             };
+        if (dto?.DefaultTabStop > 0) doc.DefaultTabStop = dto.DefaultTabStop.Value;
         // A file without the HeadingFormat marker (older, or upstream's) is read as it is — the marker's
         // absence stays on the document, and the EDITOR converts it when it receives it (OnDocumentAssigned).
         // Converting here broke the native formats' contract, a document read back exactly as it was saved
@@ -328,7 +332,13 @@ public static class DocumentSerializer
             Background = ColorToString(p.Background),
             Indent = Unless(p.Indent, 0),
             IsQuote = Unless(p.IsQuote, false),
-            ListLevel = Unless(p.ListLevel, 0)
+            ListLevel = Unless(p.ListLevel, 0),
+            TabStops = p.TabStops.Count == 0 ? null : p.TabStops.Select(t => new TabStopDto
+            {
+                Position = t.Position,
+                Align = t.Alignment == TabAlignment.Left ? null : t.Alignment.ToString(),
+                Leader = t.Leader == TabLeader.None ? null : t.Leader.ToString()
+            }).ToList()
         };
         foreach (var inline in p.Inlines)
         {
@@ -338,7 +348,7 @@ public static class DocumentSerializer
                     Type = null,
                     Text = r.Text,
                     Bold = Unless(r.FontWeight.IsBold(), false),
-                    Italic = Unless(r.FontStyle == FontStyle.Italic, false),
+                    Italic = Unless(r.FontStyle != FontStyle.Normal, false), // the format has one slant, and oblique is one
                     FontSize = Unless(r.FontSize, 10),
                     Foreground = ColorToString(r.Foreground),
                     Background = ColorToString(r.Background),
@@ -428,10 +438,11 @@ public static class DocumentSerializer
                 if (d.RowHeights != null)
                     foreach (var rh in d.RowHeights)
                         tb.RowHeights.Add(double.IsFinite(rh) && rh >= 0 ? rh : 0);
+                long own = 0; // the cells the file holds
                 if (d.Cells != null)
                     foreach (var rowD in d.Cells)
                     {
-                        if (tb.Cells.Count >= TableBlock.MaxImportCells) break; // rows × columns stays bounded (upstream #115)
+                        if (tb.Cells.Count >= TableBlock.ImportRows(int.MaxValue, own)) break; // rows with nothing in them (upstream #115)
                         var row = new List<TableCell>();
                         if (rowD == null) { tb.Cells.Add(row); continue; } // JSON null row
                         foreach (var cd in rowD)
@@ -457,6 +468,7 @@ public static class DocumentSerializer
                                 cell.VerticalAlignment = va;
                             row.Add(cell);
                         }
+                        own += row.Count;
                         tb.Cells.Add(row);
                     }
                 tb.Rows = tb.Cells.Count;
@@ -469,8 +481,6 @@ public static class DocumentSerializer
                 foreach (var row in tb.Cells) if (row.Count > maxCols) maxCols = row.Count;
                 // The widest row wins within the import bounds: one wide row padded every other row out to it
                 // (upstream round 35; measured here too).
-                long own = 0;
-                foreach (var row in tb.Cells) own += row.Count;
                 tb.Columns = cells.Columns(tb.Rows, maxCols, own);
                 foreach (var row in tb.Cells)
                     if (row.Count > tb.Columns) row.RemoveRange(tb.Columns, row.Count - tb.Columns);
@@ -526,6 +536,10 @@ public static class DocumentSerializer
             ListMarker = TryEnum<ListMarkerStyle>(d.ListMarker, out var lm) ? lm : ListMarkerStyle.Default
         };
         if (TryEnum<TextAlignment>(d.TextAlignment, out var ta)) p.TextAlignment = ta;
+        if (d.TabStops != null)
+            p.TabStops = d.TabStops.Where(t => t != null).Select(t => new TabStop(t.Position, // null: JSON null in the list
+                TryEnum<TabAlignment>(t.Align, out var align) ? align : TabAlignment.Left,
+                TryEnum<TabLeader>(t.Leader, out var leader) ? leader : TabLeader.None)).ToArray();
         if (d.Inlines != null)
             foreach (var id in d.Inlines)
             {
@@ -674,6 +688,7 @@ internal class FlowDocumentDto
     // writes them onto the runs once when it receives the document (HeadingStyle.Materialize) — the reader
     // leaves the model as it was saved. Upstream ignores unknown properties.
     public int? HeadingFormat { get; set; }
+    public double? DefaultTabStop { get; set; } // px between the default tab positions; absent = 48
 }
 
 // Enums are serialized as their names (matching the rest of the format), so unknown future values degrade
@@ -743,6 +758,16 @@ internal class BlockDto
     public List<BlockDto>? Blocks { get; set; }
     // Table cell vertical alignment ("Center"/"Bottom"; null = Top). On both cell encodings.
     public string? VAlign { get; set; }
+
+    // Paragraph again. Last because it came last (1.5.0): the fields before it keep their order.
+    public List<TabStopDto>? TabStops { get; set; } // omitted when there are none
+}
+
+internal class TabStopDto
+{
+    public double Position { get; set; } // px from the paragraph's text start
+    public string? Align { get; set; } // omitted when Left
+    public string? Leader { get; set; } // omitted when None
 }
 
 internal class InlineDto

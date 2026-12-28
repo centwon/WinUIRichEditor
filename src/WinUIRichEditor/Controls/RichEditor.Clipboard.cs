@@ -303,7 +303,7 @@ public partial class RichEditor
                             try
                             {
                                 string cfhtml0 = await RetryWhileClipboardBusyAsync(() => view.GetHtmlFormatAsync().AsTask());
-                                string frag0 = HtmlFormatHelper.GetStaticFragment(cfhtml0);
+                                string frag0 = ExtractHtmlFragment(cfhtml0);
                                 if (!string.IsNullOrWhiteSpace(frag0))
                                 {
                                     var hd = await HtmlDocumentFormatter.ParseHtmlAsync(frag0, AllowImages && AllowLocalFileImagesOnPaste, AllowImages && AllowRemoteImagesOnPaste);
@@ -334,7 +334,7 @@ public partial class RichEditor
             try
             {
                 string cfhtml = await RetryWhileClipboardBusyAsync(() => view.GetHtmlFormatAsync().AsTask());
-                string fragment = HtmlFormatHelper.GetStaticFragment(cfhtml);
+                string fragment = ExtractHtmlFragment(cfhtml);
                 if (!string.IsNullOrWhiteSpace(fragment))
                 {
                     // Async: remote (http) images download off the UI thread so a slow network can't freeze
@@ -587,10 +587,6 @@ public partial class RichEditor
         // The rows are the lines; another break character inside a field is a line break in that cell.
         for (int i = 0; i < lines.Count; i++) lines[i] = NormalizeLineBreaks(lines[i]);
 
-        int cols = Math.Min(TableBlock.MaxImportColumns, lines.Max(l => l.Split('\t').Length));
-        int rows = Math.Min(lines.Count, TableBlock.MaxImportCells / Math.Max(1, cols));
-        if (rows < lines.Count) lines.RemoveRange(rows, lines.Count - rows);
-
         // A cell block is where the grid starts, not a bound: rows are added past it as from a caret in a cell (as
         // upstream, 2026-12-03 — filling only the block put one value into a one-cell F5 block).
         if (CellBlockSelection() is { } cb)
@@ -621,6 +617,7 @@ public partial class RichEditor
             return;
         }
 
+        int cols = new ImportCellBudget().Columns(lines.Count, lines.Max(ValuesIn), lines.Sum(l => (long)ValuesIn(l)));
         var tb = new TableBlock(lines.Count, cols);
         for (int r = 0; r < lines.Count; r++)
         {
@@ -631,20 +628,22 @@ public partial class RichEditor
         InsertBlockAtCaret(tb);
     }
 
-    // Fills the table from the anchor of (startR, startC), a line per row: rows are added at the bottom within the cell
-    // bound, values past the right edge are dropped. A merged cell takes one value (its anchor), and a value that lands
+    private static int ValuesIn(string line) => line.Count(c => c == '\t') + 1;
+
+    // Fills the table from the anchor of (startR, startC), a line per row: rows are added at the bottom, as many as the lines
+    // take (short lines to a wide table: within the bound of ImportCellBudget), values past the right edge are dropped. A merged cell takes one value (its anchor), and a value that lands
     // on a cell covered from above is dropped, so the rest of the line keeps its columns. A filled cell keeps its first
     // paragraph's format and the format typing there would use; a link is not kept. (As upstream,
     // 2026-12-03: a merge took a value per column it spanned, and every format was lost.)
     private void FillTableCellsFromTsv(TableBlock tb, int startR, int startC, List<string> lines)
     {
         var (r0, c0) = tb.AnchorOf(startR, startC);
-        int maxRows = Math.Max(tb.Rows, TableBlock.MaxImportCells / Math.Max(1, tb.Columns));
+        long room = (TableBlock.MaxImportCells + 2 * lines.Sum(l => (long)ValuesIn(l))) / Math.Max(1, tb.Columns);
+        tb.AppendRows((int)Math.Min(room, r0 + lines.Count - tb.Rows));
         Paragraph? lastPara = null;
         int r = r0;
-        for (int li = 0; li < lines.Count && r < maxRows; li++, r++)
+        for (int li = 0; li < lines.Count && r < tb.Rows; li++, r++)
         {
-            while (r >= tb.Rows) tb.InsertRow(tb.Rows);
             var parts = lines[li].Split('\t');
             int c = c0;
             for (int pi = 0; pi < parts.Length && c < tb.Columns; pi++)
@@ -750,6 +749,48 @@ public partial class RichEditor
     // The HTML parser still allows paths under %TEMP% even when this is false — Word/HWP CF_HTML
     // reference the images they just copied via clipboard temp files (see HtmlDocumentFormatter.LoadImage).
     private bool AllowLocalFileImagesOnPaste => false;
+
+    // The copied part of CF_HTML: between its two comments, or where the header says. HtmlFormatHelper.GetStaticFragment cuts
+    // the same part but cleans it as well: a picture written into the page lost its address (<img src="data:…">), hidden text
+    // its `hidden`, a percent-encoded path its letters, and a style what that function does not know. The reader takes markup
+    // from anywhere and leaves scripts and script links out itself.
+    internal static string ExtractHtmlFragment(string raw)
+    {
+        const string startMark = "<!--StartFragment-->", endMark = "<!--EndFragment-->";
+        raw = raw.TrimEnd('\0');
+        // The first and the LAST: a page keeps the comments of what was once pasted into it.
+        int from = raw.IndexOf(startMark, StringComparison.OrdinalIgnoreCase), to = raw.LastIndexOf(endMark, StringComparison.OrdinalIgnoreCase);
+        bool marked = from >= 0 && to >= from + startMark.Length;
+        if (marked) from += startMark.Length;
+
+        if (!raw.StartsWith("Version:", StringComparison.OrdinalIgnoreCase)) return marked ? raw[from..to] : raw;
+        int markup = raw.IndexOf('<');
+        if (markup < 0) return ""; // a header and nothing else
+
+        // The header wins when what it states holds the comments (which are then the page's own); the comments when it does not:
+        // programs that count letters for bytes state a place inside or before the text.
+        int start = CharAt(raw, HeaderNumber(raw.AsSpan(0, markup), "StartFragment:")), end = CharAt(raw, HeaderNumber(raw.AsSpan(0, markup), "EndFragment:"));
+        if (start >= markup && end >= start && (!marked || (start <= from && end >= to))) return raw[start..end];
+        return marked ? raw[from..to] : raw[markup..];
+    }
+
+    private static long HeaderNumber(ReadOnlySpan<char> header, string name)
+    {
+        int at = header.IndexOf(name, StringComparison.OrdinalIgnoreCase);
+        if (at < 0) return -1;
+        var rest = header[(at + name.Length)..];
+        int line = rest.IndexOfAny('\r', '\n');
+        return long.TryParse(line < 0 ? rest : rest[..line], System.Globalization.NumberStyles.AllowLeadingWhite | System.Globalization.NumberStyles.AllowTrailingWhite,
+            System.Globalization.CultureInfo.InvariantCulture, out long n) ? n : -1;
+    }
+
+    // Where in the string a place counted in UTF-8 bytes is, or -1 when it is outside or inside a character.
+    private static int CharAt(string s, long bytes)
+    {
+        int i = 0;
+        for (; bytes > 0 && i < s.Length; i++) bytes -= s[i] < 0x80 ? 1 : s[i] < 0x800 || char.IsSurrogate(s[i]) ? 2 : 3;
+        return bytes == 0 ? i : -1;
+    }
 
     // Whether a parsed document contains any image (block or inline, at any table nesting depth).
     private static bool HasAnyImage(FlowDocument d)
@@ -1053,13 +1094,7 @@ public partial class RichEditor
     // headings, alignment, indent, background, and pasted-back inline pictures.
     private static Paragraph CloneParagraphRange(Paragraph p, int from, int to)
     {
-        var np = new Paragraph
-        {
-            MarginTop = p.MarginTop, MarginBottom = p.MarginBottom, MarginRight = p.MarginRight,
-            TextAlignment = p.TextAlignment, LineHeight = p.LineHeight, LineSpacing = p.LineSpacing,
-            ListType = p.ListType, ListMarker = p.ListMarker, HeadingLevel = p.HeadingLevel,
-            Background = p.Background, Indent = p.Indent, IsQuote = p.IsQuote, ListLevel = p.ListLevel,
-        };
+        var np = p.CloneFormat();
         int idx = 0;
         foreach (var inl in p.Inlines)
         {
@@ -1091,6 +1126,7 @@ public partial class RichEditor
     private void InsertDocumentAtCaret(FlowDocument pd)
     {
         if (Document == null || _caret.Paragraph == null) return;
+        ClearObjectSelection(); // see InsertTextCore
         var p = _caret.Paragraph;
         TableNesting.Flatten(pd.Blocks, Math.Max(0, TableNesting.Max - TableNesting.DepthAt(p)));
         var pasted = pd.Blocks;
@@ -1205,6 +1241,7 @@ public partial class RichEditor
     private void InsertPlainNoUndo(string text)
     {
         if (_caret.Paragraph is not { } p) return;
+        ClearObjectSelection(); // see InsertTextCore
         text = NormalizeLineBreaks(text);
         int at = _caret.Offset;
         TryInsertTextCore(p, text, at);
@@ -1257,8 +1294,8 @@ public partial class RichEditor
     // any web page or Word document pasted in. (Decided 2026-09-12. Upstream drops inline images from
     // in-app paste only.)
     // NOT for content already in the document: a text drag moves it (DragText also splices through
-    // InsertDocumentAtCaret, and adapting there would delete a picture the user merely moved), and
-    // opening a document (Load*) is not an insert.
+    // InsertDocumentAtCaret, and adapting there would delete a picture the user merely moved; with Ctrl it copies,
+    // and that is adapted), and opening a document (Load*) is not an insert.
     // `emptied`: the flags removed everything the content had — the caller then inserts nothing, so the
     // paste leaves no empty undo step and no modified flag behind.
     private FlowDocument AdaptToCapabilities(FlowDocument pd, out bool emptied)
