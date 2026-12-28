@@ -12,6 +12,7 @@ namespace WinUIRichEditor;
 /// RichEditorLocalization.Register("ja", new Dictionary&lt;string, string&gt; { ["Copy"] = "コピー", ... });
 /// RichEditorLocalization.Language = "ja";
 /// </code>
+/// A culture's name is fine too: "ko-KR" uses "ko" unless "ko-KR" itself is registered.
 /// Unknown languages and missing keys fall back to English. Plain dictionaries (no .resx /
 /// satellite assemblies) keep this Native-AOT safe.
 /// </summary>
@@ -497,7 +498,8 @@ public static class RichEditorLocalization
     private static string _language = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
 
     /// <summary>
-    /// Active UI language as an ISO 639-1 two-letter code. Defaults to the OS UI culture.
+    /// Active UI language: an ISO 639-1 two-letter code, or a culture's name ("ko-KR", "ko_KR"), whose language is
+    /// used for what is not registered under the name itself. Defaults to the OS UI culture.
     /// Unregistered languages fall back to English per key. Setting this raises
     /// <see cref="LanguageChanged"/> so live chrome (e.g. <see cref="Controls.RichEditorToolbar"/>) rebuilds.
     /// </summary>
@@ -536,11 +538,15 @@ public static class RichEditorLocalization
                 Tables[language] = table = new Dictionary<string, string>();
             foreach (var (key, value) in strings)
                 table[key] = value;
-            notify = string.Equals(language, _language, StringComparison.OrdinalIgnoreCase);
+            notify = string.Equals(language, _language, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(language, WithoutRegion(_language), StringComparison.OrdinalIgnoreCase);
         }
         if (notify)
             LanguageChanged?.Invoke(null, EventArgs.Empty);
     }
+
+    // "ko" of "ko-KR", "ko_KR" or "ko-Kore-KR".
+    private static string WithoutRegion(string language) => language.Split('-', '_')[0];
 
     /// <summary>Returns the string for <paramref name="key"/> in the active language,
     /// falling back to English, then to the key itself.</summary>
@@ -550,6 +556,7 @@ public static class RichEditorLocalization
         lock (SyncRoot)
         {
             if (Tables.TryGetValue(_language, out var table) && table.TryGetValue(key, out var s)) return s;
+            if (Tables.TryGetValue(WithoutRegion(_language), out table) && table.TryGetValue(key, out s)) return s;
             if (Tables["en"].TryGetValue(key, out var en)) return en;
             return key;
         }

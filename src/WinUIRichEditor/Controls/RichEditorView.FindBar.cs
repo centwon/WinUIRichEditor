@@ -3,6 +3,8 @@ using Windows.System;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 
 namespace WinUIRichEditor.Controls;
 
@@ -21,13 +23,27 @@ public partial class RichEditorView
     private Button? _prevBtn, _nextBtn, _closeBtn, _replaceBtn, _replaceAllBtn;
 
     // Read-only or find switched off while the bar is open (upstream #115): replace is no longer possible, or the bar
-    // itself no longer is. Called from the editor's StatusChanged, which both changes raise.
+    // itself no longer is. Called from the editor's StatusChanged, which both changes raise, and so does whatever the match
+    // counter follows: an edit (upstream #117), and a match gone to with F3 in the editor or left by a click.
     private void SyncFindBarState()
     {
         if (_findBar == null || _findBarHost.Visibility != Visibility.Visible) return;
-        if (!Editor.AllowFindReplace) { HideFindBar(); return; }
+        if (!Editor.AllowFindReplace) { CloseFindBar(); return; }
         if (_expandReplace != null) _expandReplace.Visibility = Editor.IsReadOnly ? Visibility.Collapsed : Visibility.Visible;
         if (Editor.IsReadOnly && _replaceRow != null) SetReplaceVisible(false);
+        UpdateMatchLabel();
+    }
+
+    // Closed by a setting: the focus is the editor's only if it was in the bar, and some other control's otherwise.
+    private void CloseFindBar()
+    {
+        if (_findBarHost.Visibility != Visibility.Visible) return;
+        bool typedIn = false;
+        for (var at = XamlRoot is { } root ? FocusManager.GetFocusedElement(root) as DependencyObject : null; at != null && !typedIn; at = VisualTreeHelper.GetParent(at))
+            typedIn = at == _findBarHost;
+        if (typedIn) { HideFindBar(); return; }
+        _findBarHost.Visibility = Visibility.Collapsed;
+        Editor.ClearFindHighlight();
     }
 
     // The bar is built once, so a language switch left its labels in the old language (upstream #115).
@@ -49,7 +65,7 @@ public partial class RichEditorView
     private TextBlock? _matchLabel;      // "n/m" match counter (browser-style)
 
     /// <summary>When false, Ctrl+F/Ctrl+H do not open the built-in bar (for hosts with their own find
-    /// UI subscribed to <see cref="RichEditor.FindRequested"/>). Default true.</summary>
+    /// UI subscribed to <see cref="RichEditor.FindRequested"/>), and one that is open closes. Default true.</summary>
     public bool ShowBuiltInFindBar
     {
         get => (bool)GetValue(ShowBuiltInFindBarProperty);
@@ -58,7 +74,8 @@ public partial class RichEditorView
 
     /// <summary>Identifies the <see cref="ShowBuiltInFindBar"/> dependency property.</summary>
     public static readonly DependencyProperty ShowBuiltInFindBarProperty = DependencyProperty.Register(
-        nameof(ShowBuiltInFindBar), typeof(bool), typeof(RichEditorView), new PropertyMetadata(true));
+        nameof(ShowBuiltInFindBar), typeof(bool), typeof(RichEditorView),
+        new PropertyMetadata(true, (d, e) => { if (!(bool)e.NewValue) ((RichEditorView)d).CloseFindBar(); }));
 
     private static string L(string key) => RichEditorLocalization.GetString(key);
 
@@ -110,7 +127,7 @@ public partial class RichEditorView
     private void UpdateMatchLabel()
     {
         if (_matchLabel == null) return;
-        var (cur, total) = Editor.GetFindMatchPosition();
+        var (cur, total) = Editor.FindMatchPosition();
         _matchLabel.Text = total == 0 ? "0" : cur > 0 ? $"{cur}/{total}" : total.ToString();
     }
 

@@ -1,8 +1,7 @@
 namespace WinUIRichEditor.Documents;
 
 /// <summary>Reads an image's pixel dimensions directly from its encoded header — synchronously and
-/// without a GPU device. The Avalonia port decoded a whole <c>Bitmap</c> just to read <c>.Size</c>;
-/// a Win2D <c>CanvasBitmap</c> is device-bound and async, so the importers (HTML/RTF) read the natural
+/// without a GPU device. A Win2D <c>CanvasBitmap</c> is device-bound and async, so the importers (HTML/RTF) read the natural
 /// size from the header here and defer the actual GPU decode to the render layer.</summary>
 internal static class ImageInfo
 {

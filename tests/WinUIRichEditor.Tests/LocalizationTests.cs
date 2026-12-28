@@ -49,6 +49,62 @@ public class LocalizationTests
         Assert.Equal("Paste", RichEditorLocalization.GetString("Paste"));
     });
 
+    private static void In(string language, Action check) => WithLanguage(() =>
+    {
+        RichEditorLocalization.Language = "en";
+        RichEditorLocalization.Language = language;
+        Assert.Equal(language, RichEditorLocalization.Language); // what was set, not what it was found under
+        check();
+    });
+
+    // "ko-KR", the name of a culture, was looked for as it stands, not found, and everything was in English.
+    [Theory]
+    [InlineData("ko-KR", "복사")]
+    [InlineData("ko_KR", "복사")]
+    [InlineData("KO-kr", "복사")]
+    [InlineData("es-419", "Copiar")]
+    [InlineData("en-US", "Copy")]
+    [InlineData("fr-FR", "Copy")] // no French either
+    [InlineData("kok-IN", "Copy")] // Konkani is not Korean
+    [InlineData("-", "Copy")]
+    public void ARegion_UsesItsLanguage(string language, string copy)
+        => In(language, () => Assert.Equal(copy, RichEditorLocalization.GetString("Copy")));
+
+    // The name as registered comes first; what it does not have comes from its language, then from English.
+    [Fact]
+    public void ANameRegisteredWithItsRegion_Wins()
+    {
+        RichEditorLocalization.Register("qaa", new System.Collections.Generic.Dictionary<string, string> { ["Copy"] = "qaa copy", ["Paste"] = "qaa paste" });
+        RichEditorLocalization.Register("qaa-Hant-TW", new System.Collections.Generic.Dictionary<string, string> { ["Copy"] = "TW copy" });
+        In("qaa-Hant-TW", () =>
+        {
+            Assert.Equal("TW copy", RichEditorLocalization.GetString("Copy"));
+            Assert.Equal("qaa paste", RichEditorLocalization.GetString("Paste"));
+            Assert.Equal("Cut", RichEditorLocalization.GetString("Cut"));
+        });
+        In("qaa-Hant-HK", () => Assert.Equal("qaa copy", RichEditorLocalization.GetString("Copy")));
+        In("qaa", () => Assert.Equal("qaa copy", RichEditorLocalization.GetString("Copy")));
+    }
+
+    // Strings registered for the language while a region of it is shown reach what is on screen.
+    [Fact]
+    public void RegisteringTheLanguage_IsAnnouncedToItsRegion() => In("qab-ZY", () =>
+    {
+        int raised = 0;
+        void Handler(object? s, EventArgs e) => raised++;
+        RichEditorLocalization.LanguageChanged += Handler;
+        try
+        {
+            RichEditorLocalization.Register("qab", new System.Collections.Generic.Dictionary<string, string> { ["Copy"] = "qab copy" });
+            Assert.Equal(1, raised);
+            RichEditorLocalization.Register("qab-ZZ", new System.Collections.Generic.Dictionary<string, string> { ["Copy"] = "other" });
+            RichEditorLocalization.Register("qa", new System.Collections.Generic.Dictionary<string, string> { ["Copy"] = "other" });
+            Assert.Equal(1, raised);
+        }
+        finally { RichEditorLocalization.LanguageChanged -= Handler; }
+        Assert.Equal("qab copy", RichEditorLocalization.GetString("Copy"));
+    });
+
     // The guard for the move: nothing outside the control-test collection may write the language again.
     [Fact]
     public void OnlySerializedTestClasses_SetTheLanguage()

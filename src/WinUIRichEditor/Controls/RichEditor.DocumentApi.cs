@@ -184,6 +184,7 @@ public partial class RichEditor
             HtmlDocumentFormatter.ParseHtml(html, AllowImages && AllowLocalFileImages, AllowImages && AllowRemoteImagesOnPaste, allowTempFileImages: false),
             out bool emptied);
         if (parsed.Blocks.Count == 0 || emptied) return;
+        if (parsed.Blocks is [Paragraph only] && IsBlank(only)) return; // it would join the caret's line, and has nothing to add
         PushUndo(null);
         InsertDocumentAtCaret(FitWebTables(parsed));
         AfterEdit();

@@ -27,7 +27,7 @@
     <Company>centwon</Company>
     <Product>WinUIRichEditor</Product>
     <Title>WinUIRichEditor</Title>
-    <Description>A from-scratch rich text editor control for WinUI 3, rendered with Win2D (CanvasVirtualControl / CanvasTextLayout). A port of AvaloniaRichEditor: text/paragraph formatting, tables (nested, colspan/rowspan, resize), inline &amp; block images, hyperlinks, undo/redo, CJK/Korean IME, clipboard (rich/HTML/RTF), page view, print/PDF, find, and drop-in host controls. Byte-compatible .flow document format. Native AOT ready.</Description>
+    <Description>A from-scratch rich text editor control for WinUI 3, rendered with Win2D (CanvasVirtualControl / CanvasTextLayout): text/paragraph formatting, tables (nested, colspan/rowspan, resize), inline &amp; block images, hyperlinks, undo/redo, CJK/Korean IME, clipboard (rich/HTML/RTF), page view, print/PDF, find, and drop-in host controls. .flow document format, byte-compatible with AvaloniaRichEditor. Native AOT ready.</Description>
     <Copyright>Copyright (c) 2026 centwon</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageProjectUrl>https://github.com/centwon/WinUIRichEditor</PackageProjectUrl>
@@ -36,7 +36,7 @@
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageTags>winui;winui3;win2d;richtextbox;richtext;rich-text-editor;editor;wysiwyg;flowdocument;rtf;directwrite</PackageTags>
-    <PackageReleaseNotes>Host API: SelectAll, DeleteSelection, the HyperlinkClicked event and Run.Tag. Many fixes from several full audits: undo that could lose text, network addresses in imported HTML pictures, HTML and RTF round trips, tables, the page view, and speed in large documents. Behaviour changes to check: a new RichEditor starts with an empty document (Document was null); a paper picked in the toolbar marks the document modified; footnotes in RTF are gathered at the end. Full notes: https://github.com/centwon/WinUIRichEditor/blob/main/CHANGELOG.md</PackageReleaseNotes>
+    <PackageReleaseNotes>Host API: SelectAll, DeleteSelection, the HyperlinkClicked event and Run.Tag. Tab stops are read from and written to RTF and JSON (not laid out yet). Many fixes from several full audits: undo that could lose text, network addresses in imported HTML pictures, HTML and RTF round trips, tables, the page view, and speed in large documents. Behaviour changes to check: a new RichEditor starts with an empty document (Document was null); a paper picked in the toolbar marks the document modified; footnotes in RTF are gathered at the end. Full notes: https://github.com/centwon/WinUIRichEditor/blob/main/CHANGELOG.md</PackageReleaseNotes>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>

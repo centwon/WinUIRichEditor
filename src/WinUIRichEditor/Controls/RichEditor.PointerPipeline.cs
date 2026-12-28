@@ -95,7 +95,7 @@ public partial class RichEditor
     private static extern uint GetWindowThreadProcessId(System.IntPtr hWnd, out uint processId);
 
     /// <summary>Ends whatever drag is live when the step says the app is in the background, as a lost capture
-    /// does upstream — a resize keeps the size it reached, a table draw or a drop is abandoned — and lets go of
+    /// would — a resize keeps the size it reached, a table draw or a drop is abandoned — and lets go of
     /// the pointer. Returns <see langword="true"/> when it ended one; the event is then spent.</summary>
     private bool EndDragsIfAppInactive(PointerStep s)
     {

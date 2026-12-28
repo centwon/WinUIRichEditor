@@ -684,3 +684,26 @@ WinUIRichEditor.Controls.RichEditor.DeleteSelection() -> void
 WinUIRichEditor.Controls.RichEditor.HyperlinkClicked -> System.EventHandler<WinUIRichEditor.Controls.HyperlinkClickedEventArgs!>?
 WinUIRichEditor.Controls.RichEditor.SelectAll() -> void
 WinUIRichEditor.Controls.RichEditor.SetRunTag(string? tag) -> void
+WinUIRichEditor.Documents.FlowDocument.DefaultTabStop.get -> double
+WinUIRichEditor.Documents.FlowDocument.DefaultTabStop.set -> void
+WinUIRichEditor.Documents.Paragraph.TabStops.get -> System.Collections.Generic.IReadOnlyList<WinUIRichEditor.Documents.TabStop>!
+WinUIRichEditor.Documents.Paragraph.TabStops.set -> void
+WinUIRichEditor.Documents.TabAlignment
+WinUIRichEditor.Documents.TabAlignment.Center = 1 -> WinUIRichEditor.Documents.TabAlignment
+WinUIRichEditor.Documents.TabAlignment.Decimal = 3 -> WinUIRichEditor.Documents.TabAlignment
+WinUIRichEditor.Documents.TabAlignment.Left = 0 -> WinUIRichEditor.Documents.TabAlignment
+WinUIRichEditor.Documents.TabAlignment.Right = 2 -> WinUIRichEditor.Documents.TabAlignment
+WinUIRichEditor.Documents.TabLeader
+WinUIRichEditor.Documents.TabLeader.Dot = 1 -> WinUIRichEditor.Documents.TabLeader
+WinUIRichEditor.Documents.TabLeader.Hyphen = 2 -> WinUIRichEditor.Documents.TabLeader
+WinUIRichEditor.Documents.TabLeader.None = 0 -> WinUIRichEditor.Documents.TabLeader
+WinUIRichEditor.Documents.TabLeader.Underline = 3 -> WinUIRichEditor.Documents.TabLeader
+WinUIRichEditor.Documents.TabStop
+WinUIRichEditor.Documents.TabStop.Alignment.get -> WinUIRichEditor.Documents.TabAlignment
+WinUIRichEditor.Documents.TabStop.Alignment.init -> void
+WinUIRichEditor.Documents.TabStop.Leader.get -> WinUIRichEditor.Documents.TabLeader
+WinUIRichEditor.Documents.TabStop.Leader.init -> void
+WinUIRichEditor.Documents.TabStop.Position.get -> double
+WinUIRichEditor.Documents.TabStop.Position.init -> void
+WinUIRichEditor.Documents.TabStop.TabStop() -> void
+WinUIRichEditor.Documents.TabStop.TabStop(double Position, WinUIRichEditor.Documents.TabAlignment Alignment = WinUIRichEditor.Documents.TabAlignment.Left, WinUIRichEditor.Documents.TabLeader Leader = WinUIRichEditor.Documents.TabLeader.None) -> void

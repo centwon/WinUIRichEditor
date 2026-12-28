@@ -96,6 +96,7 @@ public partial class RichEditorToolbar
         _zoomFit = new ComboBoxItem { Content = Loc("FitWidth"), Tag = FitWidthTag };
         _zoom.Items.Add(_zoomFit); // fit width at the top
         foreach (var pct in ZoomLevels) _zoom.Items.Add(new ComboBoxItem { Content = pct + "%", Tag = pct });
+        WidenToEntries(_zoom);
         _zoom.SelectionChanged += (_, _) =>
         {
             if (_suppress || Target == null || _zoom!.SelectedItem is not ComboBoxItem ci) return;
@@ -116,12 +117,14 @@ public partial class RichEditorToolbar
 
         _paper = MakeCombo(120, Loc("PaperTip"));
         foreach (var (label, _) in PaperSizes) _paper.Items.Add(new ComboBoxItem { Content = label == "PaperContinuous" ? Loc(label) : label });
+        WidenToEntries(_paper);
         _paper.SelectionChanged += (_, _) => OnPaperChanged();
         strip.Children.Add(_paper);
 
         _orient = MakeCombo(86, Loc("OrientationTip"));
         _orient.Items.Add(new ComboBoxItem { Content = Loc("OrientPortrait"), Tag = RichEditorPageOrientation.Portrait });
         _orient.Items.Add(new ComboBoxItem { Content = Loc("OrientLandscape"), Tag = RichEditorPageOrientation.Landscape });
+        WidenToEntries(_orient);
         // The pickers edit the OPEN DOCUMENT's page setup, not the host's defaults (see EditDocumentPageSetup).
         _orient.SelectionChanged += (_, _) =>
         {

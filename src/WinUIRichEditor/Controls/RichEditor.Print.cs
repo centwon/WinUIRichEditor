@@ -122,7 +122,7 @@ public partial class RichEditor
             ds.Transform = Matrix3x2.CreateTranslation((float)(PagePadLeft - DocContentLeft), (float)(PagePadTop - docTop)) * paperToDevice;
             // _printMode gates all geometry recording, so this walk can't pollute hit-test caches.
             // Clip to this page's doc range so printing/PDF renders O(page), not O(document) per page.
-            DrawContentWalk(ds, docTop + SliceEdge, docTop + sliceH - SliceEdge, page: true); // only this page's blocks (see SliceEdge)
+            DrawContentWalk(ds, docTop + SliceEdge, docTop + sliceH - SliceEdge, page: Math.Clamp(pageIndex, 0, breaks.Count - 1)); // only this page's blocks (see SliceEdge)
             ds.Transform = paperToDevice;
         }
         FlushPageEdgeText(ds, new Rect(PagePadLeft, 0, PaperWidth - PagePadLeft, PaperHeight),

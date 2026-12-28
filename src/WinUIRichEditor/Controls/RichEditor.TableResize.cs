@@ -352,6 +352,16 @@ public partial class RichEditor
         return false;
     }
 
+    // `y`, or the nearest place above it that is on no row boundary. The one above a table's lowest edge may be on the edge
+    // of a table in its last row: that one was drawn, and recorded, after it.
+    private double AboveRowEdges(double x, double y)
+    {
+        foreach (var list in _rowBoundaries.Values)
+            foreach (var (_, _, rect) in list)
+                if (rect.Contains(new Point(x, y))) y = rect.Y - 1;
+        return y;
+    }
+
     // True when the point is on a table's outer LEFT or TOP border band (its right/bottom edges are the
     // last column/row resize boundaries, so only left/top select the table as a block) — a top-level table,
     // or one nested in a cell (2026-09-13: those had no border at all). Innermost first: a table in a cell

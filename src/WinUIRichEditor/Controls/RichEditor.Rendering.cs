@@ -202,10 +202,11 @@ public partial class RichEditor
     // and the loop stops past the clip, so a draw pass costs O(visible) with no per-block advance work at
     // all for off-screen content (the map froze positions at the last relayout). Hit-test rects for
     // inline objects/tables record as they draw and persist until relayout (see ClearRecordedGeometry).
-    // `page`: the bounds are one page's slice, and text that reaches past them is left for FlushPageEdgeText.
-    private void DrawContentWalk(CanvasDrawingSession ds, double clipTop, double clipBottom, bool page = false)
+    // `page`: the bounds are that page's slice, and text that reaches past them is left for FlushPageEdgeText.
+    private void DrawContentWalk(CanvasDrawingSession ds, double clipTop, double clipBottom, int page = -1)
     {
         _pageEdgeText.Clear();
+        _page = page < 0 ? null : PageBounds(page);
         if (Document == null) return;
         (_drawTop, _drawBottom) = (clipTop, clipBottom);
         double width = _layoutWidth;
@@ -223,10 +224,9 @@ public partial class RichEditor
                 double pWidth = Math.Max(10, width - 20 - px - paragraph.MarginRight);
                 var layout = BuildTextLayout(paragraph, pWidth);
                 // leftLimit 0: at the top level the quote bar sits 10px out in the page margin.
-                bool atEdge = page && ReachesPastItsLines(paragraph) is > 0 and var reach
-                    && (y - reach < clipTop || y + h + reach > clipBottom);
+                bool atEdge = ReachesPastPage(paragraph, y, h);
                 DrawParagraphContent(ds, paragraph, layout, px, y, pWidth, h, leftLimit: 0, orderedStart, drawText: !atEdge);
-                if (atEdge) _pageEdgeText.Add(d => DrawLinesOnPage(d, paragraph, layout, px, y, pWidth, clipTop, clipBottom));
+                if (atEdge) _pageEdgeText.Add(d => DrawLinesOnPage(d, paragraph, px, y, pWidth));
             }
             else if (block is ImageBlock img)
             {
@@ -261,7 +261,64 @@ public partial class RichEditor
     // 2026-12-25), and past LayoutCacheCap cells every one of them was shaped again each time. A cell, or a block in
     // one, outside the slice is stepped over by its height.
     private double _drawTop, _drawBottom;
-    private bool OutsideDrawn(double top, double bottom) => bottom < _drawTop - 2 || top > _drawBottom + 2;
+    private bool OutsideDrawn(double top, double bottom)
+        => _page is { } page ? bottom <= page.Top + SliceEdge || top >= page.Bottom - SliceEdge : bottom < _drawTop - 2 || top > _drawBottom + 2;
+
+    // The page being drawn: the part of the document on it, and how far down its cells go (PageList). Null where the
+    // document is drawn in one piece, and in a table that stands in a line, which is on that line's page whole.
+    private (double Top, double Bottom, double End)? _page;
+
+    private (double Top, double Bottom, double End) PageBounds(int page)
+    {
+        var breaks = EnsurePageBreaks();
+        double top = breaks[page];
+        return (top, page + 1 < breaks.Count ? breaks[page + 1] : double.PositiveInfinity, top + PageSliceHeight(breaks, page));
+    }
+
+    // Whether a line, a picture or a rule is on the page being drawn: the one its top is on. One taller than a page shows on
+    // each page it reaches.
+    private bool ItemOnPage(double top, double bottom)
+        => _page is not { } page || bottom - top > PaperContentHeight + SliceEdge ? !OutsideDrawn(top, bottom)
+            : top >= page.Top - SliceEdge && top < page.Bottom - SliceEdge;
+
+    // The box of a cell as far as it is on the page being drawn. The edges at the ends of the page are drawn, inside them: the
+    // clip took half of a line right on them, and a cell that goes on over the page had none there.
+    private Rect OnPage(Rect box)
+    {
+        if (_page is not { } page) return box;
+        double top = Math.Max(box.Y, page.Top + 0.5), bottom = Math.Min(box.Bottom, page.End - 0.5);
+        return new Rect(box.X, top, box.Width, Math.Max(0, bottom - top));
+    }
+
+    // (The last page has no Bottom, but its content box ends all the same.)
+    private bool ReachesPastPage(Paragraph p, double y, double h)
+        => _page is { } page && ReachesPastItsLines(p) is > 0 and var reach
+            && (y - reach < page.Top || y + h + reach > Math.Min(page.Bottom, page.End));
+
+    // A paragraph of a cell. Where only some of its lines are on the page being drawn, what belongs to the others (marks,
+    // fills, pictures, their text) is held back: beside a line that goes on below the next page's start they are not one
+    // piece of the document.
+    private void DrawCellParagraph(CanvasDrawingSession ds, Paragraph p, in CellSlot slot, double leftLimit)
+    {
+        double px = slot.ParaX, y = slot.Y, width = slot.ParaWidth, h = slot.Height;
+        CanvasActiveLayer? onlyThese = null;
+        if (_page is { } page && (y < page.Top - SliceEdge || y + h > page.Bottom + SliceEdge))
+        {
+            double from = double.NaN, to = y, top = y;
+            foreach (double b in ParagraphLines(p, width).bottoms)
+            {
+                if (ItemOnPage(top, y + b)) { if (double.IsNaN(from)) from = top; to = y + b; }
+                top = y + b;
+            }
+            if (double.IsNaN(from)) return;
+            const double wide = 100_000; // sideways the page's own clip holds
+            onlyThese = ds.CreateLayer(1f, new Rect(-wide, from, 2 * wide, to - from));
+        }
+        bool atEdge = ReachesPastPage(p, y, h);
+        using (onlyThese)
+            DrawParagraphContent(ds, p, BuildTextLayout(p, width), px, y, width, h, leftLimit, slot.OrderedStart, drawText: !atEdge);
+        if (atEdge) _pageEdgeText.Add(d => DrawLinesOnPage(d, p, px, y, width));
+    }
 
     // The paragraphs at the edges of the page being drawn whose text reaches past its line boxes (spacing under 120 %).
     // The page's content clip ends exactly at the box of its last line, so that line lost its bottom, what was cut showed
@@ -284,9 +341,9 @@ public partial class RichEditor
 
     // Win2D draws a layout whole, so the lines of the other pages are made transparent — in a layout of its own: the
     // cached one is shared by every page and by the hit tests.
-    private void DrawLinesOnPage(CanvasDrawingSession ds, Paragraph p, CanvasTextLayout layout, double px, double y, double width,
-        double pageTop, double pageBottom)
+    private void DrawLinesOnPage(CanvasDrawingSession ds, Paragraph p, double px, double y, double width)
     {
+        var layout = BuildTextLayout(p, width); // asked for again: a page of thousands of cells may have dropped it since
         CanvasTextLayout? own = null;
         try
         {
@@ -295,7 +352,7 @@ public partial class RichEditor
             foreach (var line in LineMetricsOf(layout, GetParagraphLength(p)))
             {
                 double bottom = top + line.Height;
-                if ((bottom <= pageTop || top >= pageBottom) && line.CharacterCount > 0)
+                if (!ItemOnPage(top, bottom) && line.CharacterCount > 0)
                     (own ??= CreateLayout(p, width)).SetColor(start, line.CharacterCount, Colors.Transparent);
                 start += line.CharacterCount;
                 top = bottom;
@@ -352,7 +409,7 @@ public partial class RichEditor
                 ds.Transform = System.Numerics.Matrix3x2.CreateTranslation(
                     (float)(viewContentLeft - DocContentLeft),
                     (float)(viewContentTop - breaks[i])) * saved; // map this page's doc-top to the content box
-                DrawContentWalk(ds, breaks[i] + SliceEdge, breaks[i] + sliceH - SliceEdge, page: true);
+                DrawContentWalk(ds, breaks[i] + SliceEdge, breaks[i] + sliceH - SliceEdge, page: i);
                 ds.Transform = saved;
             }
             FlushPageEdgeText(ds, new Rect(viewContentLeft, pageTop, PaperWidth - PagePadLeft, PaperHeight),
@@ -546,7 +603,7 @@ public partial class RichEditor
                     if (regions.Length > 0)
                     {
                         var lb = regions[0].LayoutBounds;
-                        DrawNestedTable(ds, it.Table, px + lb.X, oy + lb.Y);
+                        if (ItemOnPage(oy + lb.Y, oy + lb.Bottom)) DrawInlineTable(ds, it.Table, px + lb.X, oy + lb.Y, lb.Height);
                         TrackInlineTable(ds, p, it, new Rect(px + lb.X, oy + lb.Y, lb.Width, lb.Height));
                     }
                 }
@@ -554,6 +611,15 @@ public partial class RichEditor
             catch (Exception ex) { RichEditorDiagnostics.Report(ex); }
             off += InlineLen(inl);
         }
+    }
+
+    // It is on the page of its line, all of it, though the page may end beside it above its foot (PageList).
+    private void DrawInlineTable(CanvasDrawingSession ds, TableBlock table, double x, double y, double height)
+    {
+        var drawn = (_page, _drawTop, _drawBottom);
+        if (_page != null && height <= PaperContentHeight) (_page, _drawTop, _drawBottom) = (null, double.NegativeInfinity, double.PositiveInfinity);
+        try { DrawNestedTable(ds, table, x, y); }
+        finally { (_page, _drawTop, _drawBottom) = drawn; }
     }
 
     // Fills the highlight (run background) color behind each run that has one (CanvasTextLayout has no

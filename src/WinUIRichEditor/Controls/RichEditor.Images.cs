@@ -342,7 +342,7 @@ public partial class RichEditor
         // the API. Upstream gates InsertImageBytes the same way.
         if (Document == null || IsReadOnly || !AllowImages || bytes.Length == 0 || !CaretCanHostBlock) return;
 
-        if (pushUndo) PushUndo(null);
+        if (pushUndo) PushUndo(null); else MarkTextChanged(); // the step is the caller's; the change is told either way
 
         var (nw, nh) = ImageInfo.GetPixelSize(bytes);
         double w = displayW > 0 ? displayW : (nw > 0 ? nw : 200);

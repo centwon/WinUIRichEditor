@@ -11,21 +11,22 @@ terms of its own license, reproduced or linked below.
 ## Windows App SDK (WinUI 3)
 
 - **Project:** https://github.com/microsoft/WindowsAppSDK
-- **License:** MIT
+- **License:** the source is MIT; the NuGet package comes under the Microsoft Software License Terms in its `license.txt`
 - **Copyright (c) Microsoft Corporation**
 
-The `Microsoft.WindowsAppSDK` package provides WinUI 3 and the Windows App
-Runtime the control is built on.
+The `Microsoft.WindowsAppSDK.WinUI` package provides WinUI 3, which the control
+is built on.
 
 ---
 
 ## Win2D
 
 - **Project:** https://github.com/microsoft/Win2D
-- **License:** MIT
+- **License:** the source is MIT; the NuGet package comes under Microsoft's license
+  terms, linked from [its NuGet page](https://www.nuget.org/packages/Microsoft.Graphics.Win2D/1.4.0)
 - **Copyright (c) Microsoft Corporation**
 
-The `Microsoft.Graphics.Win2D` package provides the `CanvasControl` /
+The `Microsoft.Graphics.Win2D` package provides the `CanvasVirtualControl` /
 `CanvasTextLayout` immediate-mode 2D rendering the editor engine is built on.
 
 ---

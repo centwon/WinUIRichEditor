@@ -6,8 +6,8 @@ namespace WinUIRichEditor.Controls;
 /// <summary>Identifies a command that has a keyboard shortcut. The key that ties the shortcut table, the
 /// editor's key handler, the context-menu hints and the toolbar tooltips together.
 /// <para>Public so a host building its own toolbar or menu can label a command with the gesture the editor
-/// actually acts on (upstream PR #49). New commands are appended, so the numeric values keep their meaning
-/// (as <see cref="RichEditorIcon"/> does). The order is this package's own, not upstream's.</para></summary>
+/// actually acts on. New commands are appended, so the numeric values keep their meaning
+/// (as <see cref="RichEditorIcon"/> does).</para></summary>
 public enum RichEditorShortcutId
 {
     /// <summary>Cut the selection to the clipboard.</summary>

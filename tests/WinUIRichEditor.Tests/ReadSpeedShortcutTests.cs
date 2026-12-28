@@ -127,6 +127,7 @@ public class ReadSpeedShortcutTests
     [InlineData(@"\pard\ri15 ", @"\sl-300 ")]
     [InlineData(@"\pard\ri15 ", @"\outlinelevel1 ")]
     [InlineData(@"\pard\ri15 ", @"\cbpat1 ")]
+    [InlineData(@"\pard\ri15 ", @"\tx1440 ")]
     [InlineData(@"\pard\ri15 ", @"{\*\arquote}")]
     [InlineData(@"\pard\ri15 ", @"{\*\pn\pnlvlblt}")]
     [InlineData(@"\pard\ri15 ", @"\ls1 ")]

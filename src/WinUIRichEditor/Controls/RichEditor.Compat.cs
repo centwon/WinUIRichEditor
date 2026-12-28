@@ -43,8 +43,8 @@ public partial class RichEditor
     public bool FocusEditor() => _canvas?.Focus(Microsoft.UI.Xaml.FocusState.Programmatic) ?? false;
 
     /// <summary>Inserts an inline table (flows within a text line, like an inline image) of the given
-    /// size at the caret. The port otherwise reaches this via <see cref="InsertTable"/> + the right-click
-    /// "treat as character" toggle; this restores the original's one-call command.</summary>
+    /// size at the caret, in one call: what <see cref="InsertTable"/> and the right-click
+    /// "treat as character" toggle do in two.</summary>
     public void InsertInlineTable(int rows, int cols)
     {
         if (Document == null || IsReadOnly || !AllowTables || rows < 1 || cols < 1) return;

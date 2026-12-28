@@ -73,9 +73,9 @@ public partial class RichEditor
     }
 
     // A point in the editor's own space (a host's pointer position) to document space: through the scroller to
-    // the canvas (scroll offset and the canvas margin), then ViewToDoc (zoom and the page stack).
+    // the canvas (scroll offset and the canvas margin), then HitPoint (zoom and the page stack).
     private Windows.Foundation.Point EditorPointToDoc(Windows.Foundation.Point point)
-        => ViewToDoc(TransformToVisual(_canvas).TransformPoint(point));
+        => HitPoint(TransformToVisual(_canvas).TransformPoint(point));
 
     /// <summary>The hyperlink URL at the caret, or null if the caret is not on a linked run.</summary>
     public string? CurrentLinkUri()

@@ -146,7 +146,8 @@ public partial class RichEditor
     {
         CancelTableDraw(); // a right-click abandons an armed table-draw
         _ctxMenuPos = pos;
-        var ipt = ViewToDoc(new Point(pos.X, pos.Y)); // doc space — for hit-testing
+        var ipt = ViewToDoc(pos); // doc space: the caret's place
+        var on = HitPoint(pos);   // and that of what is under the pointer
 
         // Hit-test the per-object targets first; the decision below turns these into a menu choice.
         ImageBlock? hitBlockImage = null;
@@ -154,27 +155,27 @@ public partial class RichEditor
         (Paragraph host, InlineTable it)? hitInlineTable = null;
 
         foreach (var (img, rect) in BlockImageRects())
-            if (rect.Contains(ipt)) { hitBlockImage = img; break; }
+            if (rect.Contains(on)) { hitBlockImage = img; break; }
         // A block image inside a TABLE CELL is not in the block layout map — it has its own registry,
         // filled from the rect it was actually DRAWN at. The pointer path (TryBeginImageInteraction)
         // and the handle path (BlockImageHandleRects) both consult it; this one did not, so a cell
         // image could be clicked, selected, dragged and resized, and still right-clicked as plain text.
         if (hitBlockImage == null)
             foreach (var (img, rect) in _cellImageRects)
-                if (rect.Contains(ipt)) { hitBlockImage = img; break; }
+                if (rect.Contains(on)) { hitBlockImage = img; break; }
         if (hitBlockImage == null)
             foreach (var (img, v) in _inlineImageRects)
-                if (v.rect.Contains(ipt)) { hitInlineImage = (v.p, img); break; }
+                if (v.rect.Contains(on)) { hitInlineImage = (v.p, img); break; }
         if (hitBlockImage == null && hitInlineImage == null)
             foreach (var (it, v) in _inlineTableRects)
-                if (OnEdgeBorder(v.rect, ipt)) { hitInlineTable = (v.host, it); break; }
+                if (OnEdgeBorder(v.rect, on)) { hitInlineTable = (v.host, it); break; }
         // A top-level table's left/top border band — where a click selects the table. A right-click there
         // opened the text menu (the band lies partly outside the grid, and the caret moved to whatever was
         // nearest), so the table a click had just selected could not be copied from the menu (live check,
         // 2026-09-13).
         TableBlock? edgeTable = null;
         if (hitBlockImage == null && hitInlineImage == null && hitInlineTable == null
-            && OnTableSelectBorder(ipt, out var et)) edgeTable = et;
+            && OnTableSelectBorder(on, out var et)) edgeTable = et;
 
         // Right-clicking outside an existing selection moves the caret there first (Word/VS behavior).
         // Only when no object was hit — those select the object instead.
@@ -190,7 +191,7 @@ public partial class RichEditor
         // the click path had (measured 2026-09-13). Upstream hit-tests the character (GetLinkRunAtPoint).
         if (!onObject && GetPositionFromPoint(ipt) is { } tp && (!HasSelection || !SelectionHolds(tp, ipt)))
         {
-            _caret = LinkHitAtPoint(ipt) is { } hit ? CaretJustPast(hit.p, hit.ch) : tp;
+            _caret = LinkHitAtPoint(on) is { } hit ? CaretJustPast(hit.p, hit.ch) : tp;
             CollapseSelectionToCaret(); InvalidateCanvas();
             // A caret move like any other: what is typed next is an undo step of its own, and in the format it finds.
             EndTypingRun();
@@ -201,7 +202,7 @@ public partial class RichEditor
         // link is the one under the pointer; with one, the menu acts on the selection and the link items on
         // the caret's link, as they always have.
         bool hasSel = HasSelection;
-        string? linkUri = onObject ? null : hasSel ? CurrentLinkUri() : LinkHitAtPoint(ipt)?.run.NavigateUri;
+        string? linkUri = onObject ? null : hasSel ? CurrentLinkUri() : LinkHitAtPoint(on)?.run.NavigateUri;
         var cellBlock = onObject ? null : CellBlockSelection();
         var kind = ChooseContextMenu(hitBlockImage != null, hitInlineImage != null, hitInlineTable != null,
                                      IsReadOnly, hasSel, linkUri, edgeTable != null, cellBlock != null);

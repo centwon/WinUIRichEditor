@@ -13,10 +13,9 @@ using WinUIRichEditor.Documents;
 
 namespace WinUIRichEditor.Controls;
 
-/// <summary>A from-scratch rich text editor built on Win2D's <c>CanvasTextLayout</c> engine (a port of
-/// AvaloniaRichEditor). Phase 2a: read-only rendering of paragraphs (runs, lists, headings, quotes,
-/// alignment, inline images), dividers and block images. Caret/selection/input (Phase 3), IME
-/// (Phase 4), tables and the rest (Phase 5) build on this rendering core.</summary>
+/// <summary>A from-scratch rich text editor built on Win2D's <c>CanvasTextLayout</c> engine: text and
+/// paragraph formatting, lists, tables, pictures, IME input, undo, the clipboard, find, page view, printing and
+/// PDF. It has no toolbar of its own: see <see cref="RichEditorToolbar"/> and <see cref="RichEditorView"/>.</summary>
 public partial class RichEditor : ContentControl
 {
     // ---- layout constants (mirror the Avalonia original) -------------------
@@ -205,6 +204,8 @@ public partial class RichEditor : ContentControl
 
         _images.OnReady += InvalidateCanvas;
         _scroll.SizeChanged += (_, _) => OnViewportResized();
+        _scroll.ViewChanging += OnScrollViewChanging;
+        _scroll.ViewChanged += OnScrollViewChanged;
         _canvas.CreateResources += (_, args) =>
         {
             // A NEW device (lost device after a sleep/resume, a driver reset, a display change)
@@ -336,8 +337,7 @@ public partial class RichEditor : ContentControl
             ed._caret = new TextPointer(tp.Paragraph, Math.Clamp(step.CaretOffset, 0, ed.GetParagraphLength(tp.Paragraph)));
             ed.CollapseSelectionToCaret();
         }
-        // Shown from its top, where the caret is: the view stayed where the previous document had been scrolled to.
-        if (history == null) ed._scroll.ChangeView(0, 0, null, disableAnimation: true);
+        if (history == null) ed.ShowFromTheTop();
         ed.MarkTextChanged();      // wholesale content swap flushes as TextChanged
         // Before DocumentChanged, so its handlers read the new document's value — as upstream. It was set after the
         // event, in RaiseStatusChanged (1.4.0 audit).
@@ -381,13 +381,15 @@ public partial class RichEditor : ContentControl
     /// original AvaloniaRichEditor wire format), so changing this property does NOT restyle typed
     /// text. It applies to host-constructed documents that deliberately leave <c>FontSize</c> unset
     /// (≤ 0), to empty-paragraph line heights, and to the toolbar's displayed fallback size. To change
-    /// the size of actual content, use <see cref="SetFontSize"/> on a selection instead.</para></summary>
+    /// the size of actual content, use <see cref="SetFontSize"/> on a selection instead.</para>
+    /// <para>Two commands do write it into the text: Clear Formatting, and turning a heading back into body text. With a
+    /// value other than 10, text they were used on differs in size from text that was only typed.</para></summary>
     public static readonly DependencyProperty DefaultFontSizeProperty = DependencyProperty.Register(
         nameof(DefaultFontSize), typeof(double), typeof(RichEditor),
         new PropertyMetadata(BodyFontSizePt, OnLayoutAffectingChanged));
 
-    /// <summary>Font size in points for runs that don't specify one (see the scope note on
-    /// <see cref="DefaultFontSizeProperty"/> — this does not restyle editor-created runs).</summary>
+    /// <summary>Font size in points for runs that don't specify one. Not the size new text gets: whatever is typed, pasted
+    /// or loaded carries its own, 10 when nothing else says (see <see cref="DefaultFontSizeProperty"/>).</summary>
     public double DefaultFontSize
     {
         // Text of size 0, or of none, cannot be laid out: it threw out of the layout pass. The property keeps what it was
@@ -409,6 +411,7 @@ public partial class RichEditor : ContentControl
         if (ed._fitWidth && (e.Property == PageSizeProperty || e.Property == PageOrientationProperty
                              || e.Property == ShowPageBoundariesProperty || e.Property == PageMarginProperty))
             ed.FitToWidth();
+        if (e.Property == DefaultFontSizeProperty || e.Property == DefaultFontFamilyProperty) ed.RaiseStatusChanged(); // the toolbar shows them
     }
 
     // ---- sizing / invalidation --------------------------------------------

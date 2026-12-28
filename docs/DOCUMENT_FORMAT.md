@@ -1,14 +1,14 @@
 # WinUIRichEditor 문서 형식 명세 (Document Format Specification)
 
-이 문서는 WinUIRichEditor가 문서를 저장/교환하는 두 가지 자체 형식을 정의한다. 이 형식은 원본
-AvaloniaRichEditor와 **형식 호환**(동일 DTO·직렬화 규칙)이라 두 에디터 간 문서가 그대로 왕복하고, 2026-10-01부터는 **한 문서를 같은 바이트로 쓴다**(둘 다 로드 시 같은 서식의 run을 합치고, 색은 `#AARRGGBB`, 필드 순서도 같다). 두 레포가 같은 정본 파일 `tests/…/Fixtures/format-1.0-interchange.json`을 두고 "읽고 다시 쓰면 바이트 동일"을 각자 테스트한다 — 어느 쪽이 쓰는 방식을 바꾸면 바꾼 쪽에서 빨개진다.
+이 문서는 WinUIRichEditor가 문서를 저장/교환하는 두 가지 자체 형식을 정의한다. 이 형식은
+AvaloniaRichEditor와 **형식 호환**(동일 DTO·직렬화 규칙)이라 두 에디터 간 문서가 그대로 왕복하고, 2026-10-01부터는 **한 문서를 같은 바이트로 쓴다**(둘 다 로드 시 같은 서식의 run을 합치고, 색은 `#AARRGGBB`, 필드 순서도 같다). 두 레포가 같은 정본 파일 `tests/…/Fixtures/format-1.0-interchange.json`을 두고 "읽고 다시 쓰면 바이트 동일"을 각자 테스트한다 — 어느 쪽이 쓰는 방식을 바꾸면 바꾼 쪽의 시험이 실패한다.
 
 | 형식 | 용도 | 진입점 API |
 |---|---|---|
 | **JSON 문자열** (포맷 v1.0) | 임베드·DB TEXT 컬럼·diff·이식 | `DocumentSerializer.Serialize()` / `Deserialize()` |
 | **`.flow` 패키지** (ZIP 컨테이너) | 파일로 주고받기 (base64 오버헤드 제거) | `DocumentPackage.Save()` / `Load()` |
 
-HTML 입출력(`HtmlDocumentFormatter.ToHtml`/`ParseHtml`)은 **교환용**이며 손실이 있을 수 있다(예: 행 높이, 일부 여백). 무손실 보존이 필요하면 JSON/`.flow`를 사용한다.
+HTML 입출력(`HtmlDocumentFormatter.ToHtml`/`ParseHtml`)은 **교환용**이며 손실이 있을 수 있다(예: 행 높이, 탭 위치, 일부 여백). 무손실 보존이 필요하면 JSON/`.flow`를 사용한다.
 
 `Run.Tag`(호스트 표식)는 **어느 형식에도 쓰이지 않는** 실행 중 데이터다 — JSON/`.flow`·HTML 출력은 Tag가 있든 없든 같은 바이트다(편집·실행 취소·앱 안 복사는 보존한다). 호스트가 직접 쓴 HTML의 `data-are-tag="…"` 속성만 읽을 때 `Run.Tag`로 복원된다.
 
@@ -37,9 +37,9 @@ FlowDocument
 
 핵심 불변식:
 
-- **비-Run 인라인 = 1글자.** 오프셋·길이 계산에서 `InlineImage`·`InlineTable`은 항상 1문자(개념상 U+FFFC)로 센다(원자 객체). 인라인 표(마일스톤 B)는 `TableBlock`을 래핑해 글자처럼 줄 안에 흐르되 셀 편집·네비·리사이즈가 모두 동작한다.
+- **비-Run 인라인 = 1글자.** 오프셋·길이 계산에서 `InlineImage`·`InlineTable`은 항상 1문자(개념상 U+FFFC)로 센다(원자 객체). 인라인 표는 `TableBlock`을 래핑해 글자처럼 줄 안에 흐르되 셀 편집·네비·리사이즈가 모두 동작한다.
 - **하나의 Paragraph가 여러 줄을 가질 수 있다.** `Run.Text` 안의 `\n`은 하드 줄바꿈이다(Shift+Enter 소프트 줄바꿈, 붙여넣기·로드로 유입). 리스트 문단에서는 줄마다 별도의 마커가 그려진다.
-- **표 셀은 블록 리스트다(`TableCell.Blocks`).** 셀은 여러 문단·블록이미지·구분선·중첩 표를 담을 수 있다(마일스톤 A). 셀 안 Enter는 문단을 분할한다(하드 `\n` 아님). 호환을 위해 평범한 1문단 셀은 레거시 단일-문단 형식으로 직렬화되고, 다중 블록/비문단 셀만 `Type="Cell"` 래퍼로 인코딩된다(중첩 표는 블록 DTO 재귀).
+- **표 셀은 블록 리스트다(`TableCell.Blocks`).** 셀은 여러 문단·블록이미지·구분선·중첩 표를 담을 수 있다. 셀 안 Enter는 문단을 분할한다(하드 `\n` 아님). 호환을 위해 평범한 1문단 셀은 레거시 단일-문단 형식으로 직렬화되고, 다중 블록/비문단 셀만 `Type="Cell"` 래퍼로 인코딩된다(중첩 표는 블록 DTO 재귀).
 - **로드 시 정규화(NormalizeBlocks).** 문서의 처음/끝, 그리고 연속한 비문단 블록 사이에는 문단이 보장되도록 에디터가 빈 Paragraph를 삽입할 수 있다. 따라서 *직렬화 → 역직렬화 → 직렬화*에서 빈 문단이 추가될 수 있다(내용 손실은 없음).
 
 ---
@@ -48,9 +48,9 @@ FlowDocument
 
 ### 2.1 직렬화 일반 규칙
 
-- 인코딩: UTF-8, `System.Text.Json` 소스 생성 컨텍스트(AOT 호환). **들여쓰기 없음**(2026-10-01부터, 상류와 같은 날).
+- 인코딩: UTF-8, `System.Text.Json` 소스 생성 컨텍스트(AOT 호환). **들여쓰기 없음**(2026-10-01부터, AvaloniaRichEditor와 같은 날).
 - **한글 등 비ASCII 글자는 이스케이프하지 않는다**(`JavaScriptEncoder.Create(UnicodeRanges.All)`). HTML에 민감한 `<`·`>`·`&`·`'`·`"`·`+`와 역따옴표, 그리고 기본 다국어 평면 밖의 글자(이모지 등, `\uD83D\uDE00`처럼)는 여전히 이스케이프한다.
-- **판독기가 없을 때 가정하는 값과 같은 필드는 쓰지 않는다**(아래 필드 표의 "읽기 기본값"). `Type`이 `"Paragraph"`/`"Run"`이면 `Type`도 생략한다. 1.0 이후 모든 판독기(상류 포함)가 그대로 읽는다(상류가 구 트리로 직접 확인, 이 포트는 상류가 쓴 구·신 형식 kitchen-sink를 같게 읽는 테스트로 확인).
+- **판독기가 없을 때 가정하는 값과 같은 필드는 쓰지 않는다**(아래 필드 표의 "읽기 기본값"). `Type`이 `"Paragraph"`/`"Run"`이면 `Type`도 생략한다. 두 에디터의 1.0 이후 모든 판독기가 그대로 읽는다(AvaloniaRichEditor는 구 트리로 직접 확인했고, WinUIRichEditor는 그쪽이 옛 형식과 새 형식으로 쓴 같은 문서를 똑같이 읽는 시험으로 확인한다).
 - **판독기는 모르는 필드를 무시해야 한다**(System.Text.Json 기본 동작). 전방 호환의 근거.
 - **손상된 입력은 예외다**: 유효하지 않은 JSON은 `JsonException`, `Blocks` 없는 JSON은 로드 경로(`LoadJson`·`LoadJsonAsync`·`LoadPackageAsync`)에서 `JsonException`. 리터럴 `null`은 빈 문서.
 
@@ -69,15 +69,17 @@ FlowDocument
     "ShowPageNumbers": false,
     "MarginLeft": 20, "MarginTop": 20, "MarginRight": 20, "MarginBottom": 20 // mm. 기본값 15인 쪽은 생략
   },
-  "HeadingFormat": 1             // 선택 — 1이면 제목의 굵게·크기가 이미 런에 적혀 있다
+  "HeadingFormat": 1,            // 선택 — 1이면 제목의 굵게·크기가 이미 런에 적혀 있다
+  "DefaultTabStop": 60           // 선택 — 기본 탭 간격 px. 없으면 48
 }
 ```
 
-- **`PageSetup`**: 열거형은 이름으로 쓴다(모르는 값은 기본값으로 degrade). 상류 AvaloniaRichEditor도 같은 객체를 읽고 쓴다(여백 포함).
+- **`PageSetup`**: 열거형은 이름으로 쓴다(모르는 값은 기본값으로 degrade). AvaloniaRichEditor도 같은 객체를 읽고 쓴다(여백 포함).
 - **`HeadingFormat`**(1.2.0 도입): `1`은 제목의 굵게·제목 크기가 **런의 글자 속성으로 저장돼 있다**는 표시다.
   이 표식이 없는 파일(옛 버전이 쓴 것)은 렌더러가 제목을 강제하던 시절의 것이라, **에디터가 받을 때 한 번**
   런에 적어 넣는다(`HeadingStyle.Materialize`). **판독기는 변환하지 않는다** — 저장된 모델 그대로 읽는다.
-  상류도 2026-10-01부터 같은 모델·같은 표식이다(그 전의 상류는 표식을 몰라 저장할 때 버렸고, 굵게를 끈 제목을 다시 굵게 그렸다).
+  AvaloniaRichEditor도 2026-10-01부터 같은 모델·같은 표식이다(그 전의 판은 표식을 몰라 저장할 때 버렸고, 굵게를 끈 제목을 다시 굵게 그렸다).
+- **`DefaultTabStop`**(1.5.0 도입): 마지막 탭 위치를 지난 탭이 가는 간격(px). **본문 왼쪽 끝**에서 센다(들여쓴 문단에서도 — 문단의 `TabStops`가 글 시작에서 세는 것과 다르다). **탭 위치가 있는 문단에만** 쓰인다. 0 이하는 없는 것으로 읽는다. RTF의 `\deftab`과 같다.
 
 #### 버전 이력
 
@@ -90,13 +92,13 @@ FlowDocument
 | `2` | 문서 수준 `Images` 풀 도입. 블록은 `ImageRef`(SHA-256 hex 키)로 참조. 동일 이미지 1회 저장 | v1 필드(`ImageBase64`, `IsListItem`)는 읽기 폴백 유지 |
 | `"1.0"` (현재) | 안정 기준선. 정수→SemVer 표기 전환 + 이미지 풀 + **글자 크기 pt** + **비례 줄 간격(`LineSpacing`)** | 레거시 정수 버전 문서를 그대로 읽음 |
 
-> 버전 문자열은 `"1.0"`에서 움직이지 않는다. 그 뒤에 더해진 것(`PageSetup`, 1.2.0의 `HeadingFormat`)은 전부
+> 버전 문자열은 `"1.0"`에서 움직이지 않는다. 그 뒤에 더해진 것(`PageSetup`, 1.2.0의 `HeadingFormat`, 1.5.0의 `TabStops`·`DefaultTabStop`)은 전부
 > **선택 필드**라 모르는 판독기가 무시하면 그만이다.
 
 - 풀 키 = **원본 인코딩 바이트의 SHA-256, 대문자 16진 문자열** (`Convert.ToHexString`).
 - 로드 시 풀 항목은 한 번만 디코드되고, 같은 키를 참조하는 모든 블록이 **동일한 `byte[]` 인스턴스를 공유**한다.
 - 이미지 바이트는 **원본 인코딩 그대로**(JPEG는 JPEG로) 저장한다 — 재인코딩 금지. `RawBytes` 없이 디코드된 `CanvasBitmap`만 있는 이미지는 PNG로 1회 인코딩 후 풀에 합류한다(`ImageEncoder`). 디코드는 디바이스 바인딩이라 렌더 계층(`ImageCache`)이 담당하고, 자연 픽셀 크기는 인코딩 헤더에서 동기 파싱한다(`ImageInfo`).
-- **글자 크기 단위 = pt**: `FontSize`는 **pt**로 저장된다(이전 px). 런타임 마이그레이션은 없다 — 베타 시점에 외부 저장 문서가 없어 호환 부담이 없기 때문. 레거시 정수 버전(px 시절)으로 저장된 구 문서는 같은 숫자를 pt로 읽어 약 33% 크게 보인다. 포맷 버전 `"1.0"`이 pt 기준 형식을 표시한다.
+- **글자 크기 단위 = pt**: `FontSize`는 **pt**로 저장된다(이전 px). 읽을 때 바꿔 주지는 않으므로, 레거시 정수 버전(px 시절)으로 저장된 구 문서는 같은 숫자를 pt로 읽어 약 33% 크게 보인다. 포맷 버전 `"1.0"`이 pt 기준 형식을 표시한다.
 
 ### 2.3 블록: `BlockDto`
 
@@ -128,6 +130,17 @@ FlowDocument
 | `HeadingLevel` | int? | 0=본문, 1~6=h1~h6 |
 | `Background` | string? | 문단/셀 배경색 (색상 형식은 §2.5) |
 | `IsQuote` | bool? | 인용 블록(blockquote) 여부 |
+| `TabStops` | TabStopDto[]? | 문단의 탭 위치(1.5.0). 없으면 생략한다 |
+
+`TabStopDto`: `{ "Position": 240.5, "Align": "Right", "Leader": "Dot" }`
+
+| 필드 | 타입 | 의미 / 읽기 규칙 |
+|---|---|---|
+| `Position` | number | **문단의 글이 시작하는 곳**(`Indent`와 목록 여백 다음)에서 잰 거리 px. RTF의 `\tx`는 여백에서 재므로 `\li`를 빼고 읽는다 |
+| `Align` | string? | `"Center"`/`"Right"`/`"Decimal"`. 없거나 모르는 이름이면 Left. Decimal은 탭 뒤의 첫 수에서 소수점을, 소수점이 없으면 수의 끝을 맞춘다 |
+| `Leader` | string? | 탭 자리를 채우는 것: `"Dot"`/`"Hyphen"`/`"Underline"`. 없거나 모르는 이름이면 빈칸 |
+
+위치가 작은 것부터 쓴다. 읽을 때 순서를 맞추고, 음수인 것과 같은 위치에 거듭 나온 것(앞의 것이 남는다), 64개를 넘는 것은 버린다. 이 컨트롤은 읽고 쓰기만 하고 아직 탭을 그 위치에 맞춰 그리지 않는다(AvaloniaRichEditor는 그린다).
 
 #### `Type: "Image"` (블록 이미지)
 
@@ -167,7 +180,7 @@ FlowDocument
 
 #### `Type: "Divider"`
 
-공통 필드만 사용한다(수평선). `MarginBottom` 기본 0(높이 자체에 간격 포함). `Indent`도 다른 블록처럼 쓰고 읽는다(이전 판은 모델에만 있고 파일에서 빠졌다 — 두 에디터 공통, 상류 #115에서 맞춤).
+공통 필드만 사용한다(수평선). `MarginBottom` 기본 0(높이 자체에 간격 포함). `Indent`도 다른 블록처럼 쓰고 읽는다(이전 판은 모델에만 있고 파일에서 빠졌다 — 두 에디터 공통, AvaloniaRichEditor #115에서 맞춤).
 
 ### 2.4 인라인: `InlineDto`
 
@@ -190,7 +203,7 @@ FlowDocument
 
 블록 이미지와 동일한 `ImageRef`/`ImageBase64`/`MimeType`/`Alt` 규칙. `Width`/`Height` 없으면 16. 논리 텍스트에서 1글자를 차지한다.
 
-#### `Type: "Table"` (인라인 표, 마일스톤 B)
+#### `Type: "Table"` (인라인 표)
 
 | 필드 | 타입 | 의미 / 읽기 규칙 |
 |---|---|---|
@@ -202,44 +215,38 @@ FlowDocument
 
 `Windows.UI.Color.ToString()` 출력 = **`#AARRGGBB`** 16진 문자열(예: 불투명 빨강 `#FFFF0000`). 읽기는 `ColorUtil.Parse`(`Documents/ColorUtil.cs`)이므로 `#RGB`/`#RRGGBB`/`#AARRGGBB`, `rgb()/rgba()`, **CSS/X11 명명 색상**(`"red"`·`"blue"`·`"cornflowerblue"` 등 전체 셋)도 허용하지만, **쓰기는 항상 `#AARRGGBB`로 통일**한다(`ColorUtil.ToHexArgb`). 파싱 실패 시 null(기본색) 처리. 모델 색은 단색(`Windows.UI.Color`)만 — 그라데이션 등은 모델에 없다.
 
-> **원본 호환 주의:** 2026-10-01 이전의 AvaloniaRichEditor가 저장한 `.flow`/JSON은 알려진 색을 **명명 색상**(`"Blue"`)으로, 나머지를 소문자 16진으로 기록했다(Avalonia `Color.ToString()`). 그래서 판독기는 CSS/X11 전체 명명 색을 지원해야 하며(이 포트는 지원), 이 포트가 쓴 `#AARRGGBB`는 원본 `Color.Parse`가 그대로 읽으므로 양방향 무손실이다. 실제 원본 파일 로드로 검증됨. 이후의 상류는 이 포트처럼 `#AARRGGBB` 대문자로 쓴다.
+> **옛 파일 호환 주의:** 2026-10-01 이전의 AvaloniaRichEditor가 저장한 `.flow`/JSON은 알려진 색을 **명명 색상**(`"Blue"`)으로, 나머지를 소문자 16진으로 기록했다(Avalonia `Color.ToString()`). 그래서 판독기는 CSS/X11 전체 명명 색을 지원해야 하며(WinUIRichEditor는 지원), WinUIRichEditor가 쓴 `#AARRGGBB`는 Avalonia의 `Color.Parse`가 그대로 읽으므로 양방향 무손실이다. 실제로 그쪽이 저장한 파일을 읽어 검증했다. 그 뒤의 AvaloniaRichEditor도 `#AARRGGBB` 대문자로 쓴다.
 
 ### 2.6 예제
+
+`DocumentSerializer.Serialize`가 실제로 쓰는 내용이다. 읽기 쉽게 줄을 나누고 들여 썼을 뿐이며, 파일은 한 줄이다(§2.1). 기본값과 같은 필드는 없다.
 
 ```json
 {
   "Version": "1.0",
   "Blocks": [
     {
-      "Type": "Paragraph",
-      "Inlines": [
-        { "Type": "Run", "Text": "제목", "Bold": true, "Italic": false,
-          "FontSize": 20, "Underline": false, "Strikethrough": false }
-      ],
-      "TextAlignment": "Left", "MarginTop": 0, "MarginBottom": 10,
-      "ListType": "None", "HeadingLevel": 1, "Indent": 0,
-      "IsQuote": false, "ListLevel": 0, "IsListItem": false
+      "Inlines": [ { "Text": "제목", "Bold": true, "FontSize": 20 } ],
+      "MarginBottom": 10,
+      "HeadingLevel": 1
     },
     {
       "Type": "Image",
       "ImageRef": "A4DD28DB6E6D3FC0D43CDBEF1E8EF161B353CE67D27E81D400F796BC77045AE6",
-      "Width": 640, "Height": 480,
-      "Indent": 0, "MarginTop": 0, "MarginBottom": 10
+      "Width": 640, "Height": 480
     },
     {
-      "Type": "Table", "Rows": 1, "Columns": 2,
-      "ColumnWidths": [100, 100], "RowHeights": [],
+      "Type": "Table",
+      "ColumnWidths": [100, 100],
       "Cells": [[
-        { "Type": "Paragraph", "Inlines": [ { "Type": "Run", "Text": "셀1", "Bold": false, "Italic": false, "FontSize": 10, "Underline": false, "Strikethrough": false } ], "HeadingLevel": 0, "Indent": 0, "IsQuote": false, "ListLevel": 0, "IsListItem": false },
-        { "Type": "Paragraph", "Inlines": [], "HeadingLevel": 0, "Indent": 0, "IsQuote": false, "ListLevel": 0, "IsListItem": false }
-      ]],
-      "ColSpans": [[1, 1]], "RowSpans": [[1, 1]],
-      "Indent": 0, "MarginTop": 0, "MarginBottom": 10
+        { "Inlines": [ { "Text": "셀1" } ] },
+        { "Inlines": [] }
+      ]]
     }
   ],
   "Images": {
     "A4DD28DB6E6D3FC0D43CDBEF1E8EF161B353CE67D27E81D400F796BC77045AE6": {
-      "Data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+      "Data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk\u002BM9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
       "MimeType": "image/png"
     }
   }

@@ -318,7 +318,7 @@ public class ReviewFixes20261222Tests
         var at = new Point(20, 1000);
         double y0 = UiThread.Run(() =>
         {
-            double y = ((Point)Call(ed, "DocPointToScreen", at)!).Y;
+            double y = ((Point)Call(ed, "CanvasPointToScreen", Call(ed, "DocToView", at))!).Y;
             ((ScrollViewer)Get(ed, "_scroll")!).ChangeView(null, 400, null, true);
             return y;
         });
@@ -327,7 +327,7 @@ public class ReviewFixes20261222Tests
         {
             double off = ((ScrollViewer)Get(ed, "_scroll")!).VerticalOffset;
             Assert.True(off > 300, $"scrolled only {off}");
-            var now = (Point)Call(ed, "DocPointToScreen", at)!;
+            var now = (Point)Call(ed, "CanvasPointToScreen", Call(ed, "DocToView", at))!;
             Assert.Equal(off, (y0 - now.Y) / ed.XamlRoot.RasterizationScale, 1.0);
             var view = (Point)Call(ed, "ScreenPointToView", now)!; // and back
             var back = (Point)Call(ed, "ViewToDoc", view)!;

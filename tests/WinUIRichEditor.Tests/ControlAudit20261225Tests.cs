@@ -139,7 +139,15 @@ public class ControlAudit20261225Tests
         const string old = "https://old.example/";
         var p = P(new Run { Text = "see " }, new Run { Text = "the ", NavigateUri = old }, new Run { Text = "bold", NavigateUri = old, FontWeight = Microsoft.UI.Text.FontWeights.Bold },
                   new Run { Text = " one", NavigateUri = old }, new Run { Text = " and " }, new Run { Text = "another", NavigateUri = old });
-        Hosted(Doc(p), ed =>
+        // The view may still be on its way back from where the test before left it, and a point is what is seen there.
+        var doc = Doc(p);
+        Hosted(doc, _ => { });
+        Assert.True(SpinWait.SpinUntil(() => UiThread.Run(() =>
+        {
+            var canvas = (FrameworkElement)typeof(RichEditor).GetField("_canvas", NP)!.GetValue(Shared.Value)!;
+            return canvas.TransformToVisual(Shared.Value).TransformPoint(default).Y == canvas.Margin.Top;
+        }), 10_000));
+        Hosted(doc, ed =>
         {
             object at = Call(ed, "CaretToDocPoint", new TextPointer(p, 9))!; // inside "bold"
             var point = new Point((double)at.GetType().GetField("Item1")!.GetValue(at)! + 2, (double)at.GetType().GetField("Item2")!.GetValue(at)! + 6);

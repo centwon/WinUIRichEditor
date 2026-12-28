@@ -13,7 +13,7 @@ Win2D로 그리며 Native AOT에서도 돌아갑니다.
 
 *Read this in other languages: [English](README.md)*
 
-![데모의 컨트롤+툴바 페이지: 제목, 글머리표·가운데 정렬·음영 셀 문단이 든 표, 하이퍼링크, 인용, 목록](docs/screenshot.png)
+![쪽 보기로 연 RichEditorView: 툴바, 작은 그림과 한글이 섞인 서식 있는 글, 머리 행을 합치고 셀에 목록·그림·중첩 표를 넣은 표, 글줄 안의 표, 상태 표시줄](docs/screenshot.png)
 
 > 공개 API는 [SemVer](https://semver.org)를 따르고 `PublicAPI.Shipped.txt`로 추적하므로 모르는 새 바뀌지 않습니다.
 > 동작이 바뀌는 변경은 [변경 기록](CHANGELOG.md)에 ⚠로 표시합니다.
@@ -190,10 +190,16 @@ editor.FontFamilyChoices = new[] { "Segoe UI", "Arial", "맑은 고딕" };      
 
 ### 호스팅
 
-- 호스트가 자기 툴바·메뉴에서 부를 명령: 서식 토글, `CopyAsync`/`CutAsync`/`PasteAsync`, 표 행·열 명령,
-  링크 편집, 그림 넣기
+- 호스트가 자기 툴바·메뉴에서 부를 명령: 서식 토글, `CopyAsync`/`CutAsync`/`PasteAsync`,
+  `SelectAll`/`DeleteSelection`, 표 행·열 명령, 링크 편집, 그림 넣기
+- `HyperlinkClicked`는 링크를 열기 전에 옵니다. `Handled`를 켜면 앱이 직접 엽니다. 구독자가 있으면 앱만의 스킴
+  (`entry:42`)을 쓴 링크도 누를 수 있습니다. 없으면 `http`와 `https` 링크만 열립니다
+- `SetRunTag`로 선택한 글자에 앱의 표식(`Run.Tag`)을 답니다. 편집, 실행 취소, 앱 안 복사에서 따라다니고, 어느 파일
+  형식에도 저장되지 않습니다
 - `IsReadOnly`로 보기 전용, `Allow*` 플래그로 기능(그림, 표 등) 끄기
 - 저장 확인·빈 문서 화면을 위한 `IsModified`, `IsDocumentEmpty`, `TextChanged`
+- `Paragraph.TabStops`와 `FlowDocument.DefaultTabStop`이 RTF나 JSON에서 읽은 탭 위치를 지녀, 파일을 열었다 저장해도
+  남습니다(아직 화면에 맞춰 그리지는 않습니다)
 - `ToolbarLevel`(Auto/Minimal/Normal/Maximum)로 툴바에 보일 양 정하기. 툴바와 뷰의 설정은 바인딩할 수 있는 의존성 속성
 - 툴바 아이콘은 기본이 Segoe Fluent Icons(Windows 10에서는 Segoe MDL2 Assets)이고, `RichEditorIcons.Provider`로 아무것이나 바꿀 수 있습니다
 - 메뉴·툴바·대화상자의 **현지화** 내장(영어·한국어·스페인어, 언어 추가 가능)
@@ -203,8 +209,8 @@ editor.FontFamilyChoices = new[] { "Segoe UI", "Arial", "맑은 고딕" };      
 | 형식 | 읽기 | 쓰기 | 참고 |
 |---|---|---|---|
 | JSON / `.flow` | ✓ | ✓ | 손실 없음. `.flow`는 JSON과 그림을 묶은 zip. [사양서](docs/DOCUMENT_FORMAT.md) |
-| HTML | ✓ | ✓ | 인라인 표까지 손실 없이 왕복. 리치 클립보드 형식이기도 함 |
-| RTF | ✓ | ✓ | Word·한글용. 빈틈: 인라인 표는 블록 표로 가고, 그림 대체 텍스트는 쓰지 않으며, 인용은 그쪽에서 왼쪽 테두리로 보임(그쪽에서 다시 저장하지 않은 파일이면 인용으로 되읽음). 각주는 문서 끝의 글로 읽음 |
+| HTML | ✓ | ✓ | 인라인 표를 포함해 거의 그대로 왕복. 리치 클립보드 형식이기도 함. 빈틈: 탭 위치와 표의 행 높이는 쓰지 않음 |
+| RTF | ✓ | ✓ | Word·한글용. 빈틈: 인라인 표는 블록 표로 가고, 그림 대체 텍스트는 쓰지 않으며, 인용은 그쪽에서 왼쪽 테두리로 보임(그쪽에서 다시 저장하지 않은 파일이면 인용으로 되읽음). 각주는 문서 끝의 글로 읽음. 탭 위치는 읽고 쓰지만 아직 화면에 맞춰 그리지는 않음 |
 | PDF | | ✓ | 추린 글꼴을 쓰는 벡터 글자 |
 | 일반 텍스트 | ✓ | ✓ | 클립보드 |
 
@@ -224,7 +230,7 @@ editor.FontFamilyChoices = new[] { "Segoe UI", "Arial", "맑은 고딕" };      
 Native AOT 게시는 처음부터 끝까지 동작하며 릴리스마다 다시 확인합니다. 라이브러리는 소스 생성 JSON을 쓰고 리플렉션
 직렬화가 없으며 컨트롤은 코드 전용입니다. 데모의 self-contained AOT 게시(`PublishAot` + `SelfContained` +
 `PublishSingleFile` + `PublishTrimmed`, `WindowsAppSDKSelfContained=true`)는 트리밍·AOT 경고 없이 빌드됩니다.
-1.3 기준으로 15.2 MB 네이티브 exe이며, 출력에 `coreclr.dll`·`clrjit.dll`·관리형 `WinUIRichEditor.dll`이 없습니다.
+1.5 기준으로 약 16 MB의 네이티브 exe이며, 출력에 `coreclr.dll`·`clrjit.dll`·관리형 `WinUIRichEditor.dll`이 없습니다.
 
 빌드되고 그려진다고 AOT가 JIT와 같게 동작한다는 증거는 아닙니다. 1.1.0은 AOT에서 캐럿이 줄바꿈된 줄을 넘지 못한 채
 나갔습니다. Win2D 호출 하나가 미리 마샬링되지 못하고 조용히 대체 경로로 빠졌기 때문입니다. 그 뒤로 릴리스마다
@@ -233,7 +239,7 @@ Native AOT 게시는 처음부터 끝까지 동작하며 릴리스마다 다시 
 ## 만든 방식 (How it's built)
 
 에디터는 Win2D의 DirectWrite 기반 `CanvasTextLayout` 위에 C#으로 처음부터 작성했습니다.
-[AvaloniaRichEditor](https://github.com/centwon/AvaloniaRichEditor)를 옮긴 것으로 문서 모델과 포매터가 같고, 두
+[AvaloniaRichEditor](https://github.com/centwon/AvaloniaRichEditor)와 문서 모델과 포매터가 같고, 두
 프로젝트는 수정을 서로 주고받습니다. 레이아웃, 렌더링, 히트 테스트, 선택, 쪽 나누기, IME(`CoreTextEditContext`)를
 모두 이 라이브러리가 직접 구현하며, 문단마다 하나의 `CanvasTextLayout`이 그리기·캐럿·히트 테스트의 유일한 기준입니다.
 
@@ -243,7 +249,6 @@ Native AOT 게시는 처음부터 끝까지 동작하며 릴리스마다 다시 
 |---|---|
 | [문서 형식 사양서](docs/DOCUMENT_FORMAT.md) | JSON 문서 형식과 `.flow` 패키지 |
 | [변경 기록](CHANGELOG.md) | 릴리스 이력과 업그레이드 안내 |
-| [로드맵](Project_Roadmap.md) | 현재 상태와 남은 일 |
 
 API 문서는 XML 문서로 패키지에 들어 있어 IntelliSense가 모든 공개 멤버를 보여 줍니다.
 
@@ -275,5 +280,6 @@ dotnet build samples/WinUIRichEditor.Demo/WinUIRichEditor.Demo.csproj
 ## 라이선스 (License)
 
 [MIT](LICENSE) © 2026 centwon. [Windows App SDK](https://github.com/microsoft/WindowsAppSDK),
-[Win2D](https://github.com/microsoft/Win2D), [HtmlAgilityPack](https://html-agility-pack.net/)(모두 MIT)에 의존합니다.
+[Win2D](https://github.com/microsoft/Win2D), [HtmlAgilityPack](https://html-agility-pack.net/)에 의존합니다.
+HtmlAgilityPack은 MIT이고, 앞의 두 NuGet 패키지에는 Microsoft의 사용 조건이 적용됩니다.
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)를 참고하세요.
