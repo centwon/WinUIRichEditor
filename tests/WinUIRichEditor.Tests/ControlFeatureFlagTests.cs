@@ -528,8 +528,20 @@ public class ControlFeatureFlagTests
             {
                 while (true)
                 {
-                    using var client = await _listener.AcceptTcpClientAsync().ConfigureAwait(false);
+                    var client = await _listener.AcceptTcpClientAsync().ConfigureAwait(false);
                     Interlocked.Increment(ref _hits);
+                    _ = AnswerAsync(client);
+                }
+            }
+            catch { /* the listener was stopped */ }
+        }
+
+        // Each on its own: one that is given up on (see ImagesInTime) must not end the server for the next.
+        private static async Task AnswerAsync(TcpClient client)
+        {
+            using (client)
+                try
+                {
                     var stream = client.GetStream();
                     var buffer = new byte[8192];
                     await stream.ReadAsync(buffer).ConfigureAwait(false); // the request itself is irrelevant
@@ -538,14 +550,32 @@ public class ControlFeatureFlagTests
                     await stream.WriteAsync(head).ConfigureAwait(false);
                     await stream.WriteAsync(TinyPng).ConfigureAwait(false);
                 }
-            }
-            catch { /* the listener was stopped */ }
+                catch { /* the other end was closed */ }
         }
 
         public void Dispose()
         {
             WinUIRichEditor.Formatters.HtmlDocumentFormatter.LoopbackPortsForTests.TryRemove(Port, out _);
             _listener.Stop();
+        }
+    }
+
+    // The images that came with it. One that is not there within five seconds is left out, as it should be, and a machine that
+    // stands still for as long is no defect of ours (a CI runner did, 2026-12-28): then it is loaded again. One left out
+    // sooner than that was not waited for, and counts.
+    private static int ImagesInTime(bool allowed, Func<Task<int>> load)
+    {
+        for (int tries = 1; ; tries++)
+        {
+            int images = -1;
+            var took = TimeSpan.Zero;
+            UiThread.RunAsync(async () =>
+            {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                images = await load();
+                took = watch.Elapsed;
+            });
+            if (!allowed || images != 0 || took < TimeSpan.FromSeconds(4.5) || tries == 3) return images;
         }
     }
 
@@ -556,12 +586,11 @@ public class ControlFeatureFlagTests
     public void AllowRemoteImagesOnPaste_DecidesWhetherLoadHtmlAsyncGoesToTheNetwork(bool allowed)
     {
         using var server = new PixelServer();
-        int images = -1;
-        UiThread.RunAsync(async () =>
+        int images = ImagesInTime(allowed, async () =>
         {
             var ed = new RichEditor { Document = new FlowDocument(), AllowRemoteImagesOnPaste = allowed };
             await ed.LoadHtmlAsync($"<p>x<img src=\"{server.Url}\"></p>");
-            images = Images(ed.Document!);
+            return Images(ed.Document!);
         });
 
         if (allowed)
@@ -586,14 +615,13 @@ public class ControlFeatureFlagTests
         using var server = new PixelServer();
         PutHtmlOnClipboard($"<p><b>viahtml</b><img src=\"{server.Url}\"></p>", plainText: "viatext");
         string text = "";
-        int images = -1;
-        UiThread.RunAsync(async () =>
+        int images = ImagesInTime(allowed, async () =>
         {
             var ed = Editor(P("start"));
             ed.AllowRemoteImagesOnPaste = allowed;
             await ed.PasteAsync();
             text = ed.GetPlainText();
-            images = Images(ed.Document!);
+            return Images(ed.Document!);
         });
 
         Assert.Contains("viahtml", text);        // the HTML flavour was the one pasted...
