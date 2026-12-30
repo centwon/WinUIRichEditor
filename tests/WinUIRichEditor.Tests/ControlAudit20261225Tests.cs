@@ -88,8 +88,12 @@ public class ControlAudit20261225Tests
     [Fact]
     public void TheSpaceBelowTheText_IsTheEditors()
     {
-        var last = P("two");
-        Hosted(Doc(P("one"), last), ed =>
+        var doc = Doc(P("one"), P("two"));
+        // What stands at a point is answered from the last frame drawn: until there is a new one, that is what the test
+        // before this one showed, and under a long document the canvas is everywhere.
+        Hosted(doc, _ => { });
+        UiThread.WaitForDraw(Shared.Value);
+        Hosted(doc, ed =>
         {
             var content = (UIElement)((ScrollViewer)Field(ed, "_scroll")!).Content;
             // The foot of the editor, or of the window: nothing is found outside it, and on a small screen it is the shorter.
