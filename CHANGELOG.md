@@ -6,6 +6,14 @@ and follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### 고침 — RTF의 마지막 문단이 서식을 잃음
+
+- 파일이 마지막 문단 안에서 끝나고 그 문단이 제 서식을 준 그룹에 들어 있으면(`{\pard\tx1440 a\tab b\par c\tab d}}`, 끝에 `\par`가
+  없다) 그 줄이 탭 위치·정렬·들여쓰기를 잃었다. 이제 지킨다. Word는 이런 줄의 서식을 버리지만, 글은 그 서식 아래에서 쓰였다.
+  그룹 뒤에 `\par`나 글, 다른 그룹이 오면 서식은 전처럼 거기서 끝난다(Word와 같다). AvaloniaRichEditor의 이슈
+  centwon/AvaloniaRichEditor#132에서 온 신고다.
+- 테스트: `Rtf_TheLastParagraph_ClosedOnlyByTheFilesBraces_KeepsItsStops`, 수정 빼면 빨강.
+
 ## [1.5.0] - 2026-12-28
 
 > 호스트가 요청한 API(링크 클릭 이벤트, 모두 선택·선택 지우기, 글자에 다는 호스트 표식)와 탭 위치 읽기·쓰기를 더했다. 나머지는 코드 전체를
