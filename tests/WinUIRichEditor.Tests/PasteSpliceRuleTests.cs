@@ -90,4 +90,77 @@ public class PasteSpliceRuleTests
         Assert.Same(ps[1], Caret(ed).Paragraph);
         Assert.Equal(2, Caret(ed).Offset);
     });
+
+    // ---- a selection is replaced, as every paste replaces it (AvaloniaRichEditor's InsertHtml the same) ----
+
+    private static void Select(RichEditor ed, Paragraph from, int start, Paragraph to, int end)
+    {
+        PlaceCaret(ed, to, end);
+        typeof(RichEditor).GetField("_selStart", NP)!.SetValue(ed, new TextPointer(from, start));
+    }
+
+    [Theory]
+    [InlineData("X", 1, 0, 3, "aXd|efgh")]                       // in a line
+    [InlineData("X", 1, 1, 2, "aXgh")]                           // across lines
+    [InlineData("<p>X</p><p>Y</p>", 1, 1, 2, "aX|Ygh")]
+    [InlineData("<p>X</p><p>Y</p>", 0, 1, 4, "X|Y")]             // everything
+    [InlineData("<p><br></p>", 1, 0, 3, "ad|efgh")]              // an empty line in place of text
+    public void InsertHtml_ReplacesTheSelection_AsOneUndoStep(string html, int start, int endLine, int end, string expected) => UiThread.Run(() =>
+    {
+        var lines = new[] { new Paragraph { Inlines = { new Run { Text = "abcd" } } }, new Paragraph { Inlines = { new Run { Text = "efgh" } } } };
+        var ed = Editor(lines);
+        Select(ed, lines[0], start, lines[endLine], end);
+        string before = ed.ToJson();
+
+        ed.InsertHtml(html);
+
+        Assert.Equal(expected, string.Join("|", Paras(ed).Select(Text)));
+        Assert.False(ed.HasSelection);
+        string after = ed.ToJson();
+        ed.Undo();
+        Assert.Equal(before, ed.ToJson());
+        Assert.False(ed.CanUndo);
+        ed.Redo();
+        Assert.Equal(after, ed.ToJson());
+    });
+
+    [Fact]
+    public void InsertHtml_OverABlockOfCells_EmptiesThem_AndGoesInTheFirst() => UiThread.Run(() =>
+    {
+        var tb = new TableBlock(2, 2);
+        var cells = tb.LogicalCells().Select(x => x.cell).ToArray();
+        for (int i = 0; i < 4; i++) ((Paragraph)cells[i].Blocks[0]).Inlines.Add(new Run { Text = "abcd"[i].ToString() });
+        var doc = new FlowDocument();
+        doc.Blocks.Clear();
+        doc.Blocks.Add(tb);
+        var ed = new RichEditor { Document = doc };
+        Select(ed, (Paragraph)cells[0].Blocks[0], 0, (Paragraph)cells[1].Blocks[0], 1); // the first row
+
+        ed.InsertHtml("X");
+
+        Assert.Equal(new[] { "X", "", "c", "d" }, tb.LogicalCells().Select(x => string.Concat(x.cell.Blocks.OfType<Paragraph>().Select(Text))));
+    });
+
+    // Nothing to put in and nothing to delete (Shift+Left from behind a table reaches into its last cell): no undo step.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnEmptyLine_OverASelectionThatHoldsNothing_IsNotAnEdit(bool html) => UiThread.Run(() =>
+    {
+        var tb = new TableBlock(1, 1);
+        var doc = new FlowDocument();
+        doc.Blocks.Clear();
+        doc.Blocks.Add(tb);
+        doc.Blocks.Add(new Paragraph { Inlines = { new Run { Text = "after" } } });
+        var ed = new RichEditor { Document = doc };
+        ed.MarkSaved();
+        Select(ed, (Paragraph)tb.Cells[0][0].Blocks[0], 0, (Paragraph)doc.Blocks[^1], 0);
+        Assert.True(ed.HasSelection);
+        string before = ed.ToJson();
+
+        if (html) ed.InsertHtml("<p><br></p>");
+        else ed.InsertJson(WinUIRichEditor.Formatters.DocumentSerializer.Serialize(new FlowDocument { Blocks = { new Paragraph() } }));
+
+        Assert.Equal((before, false, false), (ed.ToJson(), ed.CanUndo, ed.IsModified));
+    });
 }

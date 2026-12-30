@@ -1,1 +1,2 @@
 ﻿#nullable enable
+WinUIRichEditor.Controls.RichEditor.InsertJson(string! json) -> void
