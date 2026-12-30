@@ -6,6 +6,19 @@ and follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### 추가
+
+- **`RichEditor.InsertJson(string)`**: 라이브러리의 JSON 형식으로 된 문서를 캐럿 자리에 넣는다(선택이 있으면 바꿔 넣고, 실행 취소 한 단계). 앱이
+  갖고 있는 글 조각을 넣을 때 쓴다. 붙여넣기처럼 `AllowImages`·`AllowTables`를 따르고, 이 형식의 문서가 아닌 JSON은 `JsonException`이며 아무것도
+  바뀌지 않는다. 문단 하나짜리는 캐럿이 있는 줄에 글로 들어가고, 그 줄이 비어 있고 제 탭 위치가 없으면 탭 위치도 따라온다. AvaloniaRichEditor와
+  이름과 동작이 같다(centwon/AvaloniaRichEditor#132).
+
+### 고침 — `InsertHtml`이 선택한 글을 남김
+
+- 글이나 표의 칸을 선택한 채 `InsertHtml`을 부르면 선택한 것이 그대로 남고 새 내용이 그 옆에 들어갔다. 이제 붙여넣기와 AvaloniaRichEditor처럼
+  선택을 바꿔 넣는다(실행 취소 한 단계). 선택한 글 옆에 덧붙이려고 `InsertHtml`을 쓰던 앱은 확인할 것.
+- 테스트: `InsertHtml_ReplacesTheSelection_AsOneUndoStep`, `InsertHtml_OverABlockOfCells_EmptiesThem_AndGoesInTheFirst`, 수정 빼면 빨강.
+
 ### 고침 — RTF의 마지막 문단이 서식을 잃음
 
 - 파일이 마지막 문단 안에서 끝나고 그 문단이 제 서식을 준 그룹에 들어 있으면(`{\pard\tx1440 a\tab b\par c\tab d}}`, 끝에 `\par`가

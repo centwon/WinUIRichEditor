@@ -174,19 +174,44 @@ public partial class RichEditor
     /// <summary>True if there is an undone edit to redo.</summary>
     public bool CanRedo => _undo.CanRedo;
 
-    /// <summary>Parses an HTML fragment and inserts the resulting blocks at the caret position.</summary>
+    /// <summary>Parses an HTML fragment and inserts the resulting blocks at the caret position, in place of the selection,
+    /// as one undo step.</summary>
     public void InsertHtml(string html)
     {
         if (Document == null || IsReadOnly || string.IsNullOrEmpty(html)) return;
-        // Inserting is subject to AllowImages/AllowTables (see AdaptToCapabilities); LoadHtml, which opens
-        // a document rather than inserting into one, is not.
-        var parsed = AdaptToCapabilities(
-            HtmlDocumentFormatter.ParseHtml(html, AllowImages && AllowLocalFileImages, AllowImages && AllowRemoteImagesOnPaste, allowTempFileImages: false),
-            out bool emptied);
+        InsertDocument(HtmlDocumentFormatter.ParseHtml(html, AllowImages && AllowLocalFileImages, AllowImages && AllowRemoteImagesOnPaste, allowTempFileImages: false),
+            fromWeb: true);
+    }
+
+    /// <summary>Inserts a document in the library's JSON format (see <see cref="ToJson"/>) at the caret position, in place of
+    /// the selection, as one undo step.</summary>
+    /// <remarks>A document of a single paragraph goes into the caret's line as text and leaves its paragraph format behind;
+    /// only its tab stops come along, when it has a tab and that line was empty and had no stops of its own.</remarks>
+    /// <exception cref="System.Text.Json.JsonException"><paramref name="json"/> is not a document in that format, as for
+    /// <see cref="LoadJson"/>. Nothing has changed then.</exception>
+    public void InsertJson(string json)
+    {
+        if (Document == null || IsReadOnly || string.IsNullOrEmpty(json)) return;
+        InsertDocument(DocumentSerializer.DeserializeDocument(json), fromWeb: false);
+    }
+
+    private void InsertDocument(FlowDocument incoming, bool fromWeb)
+    {
+        // Inserting is subject to AllowImages/AllowTables (see AdaptToCapabilities); LoadHtml and LoadJson, which open
+        // a document rather than inserting into one, are not.
+        var parsed = AdaptToCapabilities(incoming, out bool emptied);
         if (parsed.Blocks.Count == 0 || emptied) return;
-        if (parsed.Blocks is [Paragraph only] && IsBlank(only)) return; // it would join the caret's line, and has nothing to add
+        var line = parsed.Blocks is [Paragraph only] ? only : null;
+        // One empty paragraph would join the caret's line, and has nothing to add.
+        if (line != null && IsBlank(line) && SelectionDeleteIsNoOp()) return;
         PushUndo(null);
-        InsertDocumentAtCaret(FitWebTables(parsed));
+        if (HasSelection) DeleteSelectionCore();
+        // A single paragraph leaves its format behind, but its tabs are nothing without their stops: an empty line takes
+        // them, unless it has its own.
+        if (line is { TabStops.Count: > 0 } && BuildPlain(line).Contains('\t')
+            && _caret.Paragraph is { TabStops.Count: 0 } into && GetParagraphLength(into) == 0)
+            into.TabStops = line.TabStops;
+        InsertDocumentAtCaret(fromWeb ? FitWebTables(parsed) : parsed);
         AfterEdit();
     }
 
