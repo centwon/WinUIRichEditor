@@ -154,8 +154,8 @@ public partial class RichEditor
     // ("문단 레벨 속성을 새로 살리면 최상위 루프와 DrawCellBlockList 둘 다 볼 것") was the code asking a
     // person to hold an invariant it can hold itself. One function now holds it.
     //
-    // `leftLimit` is the left edge the quote bar may not cross: 0 at the top level, where the bar sits out
-    // in the page margin, and the cell's content-box left inside a cell, which has no margin to sit in —
+    // `leftLimit` is the left edge the quote bar may not cross: the paper's at the top level, where the bar sits out
+    // in the page margin (MinBarX), and the cell's content-box left inside a cell, which has no margin to sit in —
     // unclamped it would straddle the cell border.
     private void DrawParagraphContent(CanvasDrawingSession ds, Paragraph p, CanvasTextLayout layout,
         double px, double y, double pw, double h, double leftLimit, int orderedStart, bool drawText = true)
@@ -223,9 +223,9 @@ public partial class RichEditor
                 double px = ParaLeft(paragraph);
                 double pWidth = Math.Max(10, width - 20 - px - paragraph.MarginRight);
                 var layout = BuildTextLayout(paragraph, pWidth);
-                // leftLimit 0: at the top level the quote bar sits 10px out in the page margin.
+                // At the top level the quote bar sits 10px out in the page margin.
                 bool atEdge = ReachesPastPage(paragraph, y, h);
-                DrawParagraphContent(ds, paragraph, layout, px, y, pWidth, h, leftLimit: 0, orderedStart, drawText: !atEdge);
+                DrawParagraphContent(ds, paragraph, layout, px, y, pWidth, h, leftLimit: MinBarX, orderedStart, drawText: !atEdge);
                 if (atEdge) _pageEdgeText.Add(d => DrawLinesOnPage(d, paragraph, px, y, pWidth));
             }
             else if (block is ImageBlock img)
@@ -243,7 +243,7 @@ public partial class RichEditor
             else if (block is DividerBlock)
             {
                 double ly = y + DividerHeight / 2;
-                ds.DrawLine((float)listIndent, (float)ly, (float)Math.Max(listIndent + 1, width - 10), (float)ly, GrayBorderColor, 1f);
+                ds.DrawLine((float)listIndent, (float)ly, (float)Math.Max(listIndent + 1, width - (IsPaged || _printMode ? 20 : 10)), (float)ly, GrayBorderColor, 1f);
             }
             else if (block is TableBlock tb)
             {
@@ -402,7 +402,8 @@ public partial class RichEditor
             double viewContentTop = pageTop + PagePadTop;
             double sliceH = PageSliceHeight(breaks, i);
             // To the edge of the paper: a table a little wider than the text, as Word's are, lost its right border at the margin.
-            var clip = new Rect(viewContentLeft, viewContentTop, PaperWidth - PagePadLeft, sliceH);
+            // To the left as far as a quote's bar stands out of the text.
+            var clip = new Rect(PageDeskX + PageClipLeft, viewContentTop, PaperWidth - PageClipLeft, sliceH);
             using (ds.CreateLayer(1f, clip))
             {
                 var saved = ds.Transform; // the zoom base; compose so the page translate happens in logical units
@@ -412,7 +413,7 @@ public partial class RichEditor
                 DrawContentWalk(ds, breaks[i] + SliceEdge, breaks[i] + sliceH - SliceEdge, page: i);
                 ds.Transform = saved;
             }
-            FlushPageEdgeText(ds, new Rect(viewContentLeft, pageTop, PaperWidth - PagePadLeft, PaperHeight),
+            FlushPageEdgeText(ds, new Rect(PageDeskX + PageClipLeft, pageTop, PaperWidth - PageClipLeft, PaperHeight),
                 System.Numerics.Matrix3x2.CreateTranslation(
                     (float)(viewContentLeft - DocContentLeft), (float)(viewContentTop - breaks[i])));
             // A selected picture's or table's border lies OUTSIDE it, and one on the content box's edge lost that side

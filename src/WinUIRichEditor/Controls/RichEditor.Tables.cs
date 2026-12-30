@@ -719,7 +719,7 @@ public partial class RichEditor
             avail = Math.Max(20, cellW - 10);
             minCol = 15;
         }
-        else { avail = _layoutWidth > 60 ? _layoutWidth - 20 : 600; minCol = 40; }
+        else { avail = _layoutWidth > 60 ? BlockRoom : 600; minCol = 40; }
         double w = Math.Max(minCol, avail / cols);
         for (int c = 0; c < tb.ColumnWidths.Count; c++) tb.ColumnWidths[c] = w;
 
@@ -801,7 +801,7 @@ public partial class RichEditor
         double room = EnclosingContentWidth(tb)
             ?? (_layoutWidth <= 60 ? double.PositiveInfinity // not laid out yet
                 : tb.Parent is InlineTable { Parent: Paragraph host } ? ParagraphWrapWidth(host)
-                : _layoutWidth - 20 - tb.Indent);
+                : BlockRoom - tb.Indent);
         double now = TableWidth(tb), limit = Math.Max(room, before);
         if (now <= limit) return;
         EnsureColumnWidths(tb);

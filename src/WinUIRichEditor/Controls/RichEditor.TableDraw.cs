@@ -86,7 +86,7 @@ public partial class RichEditor
             for (int c = ac; c < ac + cs; c++) w += c < loc.tb.ColumnWidths.Count ? loc.tb.ColumnWidths[c] : 100;
             return Math.Max(20, w - 2 * CellPad);
         }
-        return Math.Max(20, _layoutWidth - 20);
+        return Math.Max(20, BlockRoom);
     }
 
     // The widths of a web table are those of the page it came from, and a browser narrows it to its window: pasted as it was, it

@@ -45,7 +45,7 @@ public partial class RichEditor
     // A block picture's size, scaled down to the content width - and in page view to the page's height, in the container of
     // `at`: a picture never splits, so the part past the page was cut off, on the screen and on paper.
     private (double w, double h) FitBlockPicture(double w, double h, Block at)
-        => FitPicture(w, h, Math.Max(50, _layoutWidth - 40), at);
+        => FitPicture(w, h, Math.Max(50, PictureRoom), at);
 
     // An inline picture's: modest, no wider than the line it joins, and no taller than the page either.
     private (double w, double h) FitInlinePicture(double w, double h, Paragraph? p)

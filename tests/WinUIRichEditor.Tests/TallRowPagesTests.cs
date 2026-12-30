@@ -1115,9 +1115,9 @@ public class TallRowPagesTests
         Fill(many.Cells[0][1], Enumerable.Range(0, 5_000).Select(i => (Block)P("line " + i)).ToArray());
         Load(ed, many);
         Assert.True(Breaks(ed).Count > 500);
-        Call(ed, "ComputePageBreaks", ed.PaperContentWidth, ed.PaperContentHeight); // the lines are measured
+        Call(ed, "ComputePageBreaks", ed.PaperLayoutWidth, ed.PaperContentHeight); // the lines are measured
         clock.Restart();
-        Call(ed, "ComputePageBreaks", ed.PaperContentWidth, ed.PaperContentHeight);
+        Call(ed, "ComputePageBreaks", ed.PaperLayoutWidth, ed.PaperContentHeight);
         Assert.True(clock.Elapsed < TimeSpan.FromSeconds(1), $"{clock.Elapsed}");
     });
 }

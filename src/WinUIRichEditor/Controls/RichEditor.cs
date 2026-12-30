@@ -425,10 +425,10 @@ public partial class RichEditor : ContentControl
         // with only ONE PushUndo at drag start, so MarkTextChanged alone would leave the map stale.
         InvalidateBlockLayout();
         double z = EffectiveZoom;
-        // Paged: text wraps to the paper's content width (fixed; zoom magnifies it). Continuous: reflow to
+        // Paged: text wraps to the room between the paper's margins (fixed; zoom magnifies it). Continuous: reflow to
         // the LOGICAL viewport width (viewport / zoom), so the zoom-scaled content fills the viewport.
         double width = IsPaged
-            ? PaperContentWidth
+            ? PaperLayoutWidth
             : (_scroll.ViewportWidth is var vw && vw > 1 ? vw / z : A4ContentWidth);
         _layoutWidth = Math.Max(50, width);
 
