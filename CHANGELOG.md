@@ -6,12 +6,25 @@ and follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### ⚠ 올릴 때 확인할 것 (동작 변경)
+
+- **쪽의 줄이 최대 30px 길어진다.** 쪽 보기·인쇄·PDF에서 글이 쪽의 오른쪽 여백까지 간다(아래 "고침"). 줄이 바뀌는 자리가 달라지므로 긴 문서는
+  끝나는 쪽이 달라질 수 있다. 이를 메우려고 여백을 줄여 둔 문서는 원래 여백으로 되돌릴 것. 연속 보기는 그대로다.
+
 ### 추가
 
 - **`RichEditor.InsertJson(string)`**: 라이브러리의 JSON 형식으로 된 문서를 캐럿 자리에 넣는다(선택이 있으면 바꿔 넣고, 실행 취소 한 단계). 앱이
   갖고 있는 글 조각을 넣을 때 쓴다. 붙여넣기처럼 `AllowImages`·`AllowTables`를 따르고, 이 형식의 문서가 아닌 JSON은 `JsonException`이며 아무것도
   바뀌지 않는다. 문단 하나짜리는 캐럿이 있는 줄에 글로 들어가고, 그 줄이 비어 있고 제 탭 위치가 없으면 탭 위치도 따라온다. AvaloniaRichEditor와
   이름과 동작이 같다(centwon/AvaloniaRichEditor#132).
+
+### 고침 — 쪽의 글이 오른쪽 여백까지 가지 않음
+
+- 쪽 보기·인쇄·PDF의 줄이 쪽의 오른쪽 여백보다 30px 앞에서 끝났다. 연속 보기에서 글을 창의 가장자리에서 떼어 놓는 자리가 쪽의 여백에
+  더해졌기 때문이다. 그래서 RTF 파일의 줄이 쓰인 것보다 일찍 바뀌었다. 이제 글·가로줄·새 표·그림이 여백에서 여백까지 간다.
+  AvaloniaRichEditor의 이슈 centwon/AvaloniaRichEditor#147에서 온 신고다.
+- 쪽 보기·인쇄·PDF에서 들여쓰지 않은 인용 문단의 막대가 보이지 않았다. 이제 글 옆의 여백에 그린다.
+- 테스트: `PageMarginDrawTests`, 수정 빼면 빨강.
 
 ### 고침 — `InsertHtml`이 선택한 글을 남김
 

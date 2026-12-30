@@ -100,7 +100,7 @@ public partial class RichEditor
         if (vw <= 1) return 0;
         if (!IsPaged) return 1.0; // continuous already reflows to the viewport width
         const double inset = 24;   // small desk margin so the page isn't edge-to-edge
-        double target = PagedChrome ? PaperWidth : PaperContentWidth;
+        double target = PagedChrome ? PaperWidth : PaperLayoutWidth;
         return (vw - inset) / target;
     }
 
@@ -389,12 +389,25 @@ public partial class RichEditor
 
     internal const double DocContentLeft = 10; // listIndent: the doc-space left origin of content
 
+    // The layout has room of its own beside the text, which keeps it off the edges of a view without paper: DocContentLeft
+    // before it and 20 after it (ParagraphWrapWidth). A page has its margins for that, and the lines ended 30 before the right
+    // one (AvaloniaRichEditor #147): so on paper the layout is that much wider than the room between the margins.
+    internal double PaperLayoutWidth => PaperContentWidth + DocContentLeft + 20;
+    // What starts at DocContentLeft and is no text — a table, a divider — goes to the margin on paper too, and 10 farther than
+    // the text elsewhere. A picture goes 10 less far there.
+    private double BlockRoom => IsPaged ? PaperContentWidth : _layoutWidth - 20;
+    private double PictureRoom => IsPaged ? PaperContentWidth : _layoutWidth - 40;
+    // On paper a quote's bar stands 10 out into the page's margin: a page is drawn from there on, from the paper's left edge,
+    // and the bar goes no farther than that edge (MinBarX, in document space).
+    private double PageClipLeft => Math.Max(0, PagePadLeft - DocContentLeft);
+    private double MinBarX => PagedChrome || _printMode ? DocContentLeft - PagePadLeft : 0;
+
     // Page-start positions in continuous document space, recomputed on relayout. Line-aware: a page
     // breaks between paragraph lines / table rows so glyphs, and rows that fit a page, are never sliced.
     private PageList? _pageBreaks;
 
     private PageList EnsurePageBreaks()
-        => _pageBreaks ??= ComputePageBreaks(PaperContentWidth, PaperContentHeight);
+        => _pageBreaks ??= ComputePageBreaks(PaperLayoutWidth, PaperContentHeight);
 
     private int PageOfDocY(double docY)
     {

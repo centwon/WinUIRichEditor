@@ -300,7 +300,7 @@ public partial class RichEditor
         double min = resizingImage != null ? 24 : 16;
         double w = _resizeStartW, h = _resizeStartH;
         if (_resizeGrip != ResizeGrip.Bottom)
-            w = Math.Clamp(_resizeStartW + pt.X - _resizeStartX, min, Math.Max(min, _layoutWidth - 40));
+            w = Math.Clamp(_resizeStartW + pt.X - _resizeStartX, min, Math.Max(min, PictureRoom));
         if (_resizeGrip == ResizeGrip.Bottom)
             h = Math.Clamp(_resizeStartH + pt.Y - _resizeStartY, min, MaxImageHeight);
         else if (_resizeGrip == ResizeGrip.Corner && _imageAspect > 0)

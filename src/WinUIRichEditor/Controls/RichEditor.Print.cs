@@ -21,7 +21,7 @@ public partial class RichEditor
     // Paged mode reuses the cached breaks (same width/height inputs) — the status bar calls this on every
     // StatusChanged, and recomputing walked the whole document per keystroke.
     public int GetPrintPageCount()
-        => IsPaged ? EnsurePageBreaks().Count : ComputePageBreaks(PaperContentWidth, PaperContentHeight).Count;
+        => IsPaged ? EnsurePageBreaks().Count : ComputePageBreaks(PaperLayoutWidth, PaperContentHeight).Count;
 
     /// <summary>Renders one page to a Win2D bitmap at the given DPI (96 = screen, 300 = print quality).
     /// Content only — no caret, selection, or handles. The caller owns/disposes the result. UI thread.</summary>
@@ -75,8 +75,8 @@ public partial class RichEditor
         try
         {
             // In the try as well: a failure while laying out left the editor at the paper's width.
-            _layoutWidth = PaperContentWidth;
-            _pageBreaks = ComputePageBreaks(PaperContentWidth, PaperContentHeight);
+            _layoutWidth = PaperLayoutWidth;
+            _pageBreaks = ComputePageBreaks(PaperLayoutWidth, PaperContentHeight);
             _printMode = true;
             body();
         }
@@ -116,7 +116,7 @@ public partial class RichEditor
         var breaks = EnsurePageBreaks();
         double docTop = breaks[Math.Clamp(pageIndex, 0, breaks.Count - 1)];
         double sliceH = PageSliceHeight(breaks, Math.Clamp(pageIndex, 0, breaks.Count - 1));
-        using (ds.CreateLayer(1f, new Rect(PagePadLeft, PagePadTop, PaperWidth - PagePadLeft, sliceH)))
+        using (ds.CreateLayer(1f, new Rect(PageClipLeft, PagePadTop, PaperWidth - PageClipLeft, sliceH)))
         {
             // Document space → paper, then the caller's paper → device (row vectors: left applies first).
             ds.Transform = Matrix3x2.CreateTranslation((float)(PagePadLeft - DocContentLeft), (float)(PagePadTop - docTop)) * paperToDevice;
@@ -125,7 +125,7 @@ public partial class RichEditor
             DrawContentWalk(ds, docTop + SliceEdge, docTop + sliceH - SliceEdge, page: Math.Clamp(pageIndex, 0, breaks.Count - 1)); // only this page's blocks (see SliceEdge)
             ds.Transform = paperToDevice;
         }
-        FlushPageEdgeText(ds, new Rect(PagePadLeft, 0, PaperWidth - PagePadLeft, PaperHeight),
+        FlushPageEdgeText(ds, new Rect(PageClipLeft, 0, PaperWidth - PageClipLeft, PaperHeight),
             Matrix3x2.CreateTranslation((float)(PagePadLeft - DocContentLeft), (float)(PagePadTop - docTop)));
         DrawPageMarginChrome(ds, new Rect(0, 0, PaperWidth, PaperHeight), pageIndex, pageCount);
     }
