@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -203,7 +204,7 @@ public class Round35BackportTests(ITestOutputHelper output)
     [InlineData(1_000_000)]
     public void M7_AListLevelFromAFile(int level)
     {
-        var doc = DocumentSerializer.Deserialize("{\"Blocks\":[{\"Type\":\"Paragraph\",\"ListType\":\"Bullet\",\"ListLevel\":" + level + ",\"Inlines\":[{\"Text\":\"item\"}]}]}");
+        var doc = DocumentSerializer.Deserialize("{\"Blocks\":[{\"Type\":\"Paragraph\",\"ListType\":\"Bullet\",\"ListLevel\":" + level.ToString(CultureInfo.InvariantCulture) + ",\"Inlines\":[{\"Text\":\"item\"}]}]}");
         Assert.InRange(((Paragraph)doc.Blocks[0]).ListLevel, 0, 8); // the reader bounds it, not only the writer
         string? html = null;
         Assert.Null(Record.Exception(() => html = HtmlDocumentFormatter.ToHtml(doc)));

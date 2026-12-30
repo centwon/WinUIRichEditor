@@ -271,7 +271,7 @@ public class ToolbarMarginPickerTests
         var ed = new RichEditor { Document = new FlowDocument(), PageSize = RichEditorPageSize.A4, ViewMode = RichEditorViewMode.Page, PageMargin = PageMargins.Symmetric(25.4, 12.7) };
         var tb = new RichEditorToolbar { Target = ed, ToolbarLevel = ToolbarLevel.Maximum };
 
-        Assert.Equal("25.4 / 12.7mm", LabelAfterSync(tb));
+        Assert.Equal($"{25.4} / {12.7}mm", LabelAfterSync(tb)); // in the system's number format: it is for reading
     });
 }
 
