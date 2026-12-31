@@ -47,6 +47,17 @@ and follows [Semantic Versioning](https://semver.org/).
   가장 가까운 줄이다. 화살표 키와 PageUp·PageDown, 쪽 나눔, 인쇄와 PDF는 그대로다.
 - 테스트: `PageMarginPressTests`의 `UnderAPage_IsItsLastLine` 등, 수정 빼면 빨강.
 
+### 고침 — 쪽의 위 여백을 누르면 캐럿이 앞 쪽으로 감
+
+- 쪽 보기에서 쪽의 위 여백을 누르면 그 쪽의 첫 줄이 아니라 앞 쪽의 마지막 줄로 가는 때가 있었다. 그림이나 가로줄로 시작하는 쪽은 앞 쪽의 문단이
+  더 가까웠기 때문이고, 그림 옆을 눌러도 그랬다. 행 사이에서 나뉜 표나 간격이 없는 문단으로 시작하는 쪽은 앞의 행이나 문단이 쪽이 시작하는 바로 그
+  자리에서 끝나기 때문이다. 셀 안에서 나뉜 쪽도 같다. 이제 그 쪽의 첫 줄로 간다.
+- 한 쪽보다 큰 행에서 한 셀의 줄이나 그림이 옆 셀의 마지막 줄보다 조금 더 내려올 때, 그 셀의 아래 여백과 다음 쪽의 위 여백이 각각 제 쪽의 줄로
+  간다. 전에는 아래 여백이 다음 쪽으로, 위 여백이 앞 쪽으로 가기도 했다.
+- 끌어 고르기, 끌어 놓기, 우클릭, 표 그리기도 함께 바뀐다. 쪽에 줄이 하나도 없으면 가장 가까운 줄이고, 누른 셀에 그 쪽의 줄이 없으면 그 셀의 가까운
+  줄인 것은 전과 같다. 화살표 키와 PageUp·PageDown, 쪽 나눔, 인쇄와 PDF는 그대로다.
+- 테스트: `PageMarginPressTests`의 `AboveAPage_IsItsFirstLine`, `BesideWhereThePageEndsInACell_EachMarginIsItsOwnPages`, 수정 빼면 빨강.
+
 ### 고침 — `InsertHtml`이 선택한 글을 남김
 
 - 글이나 표의 칸을 선택한 채 `InsertHtml`을 부르면 선택한 것이 그대로 남고 새 내용이 그 옆에 들어갔다. 이제 붙여넣기와 AvaloniaRichEditor처럼

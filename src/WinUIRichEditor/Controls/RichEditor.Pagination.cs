@@ -586,7 +586,20 @@ public partial class RichEditor
         double local = at.Y, x = at.X, foot = PageFoot(i, x);
         if (br[i] + local > foot - 0.01) local = AboveRowEdges(x, foot - 6.01) - br[i];
         if (br.Count > 1) local = Math.Max(0, local); // a page's top margin is that page's, not the one before
-        return new Point(x, br[i] + local);
+        var doc = new Point(x, br[i] + local);
+        _fromView = (doc.Y, i, br);
+        return doc;
+    }
+
+    // How far down the point was that ViewToDoc gave last, and the page it was on. The point alone does not say: where a line in
+    // a cell goes on past the start of the next page (PageList.Over), the foot of the one is the top of the other. And it holds
+    // floats: a page far down begins at a number that is none, and rounded down it is the page before's.
+    private (double Y, int Page, PageList? Of) _fromView;
+
+    private int PageOfPoint(Point p)
+    {
+        var br = EnsurePageBreaks();
+        return ReferenceEquals(_fromView.Of, br) && _fromView.Y == p.Y ? _fromView.Page : PageOfDocY(p.Y);
     }
 
     // The page a view point is on or beside, and where it is from the top of that page's content (its x is the document's).
