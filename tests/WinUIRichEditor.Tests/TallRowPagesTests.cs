@@ -1040,12 +1040,13 @@ public class TallRowPagesTests
     private const string Wraps = "text that takes more lines than one, and the last of them short";
 
     // A row of many pages, with a row over it and one under it, from `edge` to `end`; and what it stands in. The lines are higher
-    // in one of its cells than in the other: at a page's end the lower ones of the two may begin just above the next page.
+    // in one of its cells than in the other, and the second block of both is a gap, to move the lines under it.
     private static (TableBlock t, TableBlock outer, double edge, double end) TallTable(string what, bool higherLeft = false)
     {
         var (a, b) = higherLeft ? (Many("a", 110, 19), Many("b", 150)) : (Many("a", 150), Many("b", 110, 19));
         const double indent = 40;
         double edge = RichEditor.DocContentLeft + indent;
+        ImageBlock Gap() => new() { Width = 40, Height = 20 };
         TableBlock t;
         if (what == "merged cells")
         {
@@ -1053,10 +1054,10 @@ public class TallRowPagesTests
             t.MergeCells(0, 0, 6, 0);
             t.MergeCells(0, 1, 0, 2);
             t.MergeCells(2, 2, 7, 2);
-            Fill(t.Cells[0][0], [P(Wraps), .. a]);
+            Fill(t.Cells[0][0], [P(Wraps), Gap(), .. a]);
             Fill(t.Cells[0][1], P("across"));
             Fill(t.Cells[1][2], P("right"));
-            Fill(t.Cells[2][2], [.. b, P(Wraps)]);
+            Fill(t.Cells[2][2], [b[0], Gap(), .. b[1..], P(Wraps)]);
             for (int r = 1; r < 8; r++) Fill(t.Cells[r][1], Many("m", 3));
             Fill(t.Cells[7][0], P("last"));
             t.Indent = indent;
@@ -1064,8 +1065,8 @@ public class TallRowPagesTests
         }
         t = Table(3, 110, 110);
         for (int c = 0; c < 2; c++) { Fill(t.Cells[0][c], P($"over {c}")); Fill(t.Cells[2][c], P($"under {c}")); }
-        Fill(t.Cells[1][0], [P(Wraps), .. a]);
-        Fill(t.Cells[1][1], [P(Wraps), .. b]);
+        Fill(t.Cells[1][0], [P(Wraps), Gap(), .. a]);
+        Fill(t.Cells[1][1], [P(Wraps), Gap(), .. b]);
         if (what == "alone") { t.Indent = indent; return (t, t, edge, edge + 220); }
         var outer = what == "in a cell" ? Table(1, 320) : Table(1, 280, 90);
         if (outer.Columns > 1) Fill(outer.Cells[0][1], Many("c", 120, 17));
@@ -1094,10 +1095,22 @@ public class TallRowPagesTests
             {
                 var (t, outer, edge, end) = TallTable(what, higherLeft);
                 Load(ed, P("top"), outer, P("end"));
+                var (left, right) = what == "merged cells" ? (t.Cells[0][0], t.Cells[2][2]) : (t.Cells[1][0], t.Cells[1][1]);
+                // A press on the margin counts as one 6 px above where the page ends. A line that begins less than that above the
+                // next page, and goes on below it, tells whether the page's end is known beside the table too: the first page
+                // ends where one of the higher lines has no room, and one of the lower has, 3 px above it.
+                var (low, high) = higherLeft ? (right, left) : (left, right);
+                double Top(Paragraph p) => CaretBox(ed, p, 0).LineTop;
+                double Tall(TableCell cell) => CaretBox(ed, (Paragraph)cell.Blocks[2], 0) is var line ? line.LineBottom - line.LineTop : 0;
+                double next = ed.PaperContentHeight - (Tall(low) + Tall(high)) / 2;
+                foreach (var (cell, place) in new[] { (high, next), (low, next - 3) })
+                    ((ImageBlock)cell.Blocks[1]).Height += place - cell.Blocks.OfType<Paragraph>().Select(Top).Last(top => top <= place);
+                Load(ed, P("top"), outer, P("end"));
                 var breaks = (RichEditor.PageList)Breaks(ed);
                 Assert.True(breaks.Count > 2, "vacuous: the row is no higher than a page");
+                Assert.Equal(next, breaks[1], 2);
+                Assert.Contains(low.Blocks.OfType<Paragraph>().Select(Top), top => Math.Abs(top - (next - 3)) < 0.01);
                 if (!paged) { ed.ViewMode = RichEditorViewMode.Continuous; Call(ed, "RelayoutToViewport"); }
-                var (left, right) = what == "merged cells" ? (t.Cells[0][0], t.Cells[2][2]) : (t.Cells[1][0], t.Cells[1][1]);
                 double[] lefts = [-40, 3, edge - (what is "alone" or "merged cells" ? 6 : 2)];
                 double[] rights = inFirst ? [end + 5, end + 45] : [end + 5, end + 60, 345, 480];
                 int pages = paged ? breaks.Count : 1, seen = 0, ends = 0;
@@ -1129,21 +1142,17 @@ public class TallRowPagesTests
                     if (page + 1 == pages) continue;
                     foreach (var (cell, x) in new[] { (left, edge + 6), (right, end - 8), (outer.Cells[0][^1], end + 75), (outer.Cells[0][^1], end + 170) }.Take(inFirst ? 4 : 2))
                     {
-                        var lines = cell.Blocks.Cast<Paragraph>().ToList();
-                        if (CaretBox(ed, lines[0], 0).LineTop > breaks[page + 1] - 1 || CaretBox(ed, lines[^1], 0).LineTop < breaks[page + 1]) continue;
-                        var under = lines.Last(p => CaretBox(ed, p, 0).LineTop < breaks[page + 1] - 0.5);
+                        var lines = cell.Blocks.OfType<Paragraph>().ToList();
+                        if (Top(lines[0]) > breaks[page + 1] - 1 || Top(lines[^1]) < breaks[page + 1]) continue;
+                        var under = lines.Last(p => Top(p) < breaks[page + 1] - 0.5);
                         var hit = Press(ed, page, x, height).Paragraph;
                         Assert.True(ReferenceEquals(under, hit), $"under {about}, at {x}: \"{Words(hit!)}\", not \"{Words(under)}\"");
                         ends++;
                     }
                 }
                 Assert.True(seen > 500, $"vacuous: {seen}");
-                if (!paged) { ed.ViewMode = RichEditorViewMode.Page; continue; }
-                // A press on the margin counts as one 6 px above where the page ends. A line that began less than that above the
-                // next page, and goes on below it, tells whether the page's end is known beside the table too.
-                Assert.True(ends > 6, $"vacuous: {ends} cells go on over a page's end");
-                Assert.True((higherLeft ? right : left).Blocks.Cast<Paragraph>().Select(p => CaretBox(ed, p, 0).LineTop).Any(top => breaks.Skip(1).Any(at => top > at - 5.5 && top < at - 1)),
-                    $"vacuous: {(higherLeft ? "right" : "left")}, no line begins just above the next page");
+                if (paged) Assert.True(ends > 6, $"vacuous: {ends} cells go on over a page's end");
+                ed.ViewMode = RichEditorViewMode.Page;
             }
         }
         finally { ed.ViewMode = RichEditorViewMode.Page; }
