@@ -658,13 +658,18 @@ public partial class RichEditor
 
     // The place for a point of the pointer (ViewToDoc): the nearest line of the page the point is on, when that has one. The
     // room under a page's last line is that page's, and from its lower half the next page's first line is nearer: over a wide
-    // gap between two paragraphs, or beside a picture the page ends with. A key goes on over it (NearestPosition).
+    // gap between two paragraphs, or beside a picture the page ends with. So is the last line of the page before, from the top
+    // of a page that begins with a picture. A key goes on over it (NearestPosition).
     private TextPointer? GetPositionFromPoint(Point point)
     {
         if (!PagedChrome) return NearestPosition(point);
         var pages = EnsurePageBreaks();
-        int page = PageOfDocY(MathF.BitIncrement((float)point.Y)); // a Point holds floats: a page's very top may be rounded down, off it
-        _pointPage = (pages[page], page + 1 < pages.Count ? pages[page + 1] : double.PositiveInfinity);
+        int page = PageOfPoint(point);
+        double head = pages[page], end = page + 1 < pages.Count ? pages[page + 1] : double.PositiveInfinity;
+        // In a cell the page may begin farther down: under a line of the page before that goes on past there (PageList.Over).
+        if (page > 0 && pages.FootAt(page - 1, point.X) is var foot && foot < end) head = foot;
+        _pointPage = (head, end);
+        point.Y = Math.Max(point.Y, head + 1); // clear of a line or a row that ends right where the page begins
         try { return UnderTheLastTable(point) ?? NearestPosition(point); }
         finally { _pointPage = AnyPage; }
     }
@@ -689,9 +694,8 @@ public partial class RichEditor
     private static readonly (double Top, double End) AnyPage = (double.NegativeInfinity, double.PositiveInfinity);
     private (double Top, double End) _pointPage = AnyPage; // while GetPositionFromPoint looks
 
-    // Whether what begins at `top` is on a page after the point's, and the line found so far, which ends at `foot`, is not on
-    // one before it.
-    private bool AfterPointPage(double top, double foot) => top >= _pointPage.End - SliceEdge && foot > _pointPage.Top + SliceEdge;
+    // Whether any of what stands from `top` to `foot` is on the point's page. A line that is goes before a nearer one that is not.
+    private bool OnPointPage(double top, double foot) => top < _pointPage.End - SliceEdge && foot > _pointPage.Top + SliceEdge;
 
     // Maps a document-space point to the nearest caret position (descends into table cells). Positions
     // come from the block layout map: a binary search lands on the candidate block, and the nearest-
@@ -741,10 +745,11 @@ public partial class RichEditor
         for (int i = at + 1; i < map.Count; i++)
         {
             var (block, y, h, _) = map[i];
-            if (nearPara != null && (y - point.Y > nearDist || AfterPointPage(y, nearY + nearH))) break;
+            bool on = OnPointPage(y, y + h), nearOn = nearPara != null && OnPointPage(nearY, nearY + nearH);
+            if (nearOn && !on || nearPara != null && nearOn == on && y - point.Y > nearDist) break;
             if (block is not Paragraph q) continue;
             double d = point.Y < y ? y - point.Y : (point.Y > y + h ? point.Y - (y + h) : 0);
-            if (d < nearDist) { nearDist = d; nearPara = q; nearY = y; nearH = h; }
+            if (on && !nearOn || d < nearDist) { nearDist = d; nearPara = q; nearY = y; nearH = h; }
         }
         if (nearPara != null)
         {
@@ -793,7 +798,8 @@ public partial class RichEditor
             // still built only on a hit.
             var slot = NextCellSlot(b, ox, oy + by, innerW, ref ord);
             by += slot.Height;
-            if (near != null && AfterPointPage(slot.Y, nearY + nearH)) break;
+            bool on = OnPointPage(slot.Y, slot.Y + slot.Height), nearOn = near != null && OnPointPage(nearY, nearY + nearH);
+            if (nearOn && !on) break;
 
             if (b is Paragraph para)
             {
@@ -805,7 +811,7 @@ public partial class RichEditor
                     return new TextPointer(para, off) { AtLineEnd = ate };
                 }
                 double d = point.Y < slot.Y ? slot.Y - point.Y : point.Y - (slot.Y + slot.Height);
-                if (d < nearDist) (near, nearDist, nearX, nearY, nearH, nearW) = (para, d, slot.ParaX, slot.Y, slot.Height, slot.ParaWidth);
+                if (on && !nearOn || d < nearDist) (near, nearDist, nearX, nearY, nearH, nearW) = (para, d, slot.ParaX, slot.Y, slot.Height, slot.ParaWidth);
             }
             else if (b is TableBlock nt && slot.Table is { } tl && HitTestCells(nt, tl, point) is { } tp) return tp;
         }

@@ -416,8 +416,110 @@ public class PageMarginPressTests
             while (LineOf(ed, new TextPointer(lines[i], 0)).Top < pages[page] - 0.5) i++;
             if ((float)pages[page] < pages[page] - 0.001) down++;
             Assert.Same(lines[i], Press(ed, page, 20, -10).Paragraph);
+            // Where a table is drawn from is kept in the text's width.
+            ed.BeginTableDraw(2, 2);
+            Assert.True(ed.TableDrawPressAt((Point)Call(ed, "ViewToDoc", At(ed, page, -40, -10))!), "nothing to draw: vacuous");
+            Call(ed, "CancelTableDraw");
+            Assert.Same(lines[i], ((TextPointer)Field(ed, "_caret")!).Paragraph);
         }
         Assert.True(down > 0, "no page begins at a number a float rounds down far enough: vacuous");
+    });
+
+    // The margin over a page is that page's, whatever it begins with. Over a picture or a rule the last line of the page before
+    // was nearer, and where a paragraph or a row ends right where the page begins, it was taken for the one there (2026-12-31).
+    [Theory]
+    [InlineData("a line")]
+    [InlineData("a line in a cell")]
+    [InlineData("a row")]
+    [InlineData("a row in a cell")]
+    [InlineData("a picture")]
+    [InlineData("a picture in a cell")]
+    [InlineData("a rule")]
+    [InlineData("a rule in a cell")]
+    public void AboveAPage_IsItsFirstLine(string what) => With(ed =>
+    {
+        bool cell = what.EndsWith("in a cell"), row = what.StartsWith("a row");
+        string words = string.Join(" ", Enumerable.Repeat("several words", 12));
+        Paragraph before = P(words), first = P(words);
+        before.MarginBottom = first.MarginTop = 0;
+        var filler = Picture(50);
+        Block[] head = what.StartsWith("a picture") ? [Picture(120)] : what.StartsWith("a rule") ? [new DividerBlock()] : [];
+        var rows = Rows(2);
+        rows.ColumnWidths[0] = 200;
+        (rows.Cells[0][0].Blocks[0], rows.Cells[1][0].Blocks[0]) = (before, first);
+        Block[] middle = row ? [rows] : [before, .. head, first];
+        Block[] all = [P("top"), filler, .. middle, .. Enumerable.Range(0, cell ? 60 : 3).Select(i => P("more " + i))];
+        if (cell) all = [Cell(all), P("under the table")];
+        TextPointer End(Paragraph p) => new(p, words.Length);
+        double x = what.StartsWith("a picture") ? 150 : 40; // beside it: a press on it selects it
+        // A point holds floats: whether a page's very top is rounded to the page before is by where it is.
+        foreach (double room in new[] { 3, 3.1, 3.2, 3.3 })
+        {
+            Load(ed, all);
+            filler.Height += ed.PaperContentHeight - room - (row ? 5 : 0) - LineOf(ed, End(before)).Bottom;
+            var pages = Load(ed, all);
+            var line = LineOf(ed, new TextPointer(first, 0));
+            Assert.True(LineOf(ed, End(before)).Bottom < pages[1] + 0.5 && line.Top > pages[1] - 0.5 && line.Bottom < pages[1] + 170, $"the page begins at {pages[1]}, the line at {line.Top}: vacuous");
+            Assert.True(LineOf(ed, End(first)).Top > line.Top + 5, "one line: vacuous");
+            Draw(ed);
+            for (double y = -ed.PagePadTop + 1; y < line.Top - pages[1] + 2; y += 4)
+            {
+                var hit = Press(ed, 1, x, y);
+                Assert.True(ReferenceEquals(first, hit.Paragraph), $"{y} down the page is on the page before: {ReferenceEquals(before, hit.Paragraph)}");
+                Assert.True(Math.Abs(LineOf(ed, hit).Top - line.Top) < 1, $"{y} down the page is the line at {LineOf(ed, hit).Top}, not {line.Top}");
+            }
+            Assert.Same(before, Press(ed, 0, x, ed.PaperContentHeight + 5).Paragraph);
+        }
+    });
+
+    // What goes on in one cell past where the next page starts in the cell beside it: that place is at the foot of the one page
+    // and at the top of the other.
+    [Theory]
+    [InlineData("a line")]
+    [InlineData("a picture")]
+    public void BesideWhereThePageEndsInACell_EachMarginIsItsOwnPages(string what) => With(ed =>
+    {
+        Paragraph last = P("last"), first = P("first"), next = P("next");
+        Block[] past = what == "a picture" ? [last, Picture(50), first] : [last, Picture(100), first];
+        ImageBlock left = Picture(50), right = Picture(50);
+        var t = new TableBlock(1, 2);
+        (t.ColumnWidths[0], t.ColumnWidths[1]) = (150, 200);
+        t.Cells[0][0].Blocks.Clear();
+        foreach (var b in new Block[] { P("left"), left, next }.Concat(Enumerable.Range(0, 60).Select(i => P("more " + i)))) t.Cells[0][0].Blocks.Add(b);
+        t.Cells[0][1].Blocks.Clear();
+        foreach (var b in new Block[] { P("right"), right }.Concat(past).Append(P("under it"))) t.Cells[0][1].Blocks.Add(b);
+        double Top(Paragraph p) => LineOf(ed, new TextPointer(p, 0)).Top;
+        Load(ed, t, P("after"));
+        double start = ed.PaperContentHeight - 18; // `next` has no room under it, and what goes past it ends above the paper's margin
+        left.Height += start - Top(next);
+        right.Height += start - (what == "a picture" ? 60 : 10) - Top(last);
+        var pages = Load(ed, t, P("after"));
+        Assert.Equal(start, pages[1], 1);
+        double over = ((double)pages.GetType().GetMethod("FootAt")!.Invoke(pages, [0, 200.0])!) - pages[1];
+        Assert.True(over > 7 && over < 18 && Top(last) < pages[1] && Top(first) > pages[1] + over - 0.5, $"{over} past the page's end: vacuous");
+        Draw(ed);
+        foreach (double y in new[] { ed.PaperContentHeight + 1, ed.PaperContentHeight + 20, ed.PaperContentHeight + ed.PagePadBottom })
+        {
+            Assert.Same(last, Press(ed, 0, 320, y).Paragraph);
+            Assert.NotSame(next, Press(ed, 0, 40, y).Paragraph);
+        }
+        foreach (double y in new[] { -ed.PagePadTop + 1, -20, -1, 2, over - 1, over + 4 })
+        {
+            Assert.Same(first, Press(ed, 1, 320, y).Paragraph);
+            Assert.Same(next, Press(ed, 1, 40, y).Paragraph);
+        }
+    });
+
+    // The page a point was on is that of the document it was on: a drag looks for its last point again.
+    [Fact]
+    public void APointFromBeforeTheDocumentChanged_IsLookedForInThisOne() => With(ed =>
+    {
+        var pages = Load(ed, [.. Enumerable.Range(0, 200).Select(i => P("line " + i))]);
+        Assert.True(pages.Count > 4, "few pages: vacuous");
+        var at = Call(ed, "ViewToDoc", At(ed, 4, 20, 100));
+        var only = P("the only line");
+        Assert.Single(Load(ed, only));
+        Assert.Same(only, ((TextPointer)Call(ed, "GetPositionFromPoint", at)!).Paragraph);
     });
 
     // A page with no line on it has none to go to: the nearest one, as beside a picture anywhere.
@@ -433,6 +535,8 @@ public class PageMarginPressTests
         Draw(ed);
         foreach (double y in new[] { ed.PaperContentHeight + 2, ed.PaperContentHeight + ed.PagePadBottom })
             Assert.Same(after, Press(ed, 1, 150, y).Paragraph);
+        foreach (double y in new[] { -ed.PagePadTop + 1, -2, 5 })
+            Assert.Same(before, Press(ed, 1, 150, y).Paragraph);
     });
 
     // The keys go on to the next page through the same gap.
