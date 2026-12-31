@@ -1008,6 +1008,394 @@ public class TallRowPagesTests
         Assert.Equal("end", Here());
     });
 
+    // ---- beside a table ----
+
+    private static string Words(Paragraph p) => string.Concat(p.Inlines.OfType<Run>().Select(r => r.Text));
+    private static Block[] Many(string name, int n, double size = 14)
+        => Enumerable.Range(0, n).Select(i => (Block)new Paragraph { Inlines = { new Run { Text = $"{name} {i}", FontSize = size } } }).ToArray();
+    private static TableBlock Table(int rows, params double[] widths)
+    {
+        var t = new TableBlock(rows, widths.Length);
+        for (int c = 0; c < widths.Length; c++) t.ColumnWidths[c] = widths[c];
+        return t;
+    }
+
+    private static bool Within(object? e, TableBlock t)
+    {
+        while (e != null)
+        {
+            if (ReferenceEquals(e, t)) return true;
+            e = e switch { Block b => b.Parent, TableCell c => c.Parent, Inline i => i.Parent, _ => null };
+        }
+        return false;
+    }
+
+    // The view point at x of the document, y down the content of a page.
+    private static Point OnPage(RichEditor ed, int page, double x, double y)
+        => (Point)Call(ed, "DocToViewOn", page, new Point(x, (page == 0 ? 0 : Breaks(ed)[page]) + y))!;
+
+    private static TextPointer Press(RichEditor ed, int page, double x, double y)
+        => (TextPointer)Call(ed, "GetPositionFromPoint", Call(ed, "ViewToDoc", OnPage(ed, page, x, y)))!;
+
+    private const string Wraps = "text that takes more lines than one, and the last of them short";
+
+    // A row of many pages, with a row over it and one under it, from `edge` to `end`; and what it stands in. The lines are higher
+    // in one of its cells than in the other: at a page's end the lower ones of the two may begin just above the next page.
+    private static (TableBlock t, TableBlock outer, double edge, double end) TallTable(string what, bool higherLeft = false)
+    {
+        var (a, b) = higherLeft ? (Many("a", 110, 19), Many("b", 150)) : (Many("a", 150), Many("b", 110, 19));
+        const double indent = 40;
+        double edge = RichEditor.DocContentLeft + indent;
+        TableBlock t;
+        if (what == "merged cells")
+        {
+            t = Table(8, 110, 60, 110);
+            t.MergeCells(0, 0, 6, 0);
+            t.MergeCells(0, 1, 0, 2);
+            t.MergeCells(2, 2, 7, 2);
+            Fill(t.Cells[0][0], [P(Wraps), .. a]);
+            Fill(t.Cells[0][1], P("across"));
+            Fill(t.Cells[1][2], P("right"));
+            Fill(t.Cells[2][2], [.. b, P(Wraps)]);
+            for (int r = 1; r < 8; r++) Fill(t.Cells[r][1], Many("m", 3));
+            Fill(t.Cells[7][0], P("last"));
+            t.Indent = indent;
+            return (t, t, edge, edge + 280);
+        }
+        t = Table(3, 110, 110);
+        for (int c = 0; c < 2; c++) { Fill(t.Cells[0][c], P($"over {c}")); Fill(t.Cells[2][c], P($"under {c}")); }
+        Fill(t.Cells[1][0], [P(Wraps), .. a]);
+        Fill(t.Cells[1][1], [P(Wraps), .. b]);
+        if (what == "alone") { t.Indent = indent; return (t, t, edge, edge + 220); }
+        var outer = what == "in a cell" ? Table(1, 320) : Table(1, 280, 90);
+        if (outer.Columns > 1) Fill(outer.Cells[0][1], Many("c", 120, 17));
+        Fill(outer.Cells[0][0], P("before"), t, P("after"));
+        outer.Indent = indent;
+        return (t, outer, edge + 5, edge + 225);
+    }
+
+    // A press beside a table is on the line there, in the nearest column: at its beginning from the left, at its end from the
+    // right. It was on the text outside the table nearest in height, pages from there in a row taller than a page. So is one
+    // beside a table in a cell, in the cell's room; and one on the margin under a page that ends inside the cells, or over it.
+    [Theory]
+    [InlineData("alone", true)]
+    [InlineData("alone", false)]
+    [InlineData("in a cell", true)]
+    [InlineData("in a cell", false)]
+    [InlineData("in the first of two cells", true)]
+    [InlineData("merged cells", true)]
+    [InlineData("merged cells", false)]
+    public void APressBesideATable_IsOnTheLineThere(string what, bool paged) => With(ed =>
+    {
+        bool inFirst = what == "in the first of two cells";
+        try
+        {
+            foreach (bool higherLeft in new[] { false, true })
+            {
+                var (t, outer, edge, end) = TallTable(what, higherLeft);
+                Load(ed, P("top"), outer, P("end"));
+                var breaks = (RichEditor.PageList)Breaks(ed);
+                Assert.True(breaks.Count > 2, "vacuous: the row is no higher than a page");
+                if (!paged) { ed.ViewMode = RichEditorViewMode.Continuous; Call(ed, "RelayoutToViewport"); }
+                var (left, right) = what == "merged cells" ? (t.Cells[0][0], t.Cells[2][2]) : (t.Cells[1][0], t.Cells[1][1]);
+                double[] lefts = [-40, 3, edge - (what is "alone" or "merged cells" ? 6 : 2)];
+                double[] rights = inFirst ? [end + 5, end + 45] : [end + 5, end + 60, 345, 480];
+                int pages = paged ? breaks.Count : 1, seen = 0, ends = 0;
+                if (paged) Draw(ed, 0, (int)PageTop(ed, pages)); // the edges are where they were drawn
+                for (int page = 0; page < pages; page++)
+                {
+                    string about = $"{(higherLeft ? "higher lines on the left, " : "")}page {page}";
+                    double height = paged ? ed.PaperContentHeight + ed.PagePadBottom - 3 : (double)Get(ed, "_measuredHeight")!;
+                    for (double y = paged ? -20 : 0; y < height; y += 5)
+                    {
+                        var (first, last) = (Press(ed, page, edge + 6, y), Press(ed, page, end - 8, y));
+                        if (!Within(first.Paragraph, t) || !Within(last.Paragraph, t)) continue; // the text over the table, and under it
+                        seen++;
+                        foreach (double x in lefts)
+                        {
+                            var hit = Press(ed, page, x, y);
+                            Assert.True(ReferenceEquals(first.Paragraph, hit.Paragraph) && hit.Offset == first.Offset && !hit.AtLineEnd,
+                                $"{about}, {y} down it: {x} is not at the start of the line at {edge + 6}, but at {hit.Offset} in \"{Words(hit.Paragraph!)}\", not {first.Offset} in \"{Words(first.Paragraph!)}\"");
+                        }
+                        foreach (double x in rights)
+                        {
+                            var hit = Press(ed, page, x, y);
+                            // The line's end; its last letter and the space it broke at may stand under the other point.
+                            Assert.True(ReferenceEquals(last.Paragraph, hit.Paragraph) && hit.Offset - last.Offset is 0 or 1 or 2 && (hit.AtLineEnd || hit.Offset == Words(hit.Paragraph!).Length),
+                                $"{about}, {y} down it: {x} is not at the end of the line at {end - 8}, but at {hit.Offset} in \"{Words(hit.Paragraph!)}\", not {last.Offset} in \"{Words(last.Paragraph!)}\"");
+                        }
+                    }
+                    // Under the page each cell has the last line of its own.
+                    if (page + 1 == pages) continue;
+                    foreach (var (cell, x) in new[] { (left, edge + 6), (right, end - 8), (outer.Cells[0][^1], end + 75), (outer.Cells[0][^1], end + 170) }.Take(inFirst ? 4 : 2))
+                    {
+                        var lines = cell.Blocks.Cast<Paragraph>().ToList();
+                        if (CaretBox(ed, lines[0], 0).LineTop > breaks[page + 1] - 1 || CaretBox(ed, lines[^1], 0).LineTop < breaks[page + 1]) continue;
+                        var under = lines.Last(p => CaretBox(ed, p, 0).LineTop < breaks[page + 1] - 0.5);
+                        var hit = Press(ed, page, x, height).Paragraph;
+                        Assert.True(ReferenceEquals(under, hit), $"under {about}, at {x}: \"{Words(hit!)}\", not \"{Words(under)}\"");
+                        ends++;
+                    }
+                }
+                Assert.True(seen > 500, $"vacuous: {seen}");
+                if (!paged) { ed.ViewMode = RichEditorViewMode.Page; continue; }
+                // A press on the margin counts as one 6 px above where the page ends. A line that began less than that above the
+                // next page, and goes on below it, tells whether the page's end is known beside the table too.
+                Assert.True(ends > 6, $"vacuous: {ends} cells go on over a page's end");
+                Assert.True((higherLeft ? right : left).Blocks.Cast<Paragraph>().Select(p => CaretBox(ed, p, 0).LineTop).Any(top => breaks.Skip(1).Any(at => top > at - 5.5 && top < at - 1)),
+                    $"vacuous: {(higherLeft ? "right" : "left")}, no line begins just above the next page");
+            }
+        }
+        finally { ed.ViewMode = RichEditorViewMode.Page; }
+    });
+
+    // In the room over a table and under it a press is on the text there, whether over a column or beside them.
+    [Fact]
+    public void APressOverOrUnderATable_IsInTheTextThere() => With(ed =>
+    {
+        var t = Table(1, 120, 120);
+        (t.MarginTop, t.MarginBottom) = (40, 40);
+        Fill(t.Cells[0][0], Many("line", 60));
+        Fill(t.Cells[0][1], Many("other", 60));
+        Paragraph top = P("top"), end = P("end");
+        Load(ed, top, t, end);
+        int last = Breaks(ed).Count - 1;
+        Assert.True(last > 1);
+        double over = CaretBox(ed, (Paragraph)t.Cells[0][0].Blocks[0], 0).LineTop - 5;
+        double under = CaretBox(ed, (Paragraph)t.Cells[0][0].Blocks[^1], 0).LineBottom + 5 - Breaks(ed)[last];
+        foreach (double x in new[] { -30.0, 5, 30, 150, 260, 400 })
+            for (double off = 1; off < 39; off += 3)
+            {
+                Assert.True(ReferenceEquals(top, Press(ed, 0, x, over - off).Paragraph), $"{off} over the table, at {x}");
+                Assert.True(ReferenceEquals(end, Press(ed, last, x, under + off).Paragraph), $"{off} under the table, at {x}");
+            }
+    });
+
+    private sealed class FakeCapture(RichEditor ed) : RichEditor.IPointerCapture
+    {
+        private bool _held;
+        public void Capture() => _held = true;
+        public void Release() { if (_held) { _held = false; ed.PointerCaptureLostCore(); } }
+    }
+
+    // The link on the line a press beside the table goes to is not under the pointer: no hand, no link menu, and a click does
+    // not open it.
+    [Theory]
+    [InlineData("alone", false)]
+    [InlineData("alone", true)]
+    [InlineData("in a cell", false)]
+    public void ALinkInATable_IsNotUnderAPointerBesideIt(string what, bool readOnly) => With(ed =>
+    {
+        var (t, outer, edge, end) = TallTable(what);
+        foreach (var run in ParagraphsIn(new Block[] { t }).SelectMany(p => p.Inlines).OfType<Run>()) run.NavigateUri = "https://example.com/";
+        Load(ed, P("top"), outer, P("end"));
+        int opened = 0;
+        ed.LaunchOverride = _ => { opened++; return System.Threading.Tasks.Task.CompletedTask; };
+        var cap = new FakeCapture(ed);
+        var canvas = (Microsoft.UI.Xaml.UIElement)Get(ed, "_canvas")!;
+        try
+        {
+            ed.IsReadOnly = readOnly;
+            Draw(ed, 0, (int)PageTop(ed, 3));
+            void Click(Point at, bool ctrl)
+            {
+                Set(ed, "_lastPressTime", DateTime.MinValue);
+                var step = new RichEditor.PointerStep(at, false, ctrl, false, cap);
+                ed.PointerMovedCore(step);
+                ed.PointerPressedCore(step);
+                ed.PointerReleasedCore(step);
+            }
+            bool Hand() => Microsoft.UI.Input.InputSystemCursorShape.Hand.Equals(Get(ed, "_cursorShape"));
+            int seen = 0;
+            foreach (double x in new[] { -30, edge - 8, end + 8, end + 60, 420 })
+                for (int page = 0; page < 3; page++)
+                    for (double y = page == 0 ? 60 : 3; y < ed.PaperContentHeight; y += 45)
+                    {
+                        var at = OnPage(ed, page, x, y);
+                        foreach (bool ctrl in new[] { false, true })
+                        {
+                            Click(at, ctrl);
+                            Assert.False(Hand(), $"a hand at {x}, {y} down page {page}");
+                            Assert.True(opened == 0, $"a click at {x}, {y} down page {page} opened the link");
+                        }
+                        if (Within(((TextPointer)Get(ed, "_caret")!).Paragraph, t)) seen++;
+                        Assert.Null(ed.GetHyperlinkAt(canvas.TransformToVisual(ed).TransformPoint(at)));
+                        Assert.Null(Call(ed, "LinkHitAtPoint", Call(ed, "HitPoint", at)));
+                    }
+            Assert.True(seen > 100, $"vacuous: {seen} presses are in the table");
+            Click(OnPage(ed, 1, edge + 12, 30), false);
+            Assert.True(Hand() && opened == 1, "the link itself does not open: vacuous");
+        }
+        finally { ed.IsReadOnly = false; ed.LaunchOverride = null; Call(ed, "EndPointerDrags"); Call(ed, "ClearObjectSelection"); }
+    });
+
+    // One that stands in a line of text is a character of it: beside it is the line.
+    [Fact]
+    public void APressBesideATableInALine_IsInTheLine() => With(ed =>
+    {
+        var t = Table(3, 100);
+        var line = new Paragraph { Inlines = { new InlineTable { Table = t } } };
+        Load(ed, P("top"), line, P("end"));
+        double y = CaretBox(ed, (Paragraph)t.Cells[1][0].Blocks[0], 0).LineTop + 5;
+        Assert.True(Within(Press(ed, 0, 40, y).Paragraph, t), "vacuous: it is not there");
+        foreach (var (x, offset) in new[] { (-30.0, 0), (3, 0), (130, 1), (400, 1) })
+            Assert.Equal((line, offset), (Press(ed, 0, x, y).Paragraph, Press(ed, 0, x, y).Offset));
+    });
+
+    // What else goes to where the pointer is goes in the cell beside it too: the menu's caret, a table drawn, dragged text, and
+    // the end of a selection. A viewer's menu is for the table, as in it.
+    [Fact]
+    public void WhatIsDroppedBesideATable_GoesInTheCellThere() => With(ed =>
+    {
+        foreach (string what in new[] { "menu", "a viewer's menu", "draw", "text", "selection" })
+            foreach (bool right in new[] { false, true })
+            {
+                var (t, outer, edge, end) = TallTable("alone");
+                var top = P("dragged");
+                Load(ed, top, outer, P("end"));
+                double x = right ? end + 30 : edge - 30;
+                var at = OnPage(ed, 1, x, 200);
+                var there = Press(ed, 1, right ? end - 8 : edge + 6, 200).Paragraph!;
+                Assert.True(Within(there, t));
+                var cell = (TableCell)there.Parent!;
+                string words = Words(there);
+                if (what == "menu")
+                {
+                    ed.BuildContextMenuAt(at);
+                    Assert.Same(there, ((TextPointer)Get(ed, "_caret")!).Paragraph);
+                }
+                else if (what == "a viewer's menu")
+                {
+                    ed.IsReadOnly = true;
+                    try { ed.BuildContextMenuAt(at); }
+                    finally { ed.IsReadOnly = false; }
+                    Assert.Same(t, Get(ed, "_selectedBlock"));
+                    Call(ed, "ClearObjectSelection");
+                }
+                else if (what == "draw")
+                {
+                    ed.BeginTableDraw(1, 1);
+                    Assert.True(ed.TableDrawPressAt((Point)Call(ed, "ViewToDoc", at)!));
+                    Assert.True(ed.TableDrawReleaseAt());
+                    Assert.Single(cell.Blocks.OfType<TableBlock>());
+                }
+                else if (what == "selection")
+                {
+                    var cap = new FakeCapture(ed);
+                    Set(ed, "_lastPressTime", DateTime.MinValue);
+                    ed.PointerPressedCore(new(OnPage(ed, 1, CaretBox(ed, there, 1).X, 200), false, false, false, cap));
+                    ed.PointerMovedCore(new(at, false, false, false, cap));
+                    ed.PointerReleasedCore(new(at, false, false, false, cap));
+                    var (from, to) = ((TextPointer)Get(ed, "_selStart")!, (TextPointer)Get(ed, "_selEnd")!);
+                    Assert.Equal((there, 1, there, right ? words.Length : 0), (from.Paragraph, from.Offset, to.Paragraph, to.Offset));
+                }
+                else
+                {
+                    var cap = new FakeCapture(ed);
+                    Set(ed, "_lastPressTime", DateTime.MinValue);
+                    var from = OnPage(ed, 0, CaretBox(ed, top, 3).X, CaretBox(ed, top, 0).LineTop + 5);
+                    Set(ed, "_selStart", new TextPointer(top, 0));
+                    Set(ed, "_selEnd", new TextPointer(top, 7));
+                    ed.PointerPressedCore(new(from, false, false, false, cap));
+                    ed.PointerMovedCore(new(at, false, false, false, cap));
+                    ed.PointerReleasedCore(new(at, false, false, false, cap));
+                    Assert.Contains(cell.Blocks.OfType<Paragraph>(), p => Words(p) == (right ? words + "dragged" : "dragged" + words));
+                }
+            }
+    });
+
+    // ↓ into a table is on the first line of the cell under the caret, ↑ on the last of the one above it; beside the table, of
+    // the nearest column, at the near end of the line.
+    [Theory]
+    [InlineData("lines")]
+    [InlineData("one paragraph")]
+    [InlineData("a merged cell")]
+    [InlineData("beside a taller cell")]
+    [InlineData("beside the table")]
+    public void TheKeysEnterATable_OnTheNearLine(string what) => With(ed =>
+    {
+        var t = Table(what == "a merged cell" ? 40 : 1, 100, 100);
+        Fill(t.Cells[0][0], Many("line", 100));
+        Fill(t.Cells[0][1], Many("other", 90));
+        // The caret's place, from where the text begins; and the lines it goes to.
+        (double x, string first, string last)[] columns = [(40, "line 0", "line 99"), (140, "other 0", "other 89")];
+        switch (what)
+        {
+            case "one paragraph":
+                Fill(t.Cells[0][0], P(string.Join(" ", Enumerable.Range(1000, 400))));
+                columns = [(40, "", ""), columns[1]];
+                break;
+            case "a merged cell":
+                for (int r = 0; r < 40; r++) Fill(t.Cells[r][1], P("row " + r));
+                t.MergeCells(0, 0, 39, 0);
+                columns[1] = (140, "row 0", "row 39");
+                break;
+            case "beside a taller cell":
+                Fill(t.Cells[0][1], Many("other", 3));
+                t.Cells[0][1].VerticalAlignment = CellVerticalAlignment.Center;
+                columns[1] = (140, "other 0", "other 2");
+                break;
+            case "beside the table":
+                t.Indent = 100;
+                columns = [(40, "line 0", "line 99"), (310, "other 0", "other 89")];
+                break;
+        }
+        Paragraph top = P(new string('x', 55)), end = P(new string('x', 55));
+        Load(ed, top, t, end);
+        Assert.True(Breaks(ed).Count > 3, "vacuous: the row is no higher than a page");
+        foreach (var (x, first, last) in columns)
+        {
+            TextPointer Enter(Paragraph from, VirtualKey key)
+            {
+                At(ed, from, Enumerable.Range(0, 55).First(i => CaretBox(ed, from, i).X >= RichEditor.DocContentLeft + x));
+                Assert.True(ed.HandleKeyDown(key, false, false, false));
+                return (TextPointer)Get(ed, "_caret")!;
+            }
+            var (down, up) = (Enter(top, VirtualKey.Down), Enter(end, VirtualKey.Up));
+            if (first == "") // four numbers or fewer to a line
+            {
+                Assert.True(ReferenceEquals(t.Cells[0][0].Blocks[0], down.Paragraph) && down.Offset is > 0 and < 20, $"↓ {down.Offset}");
+                Assert.True(ReferenceEquals(down.Paragraph, up.Paragraph) && up.Offset > 5 * 400 - 21, $"↑ {up.Offset}");
+                continue;
+            }
+            Assert.Equal((first, last), (Words(down.Paragraph!), Words(up.Paragraph!)));
+            if (what != "beside the table") continue;
+            Assert.Equal((x < 100 ? 0 : first.Length, x < 100 ? 0 : last.Length), (down.Offset, up.Offset));
+        }
+    });
+
+    // PageDown and PageUp too, with the caret's column beside the table: a view on, in the nearest column. They went to the text
+    // over the table or under it, whichever was nearer.
+    [Theory]
+    [InlineData(40)]
+    [InlineData(310)]
+    public void ThePageKeys_GoThroughTheTableBesideTheCaret(double x) => With(ed =>
+    {
+        var t = Table(1, 100, 100);
+        t.Indent = 100;
+        Fill(t.Cells[0][0], Many("line", 100));
+        Fill(t.Cells[0][1], Many("line", 100));
+        Paragraph top = P(new string('x', 55)), end = P(new string('x', 55));
+        Load(ed, top, t, end);
+        double step = (double)Call(ed, "PageStep")!, tall = CaretBox(ed, end, 0).LineTop;
+        Assert.True(tall > 4 * step, "vacuous");
+        foreach (var (from, key, to) in new[] { (top, VirtualKey.PageDown, end), (end, VirtualKey.PageUp, top) })
+        {
+            At(ed, from, Enumerable.Range(0, 55).First(i => CaretBox(ed, from, i).X >= RichEditor.DocContentLeft + x));
+            double y = CaretBox(ed, from, 0).Y;
+            int keys = 0;
+            for (; !ReferenceEquals(((TextPointer)Get(ed, "_caret")!).Paragraph, to) && keys < 40; keys++)
+            {
+                Assert.True(ed.HandleKeyDown(key, false, false, false));
+                var caret = (TextPointer)Get(ed, "_caret")!;
+                double next = CaretBox(ed, caret.Paragraph!, caret.Offset).Y;
+                if (Within(caret.Paragraph, t)) Assert.InRange(Math.Abs(next - y), step - 30, step + 30);
+                y = next;
+            }
+            Assert.InRange(keys, (int)(tall / step) - 1, (int)(tall / step) + 2);
+        }
+    });
+
     // The pages of a tall row are full: each ends at the last line that has room.
     [Fact]
     public void ATallRow_LeavesNoRoomForALine() => With(ed =>
