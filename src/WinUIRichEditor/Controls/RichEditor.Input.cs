@@ -656,17 +656,55 @@ public partial class RichEditor
 
     private static TextPointer Clone(TextPointer t) => new(t.Paragraph, t.Offset);
 
+    // The place for a point of the pointer (ViewToDoc): the nearest line of the page the point is on, when that has one. The
+    // room under a page's last line is that page's, and from its lower half the next page's first line is nearer: over a wide
+    // gap between two paragraphs, or beside a picture the page ends with. A key goes on over it (NearestPosition).
+    private TextPointer? GetPositionFromPoint(Point point)
+    {
+        if (!PagedChrome) return NearestPosition(point);
+        var pages = EnsurePageBreaks();
+        int page = PageOfDocY(MathF.BitIncrement((float)point.Y)); // a Point holds floats: a page's very top may be rounded down, off it
+        _pointPage = (pages[page], page + 1 < pages.Count ? pages[page + 1] : double.PositiveInfinity);
+        try { return UnderTheLastTable(point) ?? NearestPosition(point); }
+        finally { _pointPage = AnyPage; }
+    }
+
+    // In the gap a page ends in, under a table: the last line there is in the table. (Elsewhere the gap under a table is not
+    // the table's.) As far above its foot as where there is no gap (ViewToDoc), in the nearest column with a line on the page:
+    // the cell above the point may have ended pages before.
+    private TextPointer? UnderTheLastTable(Point point)
+    {
+        var map = EnsureBlockLayout(_layoutWidth);
+        int next = BlockIndexAtY(map, point.Y);
+        if (next == 0 || next == map.Count || map[next].top < _pointPage.End - SliceEdge) return null;
+        if (map[next - 1] is not (TableBlock tb, var top, var height, _)) return null;
+        double y = top + height - 6.01;
+        double Off(Rect cell) => Math.Max(0, Math.Max(cell.X - point.X, point.X - cell.Right));
+        foreach (var (_, _, rect) in LayoutTable(tb, 10 + tb.Indent, top).AnchorRects.Where(a => a.rect.Y < y && a.rect.Bottom > y).OrderBy(a => Off(a.rect)))
+            if (NearestPosition(new Point(Math.Clamp(point.X, rect.X + 1, rect.Right - 1), y)) is { } hit
+                && CaretToDocPoint(hit) is { } line && line.LineBottom > _pointPage.Top + SliceEdge) return hit;
+        return null;
+    }
+
+    private static readonly (double Top, double End) AnyPage = (double.NegativeInfinity, double.PositiveInfinity);
+    private (double Top, double End) _pointPage = AnyPage; // while GetPositionFromPoint looks
+
+    // Whether what begins at `top` is on a page after the point's, and the line found so far, which ends at `foot`, is not on
+    // one before it.
+    private bool AfterPointPage(double top, double foot) => top >= _pointPage.End - SliceEdge && foot > _pointPage.Top + SliceEdge;
+
     // Maps a document-space point to the nearest caret position (descends into table cells). Positions
     // come from the block layout map: a binary search lands on the candidate block, and the nearest-
     // paragraph fallback scans outward from it with a sorted-tops early exit — so a click/drag costs
     // O(log blocks), not a whole-document walk per pointer event.
-    private TextPointer? GetPositionFromPoint(Point point)
+    private TextPointer? NearestPosition(Point point)
     {
         if (Document == null) return null;
         double width = _layoutWidth;
         const double listIndent = 10;
         var map = EnsureBlockLayout(width);
         int at = BlockIndexAtY(map, point.Y);
+        if (at > 0 && at < map.Count && map[at].top >= _pointPage.End - SliceEdge) at--; // the next page's: from the block above
 
         // Direct hit on the candidate block (the first whose bottom reaches point.Y).
         if (at < map.Count)
@@ -703,7 +741,7 @@ public partial class RichEditor
         for (int i = at + 1; i < map.Count; i++)
         {
             var (block, y, h, _) = map[i];
-            if (nearPara != null && y - point.Y > nearDist) break;
+            if (nearPara != null && (y - point.Y > nearDist || AfterPointPage(y, nearY + nearH))) break;
             if (block is not Paragraph q) continue;
             double d = point.Y < y ? y - point.Y : (point.Y > y + h ? point.Y - (y + h) : 0);
             if (d < nearDist) { nearDist = d; nearPara = q; nearY = y; nearH = h; }
@@ -755,6 +793,7 @@ public partial class RichEditor
             // still built only on a hit.
             var slot = NextCellSlot(b, ox, oy + by, innerW, ref ord);
             by += slot.Height;
+            if (near != null && AfterPointPage(slot.Y, nearY + nearH)) break;
 
             if (b is Paragraph para)
             {
@@ -1955,7 +1994,7 @@ public partial class RichEditor
     // Enters a table from an adjacent sibling paragraph with ↑/↓, landing in the entry row's cell
     // nearest the desired column. The point-based path normally handles this, but its vertical nudge
     // lands in the INTER-BLOCK MARGIN when the paragraph's MarginBottom plus the table's MarginTop
-    // exceed it — GetPositionFromPoint then rejects the table (it requires the point inside the block).
+    // exceed it — NearestPosition then rejects the table (it requires the point inside the block).
     // Both fallbacks that follow would skip the table: AdjacentTopLevelParagraph does so by design, and
     // VerticalInCell's next step jumps to the OUTER table's adjacent row.
     private TextPointer? EnterAdjacentTable(TableBlock tb, bool down)
@@ -1997,7 +2036,7 @@ public partial class RichEditor
         double x = Math.Clamp(_desiredCaretX, loX, Math.Max(loX, cellRect.Right - CellPad - 1));
         double y = down ? cellRect.Y + CellPad + 2 : cellRect.Bottom - CellPad - 2;
         _suppressInlineTableHit = false;
-        try { return GetPositionFromPoint(new Point(x, y)); }
+        try { return NearestPosition(new Point(x, y)); }
         finally { _suppressInlineTableHit = false; }
     }
 
@@ -2085,7 +2124,7 @@ public partial class RichEditor
         bool inInlineCell = _caret.Paragraph != null && FindInlineTableHost(_caret.Paragraph) != null;
         _suppressInlineTableHit = !inInlineCell;
         TextPointer? tp;
-        try { tp = GetPositionFromPoint(new Point(_desiredCaretX, targetY)); }
+        try { tp = NearestPosition(new Point(_desiredCaretX, targetY)); }
         finally { _suppressInlineTableHit = false; }
         if (tp?.Paragraph != null && !ReferenceEquals(tp.Paragraph, fromPara))
             _caret = tp;
@@ -2242,7 +2281,7 @@ public partial class RichEditor
             double ty = down ? outer.Bottom + 6 : outer.Top - 6;
             _suppressInlineTableHit = true;
             TextPointer? outp;
-            try { outp = GetPositionFromPoint(new Point(_desiredCaretX, ty)); }
+            try { outp = NearestPosition(new Point(_desiredCaretX, ty)); }
             finally { _suppressInlineTableHit = false; }
             if (outp?.Paragraph != null && !(FindCell(outp.Paragraph) is { } ol && ReferenceEquals(ol.tb, tb)))
             {
@@ -2263,7 +2302,7 @@ public partial class RichEditor
                 double x = Math.Clamp(_desiredCaretX, rect.X + CellPad + 1, rect.X + rect.Width - CellPad - 1);
                 double y = down ? rect.Y + CellPad + 2 : rect.Y + rect.Height - CellPad - 2;
                 _suppressInlineTableHit = false;
-                try { return GetPositionFromPoint(new Point(x, y)); }
+                try { return NearestPosition(new Point(x, y)); }
                 finally { _suppressInlineTableHit = false; }
             }
         return null;
@@ -2474,7 +2513,7 @@ public partial class RichEditor
         if (CaretToDocPoint(_caret) is not { } cp) return;
         double ty = cp.Y + (down ? PageStep() : -PageStep());
         double end = EnsureBlockLayout(_layoutWidth) is { Count: > 0 } map ? map[^1].top + map[^1].height : 0;
-        if (GetPositionFromPoint(new Point(_desiredCaretX, Math.Max(0, ty))) is { Paragraph: not null } tp
+        if (NearestPosition(new Point(_desiredCaretX, Math.Max(0, ty))) is { Paragraph: not null } tp
             && (down ? ComparePositions(tp, _caret) > 0 : ComparePositions(tp, _caret) < 0))
             _caret = tp;
         // Beside a picture taller than the window the nearest line was the caret's own, and the key did nothing however

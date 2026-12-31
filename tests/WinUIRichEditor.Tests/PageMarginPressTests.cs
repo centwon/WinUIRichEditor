@@ -275,4 +275,183 @@ public class PageMarginPressTests
         Assert.Equal("", Held(ed));
         ed.PointerReleasedCore(Step(ed.PaperContentHeight + 20));
     });
+
+    private static (double Top, double Bottom) LineOf(RichEditor ed, TextPointer at)
+    {
+        var box = (((double X, double Y, double Height, double LineTop, double LineBottom)?)Call(ed, "CaretToDocPoint", at))!.Value;
+        return (box.LineTop, box.LineBottom);
+    }
+
+    private static TextPointer Press(RichEditor ed, int page, double x, double y)
+    {
+        T.GetField("_lastPressTime", NP)!.SetValue(ed, DateTime.MinValue);
+        var step = new RichEditor.PointerStep(At(ed, page, x, y), false, false, false, new FakeCapture(ed));
+        ed.PointerPressedCore(step);
+        ed.PointerReleasedCore(step);
+        return (TextPointer)Field(ed, "_caret")!;
+    }
+
+    // The margin under a page, and the room its last line leaves there, are that page's however wide the gap to the next
+    // paragraph is: from the lower half of it the caret went to the page after (2026-12-31).
+    [Theory]
+    [InlineData(8, 0)]
+    [InlineData(14, 0)]
+    [InlineData(30, 0)]
+    [InlineData(90, 0)]
+    [InlineData(0, 30)]
+    public void UnderAPageThatEndsInAGap_IsItsLastLine(double above, double below) => With(ed =>
+    {
+        var lines = Enumerable.Range(0, 80).Select(i => { var p = P("line " + i); (p.MarginTop, p.MarginBottom) = (above, below); return p; }).ToArray();
+        var pages = Load(ed, lines);
+        Assert.True(pages.Count > 2, "two pages: vacuous");
+        for (int page = 0; page + 1 < pages.Count; page++)
+        {
+            var last = lines.Last(p => LineOf(ed, new TextPointer(p, 0)).Top < pages[page + 1] - 0.5);
+            for (double y = LineOf(ed, new TextPointer(last, 0)).Bottom - pages[page] + 1; y < ed.PaperContentHeight + ed.PagePadBottom + RichEditor.PageGap - 1; y += 4)
+            {
+                var hit = Press(ed, page, 20, y);
+                Assert.True(ReferenceEquals(last, hit.Paragraph), $"page {page}, which ends at {pages[page + 1] - pages[page]}: {y} down it is '{((Run)hit.Paragraph!.Inlines[0]).Text}'");
+            }
+        }
+    });
+
+    // Whatever stands between its last line and the next page. `under`: how far below the end of the paper's content the next
+    // line would begin.
+    [Theory]
+    [InlineData("a gap", -3)]
+    [InlineData("a gap", 12)]
+    [InlineData("a table", -3)]
+    [InlineData("a table", 12)]
+    [InlineData("a picture", -3)]
+    [InlineData("a rule", -3)]
+    [InlineData("a picture in a cell", -3)]
+    [InlineData("a rule in a cell", -3)]
+    public void UnderAPage_IsItsLastLine(string what, double under) => With(ed =>
+    {
+        bool cell = what.EndsWith("in a cell"), table = what == "a table";
+        Paragraph last = P(string.Join(" ", Enumerable.Repeat("several words", table ? 1 : 12))), next = P("next");
+        var filler = Picture(50);
+        Block between = what.StartsWith("a rule") ? new DividerBlock() : Picture(200);
+        var end = Cell(last);
+        if (what is "a gap" or "a table") next.MarginTop = 40;
+        Block[] Blocks() => what switch
+        {
+            "a gap" => [P("top"), filler, last, next, P("after")],
+            "a table" => [P("top"), filler, P("above"), end, next, P("after")],
+            _ => [P("top"), filler, last, between, next, P("after")],
+        };
+        var tall = cell ? Cell([.. Blocks(), .. Enumerable.Range(0, 60).Select(i => P("more " + i))]) : null;
+        List<double> Again() => tall != null ? Load(ed, tall, P("under the table")) : Load(ed, Blocks());
+        Again();
+        filler.Height += ed.PaperContentHeight + under - LineOf(ed, new TextPointer(next, 0)).Top;
+        var pages = Again();
+        Assert.Equal(ed.PaperContentHeight + under, pages[1], 1);
+        var line = LineOf(ed, new TextPointer(last, last.Inlines.OfType<Run>().Sum(r => r.Text!.Length)));
+        Assert.True(table || LineOf(ed, new TextPointer(last, 0)).Top < line.Top - 5, "one line: vacuous");
+        Draw(ed);
+        double x = between is ImageBlock && what.StartsWith("a picture") ? 150 : 40; // beside it: a press on it selects it
+        for (double y = line.Bottom + (table ? 12 : 1); y < ed.PaperContentHeight + ed.PagePadBottom + RichEditor.PageGap - 1; y += 4)
+        {
+            var hit = Press(ed, 0, x, y);
+            Assert.True(ReferenceEquals(last, hit.Paragraph), $"{y} down the page, which ends at {pages[1]}, is '{((Run)hit.Paragraph!.Inlines[0]).Text}'");
+            Assert.True(Math.Abs(LineOf(ed, hit).Top - line.Top) < 1, $"{y} down the page is the line at {LineOf(ed, hit).Top}, not {line.Top}");
+        }
+        Assert.Same(next, Press(ed, 1, x, 5).Paragraph);
+    });
+
+    // Under a table it is in the nearest column that has a line on the page: the one above the pointer may have ended pages
+    // before. A press on the page is in the cell it is on all the same.
+    [Theory]
+    [InlineData(20, 1)]
+    [InlineData(150, 1)]
+    [InlineData(250, 2)]
+    [InlineData(330, 2)]
+    public void UnderATableThatEndsThePage_IsInTheNearestColumnWithALineThere(double x, int column) => With(ed =>
+    {
+        var t = new TableBlock(1, 3);
+        for (int c = 0; c < 3; c++)
+        {
+            t.ColumnWidths[c] = 100;
+            t.Cells[0][c].Blocks.Clear();
+            for (int i = 0; i < (c == 0 ? 1 : 70); i++) t.Cells[0][c].Blocks.Add(P($"{c}.{i}"));
+        }
+        var next = P("next");
+        var pages = Load(ed, t, next);
+        int page = pages.Count - 1;
+        Assert.True(page > 0, "the table fits a page: vacuous");
+        next.MarginTop = ed.PaperContentHeight - 3 - (LineOf(ed, new TextPointer(next, 0)).Top - pages[page]);
+        pages = Load(ed, t, next);
+        Assert.Equal(ed.PaperContentHeight - 3, pages[page + 1] - pages[page], 1);
+        Draw(ed);
+        var last = (Paragraph)t.Cells[0][column].Blocks[^1];
+        for (double y = LineOf(ed, new TextPointer(last, 0)).Bottom - pages[page] + 12; y < ed.PaperContentHeight + ed.PagePadBottom; y += 4)
+        {
+            var hit = Press(ed, page, x, y);
+            Assert.True(ReferenceEquals(last, hit.Paragraph), $"{y} down page {page}, {x} across, is '{((Run)hit.Paragraph!.Inlines[0]).Text}'");
+        }
+        Assert.Same(t.Cells[0][0].Blocks[0], Press(ed, page, 20, 20).Paragraph);
+    });
+
+    // The gap under a table that does not end its page is the paragraph's under it, as it was.
+    [Fact]
+    public void UnderATableOnThePage_IsTheParagraphBelow() => With(ed =>
+    {
+        var next = P("next");
+        next.MarginTop = 40;
+        var pages = Load(ed, [P("top"), Cell(P("in it")), next, .. Enumerable.Range(0, 60).Select(i => P("more " + i))]);
+        Assert.True(pages.Count > 1, "one page: vacuous");
+        Assert.Same(next, Press(ed, 0, 20, LineOf(ed, new TextPointer(next, 0)).Top - 8).Paragraph);
+    });
+
+    // A point holds floats, and a page far down begins at a number that is none: rounded down, it is in the gap above that page,
+    // which is the page before's.
+    [Fact]
+    public void AboveAPageFarDown_IsItsFirstLine() => With(ed =>
+    {
+        var lines = Enumerable.Range(0, 1500).Select(i => { var p = P("line " + i); p.MarginTop = 30; return p; }).ToArray();
+        var pages = Load(ed, lines);
+        int down = 0, i = 0;
+        for (int page = 1; page < pages.Count; page++)
+        {
+            while (LineOf(ed, new TextPointer(lines[i], 0)).Top < pages[page] - 0.5) i++;
+            if ((float)pages[page] < pages[page] - 0.001) down++;
+            Assert.Same(lines[i], Press(ed, page, 20, -10).Paragraph);
+        }
+        Assert.True(down > 0, "no page begins at a number a float rounds down far enough: vacuous");
+    });
+
+    // A page with no line on it has none to go to: the nearest one, as beside a picture anywhere.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UnderAPageThatIsAllPicture_IsTheNearestLine(bool cell) => With(ed =>
+    {
+        Paragraph before = P("before"), after = P("after");
+        var blocks = new Block[] { before, Picture(ed.PaperContentHeight - 20), after };
+        var pages = cell ? Load(ed, Cell([.. blocks, P("more")]), P("under")) : Load(ed, blocks);
+        Assert.Equal(3, pages.Count);
+        Draw(ed);
+        foreach (double y in new[] { ed.PaperContentHeight + 2, ed.PaperContentHeight + ed.PagePadBottom })
+            Assert.Same(after, Press(ed, 1, 150, y).Paragraph);
+    });
+
+    // The keys go on to the next page through the same gap.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Down_GoesFromTheLastLineOfAPageToTheNext(bool table) => With(ed =>
+    {
+        Paragraph last = P("last"), next = P("next");
+        next.MarginTop = 40;
+        var filler = Picture(50);
+        Block[] blocks = [P("top"), filler, P("above"), table ? Cell(last) : last, next, P("after")];
+        Load(ed, blocks);
+        filler.Height += ed.PaperContentHeight - 3 - LineOf(ed, new TextPointer(next, 0)).Top;
+        var pages = Load(ed, blocks);
+        Assert.Equal(ed.PaperContentHeight - 3, pages[1], 1);
+        Draw(ed);
+        Assert.Same(last, Press(ed, 0, 20, ed.PaperContentHeight + 20).Paragraph);
+        Call(ed, "MoveCaretVertical", true, false);
+        Assert.Same(next, ((TextPointer)Field(ed, "_caret")!).Paragraph);
+    });
 }
