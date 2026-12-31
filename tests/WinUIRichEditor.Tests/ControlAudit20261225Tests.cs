@@ -39,6 +39,21 @@ public class ControlAudit20261225Tests
         UiThread.Run(() => { ed.Document = doc; ed.UpdateLayout(); Call(ed, "RelayoutToViewport"); body(ed); });
     }
 
+    // Opens a document and waits until it is what stands on the screen. Opened while the caret scroll of the test before is
+    // on its way (0.4 s), it slides down to its top from where that one was: the scroller says 0 from the start, and what is
+    // at a point is what the slide shows there. A frame is drawn long before the slide ends, so it is the content's own
+    // place that tells.
+    private static void HostedAtTheTop(FlowDocument doc)
+    {
+        Hosted(doc, _ => { });
+        Assert.True(SpinWait.SpinUntil(() => UiThread.Run(() => StandsAtTheTop(Shared.Value)), 10_000), "the view never came to the top");
+    }
+    private static bool StandsAtTheTop(RichEditor ed)
+    {
+        var canvas = (FrameworkElement)Field(ed, "_canvas")!;
+        return canvas.TransformToVisual(ed).TransformPoint(default).Y == canvas.Margin.Top;
+    }
+
     private static object? Call(object o, string name, params object?[] args)
     {
         try { return o.GetType().GetMethods(NP).Single(m => m.Name == name && m.GetParameters().Length == args.Length).Invoke(o, args); }
@@ -90,11 +105,13 @@ public class ControlAudit20261225Tests
     {
         var doc = Doc(P("one"), P("two"));
         // What stands at a point is answered from the last frame drawn: until there is a new one, that is what the test
-        // before this one showed, and under a long document the canvas is everywhere.
-        Hosted(doc, _ => { });
+        // before this one showed, and under a long document the canvas is everywhere. And while the view slides to the top
+        // the content ends above the foot of the editor.
+        HostedAtTheTop(doc);
         UiThread.WaitForDraw(Shared.Value);
         Hosted(doc, ed =>
         {
+            Assert.True(StandsAtTheTop(ed));
             var content = (UIElement)((ScrollViewer)Field(ed, "_scroll")!).Content;
             // The foot of the editor, or of the window: nothing is found outside it, and on a small screen it is the shorter.
             var at = ed.TransformToVisual(null).TransformPoint(new Point(0, 0));
@@ -145,12 +162,7 @@ public class ControlAudit20261225Tests
                   new Run { Text = " one", NavigateUri = old }, new Run { Text = " and " }, new Run { Text = "another", NavigateUri = old });
         // The view may still be on its way back from where the test before left it, and a point is what is seen there.
         var doc = Doc(p);
-        Hosted(doc, _ => { });
-        Assert.True(SpinWait.SpinUntil(() => UiThread.Run(() =>
-        {
-            var canvas = (FrameworkElement)typeof(RichEditor).GetField("_canvas", NP)!.GetValue(Shared.Value)!;
-            return canvas.TransformToVisual(Shared.Value).TransformPoint(default).Y == canvas.Margin.Top;
-        }), 10_000));
+        HostedAtTheTop(doc);
         Hosted(doc, ed =>
         {
             object at = Call(ed, "CaretToDocPoint", new TextPointer(p, 9))!; // inside "bold"
