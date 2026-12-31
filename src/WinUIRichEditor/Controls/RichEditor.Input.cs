@@ -683,19 +683,7 @@ public partial class RichEditor
                     int off = HitOffset(layout, p, point.X - px, point.Y - y, out bool ate);
                     return new TextPointer(p, off) { AtLineEnd = ate };
                 }
-                if (block is TableBlock tb)
-                {
-                    var tl = LayoutTable(tb, listIndent + tb.Indent, y);
-                    foreach (var (r, c, rect) in tl.AnchorRects)
-                        if (rect.Contains(point))
-                        {
-                            var cell = tb.Cells[r][c];
-                            var tp = HitTestBlockList(cell.Blocks, rect.X + CellPad,
-                                rect.Y + CellPad + CellContentOffsetY(cell, rect),
-                                Math.Max(10, rect.Width - 2 * CellPad), point);
-                            if (tp != null) return tp;
-                        }
-                }
+                if (block is TableBlock tb && HitTestCells(tb, LayoutTable(tb, listIndent + tb.Indent, y), point) is { } tp) return tp;
             }
         }
 
@@ -732,6 +720,25 @@ public partial class RichEditor
         return new TextPointer(FirstParagraph(), 0);
     }
 
+    // The place at a point in the cells of a table laid out at `tl`. Beside the table it is on the line there, in the nearest
+    // column: it was in the text outside the table nearest in height, pages from there beside a row taller than a page. Null
+    // over the table and under it.
+    private TextPointer? HitTestCells(TableBlock tb, in TableLayout tl, Point point)
+    {
+        (int r, int c, Rect rect)? near = null;
+        double off = double.MaxValue;
+        foreach (var at in tl.AnchorRects)
+        {
+            if (point.Y < at.rect.Y || point.Y > at.rect.Bottom) continue;
+            double d = Math.Max(0, Math.Max(at.rect.X - point.X, point.X - at.rect.Right));
+            if (d < off) (near, off) = (at, d);
+        }
+        if (near is not var (r, c, rect)) return null;
+        var cell = tb.Cells[r][c];
+        return HitTestBlockList(cell.Blocks, rect.X + CellPad, rect.Y + CellPad + CellContentOffsetY(cell, rect),
+            Math.Max(10, rect.Width - 2 * CellPad), point);
+    }
+
     // Hit-tests a cell's block list (mirrors DrawCellBlockList's advance), returning a caret position
     // in the nearest paragraph. Recurses into nested tables. Returns the closest paragraph even if the
     // point lands between blocks, so a click anywhere in a cell places the caret — on its nearest line, as outside a
@@ -761,19 +768,7 @@ public partial class RichEditor
                 double d = point.Y < slot.Y ? slot.Y - point.Y : point.Y - (slot.Y + slot.Height);
                 if (d < nearDist) (near, nearDist, nearX, nearY, nearH, nearW) = (para, d, slot.ParaX, slot.Y, slot.Height, slot.ParaWidth);
             }
-            else if (b is TableBlock nt && slot.Table is { } tl)
-            {
-                if (point.Y >= slot.Y && point.Y <= slot.Y + slot.Height)
-                    foreach (var (r, c, rect) in tl.AnchorRects)
-                        if (rect.Contains(point))
-                        {
-                            var cell = nt.Cells[r][c];
-                            var tp = HitTestBlockList(cell.Blocks, rect.X + CellPad,
-                                rect.Y + CellPad + CellContentOffsetY(cell, rect),
-                                Math.Max(10, rect.Width - 2 * CellPad), point);
-                            if (tp != null) return tp;
-                        }
-            }
+            else if (b is TableBlock nt && slot.Table is { } tl && HitTestCells(nt, tl, point) is { } tp) return tp;
         }
         if (near == null) return null;
         int noff = HitOffset(BuildTextLayout(near, nearW), near, point.X - nearX, Math.Clamp(point.Y - nearY, 0, nearH), out bool nate);
