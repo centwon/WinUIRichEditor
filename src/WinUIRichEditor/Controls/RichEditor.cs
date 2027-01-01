@@ -192,8 +192,8 @@ public partial class RichEditor : ContentControl
         _scroll = new ScrollViewer
         {
             Content = _surface,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, // until the view has a size: see AllowScrollBars
+            VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
             HorizontalScrollMode = ScrollMode.Auto,
             VerticalScrollMode = ScrollMode.Auto,
             ZoomMode = ZoomMode.Disabled,
@@ -204,6 +204,7 @@ public partial class RichEditor : ContentControl
 
         _images.OnReady += InvalidateCanvas;
         _scroll.SizeChanged += (_, _) => OnViewportResized();
+        _scroll.SizeChanged += OnFirstViewport;
         _scroll.ViewChanging += OnScrollViewChanging;
         _scroll.ViewChanged += OnScrollViewChanged;
         _canvas.CreateResources += (_, args) =>
@@ -230,6 +231,25 @@ public partial class RichEditor : ContentControl
         // An editor a host gives no document starts with an empty one, as WPF's RichTextBox: with none there is no caret, so
         // it took no typing at all. Loaded, not assigned: it is not a change to save.
         LoadDocument(new FlowDocument());
+    }
+
+    // The first layout runs before the width of the view is known, with the canvas as wide as an A4 page's text
+    // (RelayoutToViewport). In a narrower view that asked for scroll bars, and the scroller builds the whole of a bar the
+    // first time it shows and keeps it: a small editor that never scrolls held 29 elements and 330 KB for two bars, and
+    // half the time to open it went there (measured 2027-01-01, 98 x 150). Hidden, the canvas takes part in that layout
+    // as it did, so an editor its parent leaves to choose its own width still comes out as wide.
+    // Allowed when the layout that fits the canvas to the view is done, not at its start: an editor as tall as its text
+    // is still too low for the lines the narrower view made.
+    private void OnFirstViewport(object sender, SizeChangedEventArgs e)
+    {
+        _scroll.SizeChanged -= OnFirstViewport;
+        _scroll.LayoutUpdated += AllowScrollBars;
+    }
+
+    private void AllowScrollBars(object? sender, object e)
+    {
+        _scroll.LayoutUpdated -= AllowScrollBars;
+        _scroll.HorizontalScrollBarVisibility = _scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
     }
 
     // Disposing a CanvasBitmap releases the texture, but the driver keeps the memory it staged the upload
