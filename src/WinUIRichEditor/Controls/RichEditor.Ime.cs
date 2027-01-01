@@ -67,7 +67,7 @@ public partial class RichEditor
         _composRange = null;
         _imeRangeDelta = 0;
         _pendingCaretStyles = null;
-        InvalidateCanvas();
+        if (!RepaintLetters(BeforeLetters())) InvalidateCanvas(); // the underline was under the caret's paragraph
     }
 
     private void ImeNotifyFocusEnter()
@@ -172,6 +172,8 @@ public partial class RichEditor
         _inTextUpdating = true;
         try
         {
+            bool countPictures = !_picturesCounted || HasSelection;
+            var was = BeforeLetters();
             ClearObjectSelection(); // the emoji panel writes with no key press before it (see InsertTextCore)
             var p = _caret.Paragraph;
             // An input service that writes without a composition (the emoji panel) over a selection: see BeginComposition.
@@ -193,6 +195,7 @@ public partial class RichEditor
 
             int len = GetParagraphLength(p);
             var (s, e) = MapImeRange(from, to, _imeRangeDelta, len);
+            countPictures |= HoldsObject(p, s, e);
 
             // Snapshot before the edit so a composition is undoable: in the typing run's group (see BeginComposition).
             PushUndo("type");
@@ -223,7 +226,7 @@ public partial class RichEditor
             // (they waited for the next unrelated input). English input, which goes through
             // CharacterReceived -> InsertText -> AfterEdit, did all three.
             // SyncIme inside AfterEdit no-ops here: _inTextUpdating is set for this whole handler.
-            AfterEdit();
+            AfterLetters(countPictures, was);
             return true;
         }
         catch (Exception ex)
@@ -257,14 +260,16 @@ public partial class RichEditor
     }
 
     private void OnImeFormatUpdating(CoreTextEditContext sender, CoreTextFormatUpdatingEventArgs args)
+        => UnderlineComposition(args.Range.StartCaretPosition, args.Range.EndCaretPosition);
+
+    // See ComposeText.
+    internal void UnderlineComposition(int from, int to)
     {
-        var r = args.Range;
         // The underline range arrives in the IME's coordinate space, which OnImeTextUpdating shifts by
         // _imeRangeDelta after deleting a cross-paragraph selection at composition start. Without the
         // same shift the composition underline was drawn `delta` characters away from the text it marks.
-        _composRange = (r.StartCaretPosition + _imeRangeDelta,
-                        Math.Max(0, r.EndCaretPosition - r.StartCaretPosition));
-        InvalidateCanvas();
+        _composRange = (from + _imeRangeDelta, Math.Max(0, to - from));
+        if (!RepaintLetters(BeforeLetters())) InvalidateCanvas();
     }
 
     private void OnImeLayoutRequested(CoreTextEditContext sender, CoreTextLayoutRequestedEventArgs args)

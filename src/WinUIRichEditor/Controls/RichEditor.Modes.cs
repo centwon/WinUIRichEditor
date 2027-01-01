@@ -67,9 +67,29 @@ public partial class RichEditor
         }
     }
 
+    // Whether the last check still stands: no edit since then can have changed how many pictures there are. Every change to
+    // the document ends it (MarkTextChanged), and letters written or taken out put it back (AfterLetters): each of them
+    // walked the whole document, 1 ms a key at 10,000 paragraphs (measured 2027-01-01).
+    private bool _picturesCounted;
+    internal int ImageLimitChecks; // test hook
+
+    // Whether [from, to) of a paragraph holds a picture or a table, which may hold pictures.
+    private static bool HoldsObject(Paragraph p, int from, int to)
+    {
+        int at = 0;
+        foreach (var inl in p.Inlines)
+        {
+            if (at >= to) return false;
+            if (inl is not Run && at >= from) return true;
+            at += InlineLen(inl);
+        }
+        return false;
+    }
+
     // A limit raised past the count, which only an edit used to notice: the one that passed the new limit went unreported.
     private void RearmImageLimit()
     {
+        _picturesCounted = false; // the next edit checks against the new limit, whatever it is
         if (_imageLimitNotified && (MaxRecommendedImages <= 0 || GetImageCount() <= MaxRecommendedImages)) _imageLimitNotified = false;
     }
 
@@ -78,6 +98,8 @@ public partial class RichEditor
     {
         int limit = MaxRecommendedImages;
         if (limit <= 0) { _imageLimitNotified = false; return; }
+        _picturesCounted = true; // before the handler, which may edit
+        ImageLimitChecks++;
         if (GetImageCount() > limit)
         {
             if (!_imageLimitNotified)

@@ -28,6 +28,7 @@ public partial class RichEditor
     private void OnRegionsInvalidated(CanvasVirtualControl sender, CanvasRegionsInvalidatedEventArgs args)
     {
         long passStart = _layoutStamp; // layouts used from here on are this pass's own (TrimLayoutCache)
+        int dropped = _layoutsDropped;
         LastDrawArea = 0;
         foreach (var region in args.InvalidatedRegions)
         {
@@ -55,8 +56,11 @@ public partial class RichEditor
         }
         // The draw pass is over and nothing holds a layout or a bitmap: bound what scrolling left behind. Not after a pass
         // that added none — a blink's, which draws one paragraph: the rest of the view would count as left behind, and a
-        // table of 400 cells in view was shaped again by the next keystroke.
-        if (LayoutBuilds != _buildsTrimmed) { TrimLayoutCache(passStart); _buildsTrimmed = LayoutBuilds; }
+        // table of 400 cells in view was shaped again by the next keystroke. Nor after a typed letter's, for the same reason.
+        bool keptAll = WholeAsked && dropped == _layoutsDropped;
+        if (LayoutBuilds != _buildsTrimmed) { if (WholeAsked || StripAsked == null) TrimLayoutCache(passStart); _buildsTrimmed = LayoutBuilds; }
+        if (WholeAsked) _wholeDrawnAt = keptAll ? _layoutsDropped : -1;
+        RepaintsDrawn();
         TrimOffscreenImages(ImageOffscreenBytes);
         DrawPasses++;
     }

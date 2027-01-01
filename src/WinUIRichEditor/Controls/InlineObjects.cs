@@ -16,7 +16,8 @@ internal sealed partial class SpacerInlineObject : ICanvasTextInlineObject
     public Size Size { get; }
     // Bottom of the box sits on the text baseline (matches the Avalonia ImageTextRun.Baseline = height).
     public float Baseline => (float)Size.Height;
-    public Rect DrawBounds => new(0, -Size.Height, Size.Width, Size.Height);
+    // From the top left of the box, not from the baseline: the layout's own ink bounds count on it (LeavesItsLines).
+    public Rect DrawBounds => new(0, 0, Size.Width, Size.Height);
     public bool SupportsSideways => false;
     public CanvasLineBreakCondition BreakBefore => CanvasLineBreakCondition.Neutral;
     public CanvasLineBreakCondition BreakAfter => CanvasLineBreakCondition.Neutral;

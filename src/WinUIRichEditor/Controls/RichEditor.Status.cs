@@ -32,6 +32,7 @@ public partial class RichEditor
     {
         _textChangedPending = true;
         EditStamp++;
+        _picturesCounted = false; // (AfterLetters puts it back where only letters changed)
         _paraIndexMap = null;    // a mutation may reorder/add/remove paragraphs (see ComparePositions)
         _automationText = null;
         InvalidateBlockLayout(); // block heights/positions may change (see EnsureBlockLayout)

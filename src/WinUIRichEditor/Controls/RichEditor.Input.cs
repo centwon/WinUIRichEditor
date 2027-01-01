@@ -120,7 +120,7 @@ public partial class RichEditor
         if (_hasFocus && !IsReadOnly && _blinkMs != null) _blink?.Start();
     }
     private void StopBlink() { _blink?.Stop(); _caretOn = false; }
-    private void InvalidateCanvas() { RepaintsAsked++; _canvas.Invalidate(); }
+    private void InvalidateCanvas() { RepaintsAsked++; WholeAsked = true; _canvas.Invalidate(); }
     internal int RepaintsAsked; // test hook: a change that asks for none stays off the screen (no blink repaints it any more)
 
     // Where the last draw put the caret, lit or not, in the canvas's own DIPs (DrawCaret).
@@ -131,16 +131,28 @@ public partial class RichEditor
     // A caret that is out of view leaves its old place behind, which costs nothing; a place not known yet, everything.
     private void InvalidateCaret()
     {
+        if (_caretDrawnAt is not { } at || !InvalidatePart(at)) InvalidateCanvas();
+    }
+
+    // Has a part of the canvas repainted. False when the canvas has no size yet.
+    private bool InvalidatePart(Rect at)
+    {
         // Within the canvas as it is AND as it is about to be (a resize takes effect in the next layout pass): a region
         // outside the surface is an E_INVALIDARG.
         double w = Math.Min(_canvas.Width, _canvas.ActualWidth), h = Math.Min(_canvas.Height, _canvas.ActualHeight);
-        if (_caretDrawnAt is not { } at || !(w > 0 && h > 0)) { InvalidateCanvas(); return; }
-        // Out to whole pixels, and one more for the line's soft edge: a region's edge inside a pixel would blend it.
-        double scale = _canvas.Dpi / 96.0;
+        if (!(w > 0 && h > 0)) return false;
+        if (WholePixels(at, _canvas.Dpi / 96.0, w, h) is { } part) _canvas.Invalidate(part);
+        return true;
+    }
+
+    // Out to whole pixels, and one more for the soft edge of what is in it: a region's edge inside a pixel would blend it.
+    // Null when nothing of it is on the canvas (w x h).
+    internal static Rect? WholePixels(Rect at, double scale, double w, double h)
+    {
         double Down(double v) => Math.Max(0, Math.Floor(v * scale - 1) / scale);
         double Up(double v, double max) => Math.Min(max, Math.Ceiling(v * scale + 1) / scale);
         double left = Down(at.Left), top = Down(at.Top), right = Up(at.Right, w), bottom = Up(at.Bottom, h);
-        if (right > left && bottom > top) _canvas.Invalidate(new Rect(left, top, right - left, bottom - top));
+        return right > left && bottom > top ? new Rect(left, top, right - left, bottom - top) : null;
     }
 
     private bool IsCaretInParagraph(Paragraph p) => ReferenceEquals(_caret.Paragraph, p);
@@ -1236,6 +1248,8 @@ public partial class RichEditor
         if (Document == null || IsReadOnly || _caret.Paragraph == null) return;
         if (string.IsNullOrEmpty(text) && !HasSelection) return; // nothing to insert, nothing to replace: no undo step
         text = NormalizeLineBreaks(text ?? "");
+        bool countPictures = !_picturesCounted || HasSelection;
+        var was = BeforeLetters();
         ClearObjectSelection(); // no key let go of it: the next Backspace took the picture, not the text
         // Typed over a selection, the text begins a run of its own, with the deletion in it: that was a step of its own, so
         // one Undo gave back neither the typing nor the selection.
@@ -1251,7 +1265,7 @@ public partial class RichEditor
         if (AutoLinkOnType && text.Length == 1 && (text[0] == ' ' || text[0] == '\t'))
             TryAutoLink(para, preCaret);
         CollapseSelectionToCaret();
-        AfterEdit();
+        AfterLetters(countPictures, was);
     }
 
     // Inserts text at localIndex, formatted by TypingSource — the rule the caret report shows. Next to an
@@ -1410,12 +1424,14 @@ public partial class RichEditor
         var p = _caret.Paragraph!;
         if (_caret.Offset > 0)
         {
-            PushUndo("del");
             int to = StepOffset(BuildPlain(p), _caret.Offset, forward: false);
+            bool countPictures = !_picturesCounted || HoldsObject(p, to, _caret.Offset);
+            var was = BeforeLetters();
+            PushUndo("del");
             DeleteLocalText(p, to, _caret.Offset - to);
             _caret = new TextPointer(p, to);
             CollapseSelectionToCaret();
-            AfterEdit();
+            AfterLetters(countPictures, was);
         }
         else
         {
@@ -1430,11 +1446,13 @@ public partial class RichEditor
         int len = GetParagraphLength(p);
         if (_caret.Offset < len)
         {
-            PushUndo("del");
             int to = StepOffset(BuildPlain(p), _caret.Offset, forward: true);
+            bool countPictures = !_picturesCounted || HoldsObject(p, _caret.Offset, to);
+            var was = BeforeLetters();
+            PushUndo("del");
             DeleteLocalText(p, _caret.Offset, to - _caret.Offset);
             CollapseSelectionToCaret();
-            AfterEdit();
+            AfterLetters(countPictures, was);
         }
         else
         {
@@ -1784,16 +1802,21 @@ public partial class RichEditor
     }
 
     // After a content edit: re-measure and repaint (the changed paragraph reshapes via ParagraphSig).
-    private void AfterEdit()
+    private void AfterEdit() => AfterLetters(countPictures: true, was: null);
+
+    // The same after an edit that wrote letters or took some out: no need to count the pictures again, unless one may have
+    // been among them or their number was not known before (_picturesCounted), nor to repaint the paragraphs it left alone
+    // (was: see BeforeLetters).
+    private void AfterLetters(bool countPictures, BeforeEdit? was)
     {
         DropDetachedObjectSelection();
         InvalidateCaretTableMeasure();
-        RelayoutToViewport();
+        Relayout(was);
         RestartBlink();
         SyncIme();
         UpdateDesiredX(); // the next Up/Down goes by where the edit left the caret, not by the click before it
         ScrollCaretIntoView();
-        CheckImageLimit();
+        if (countPictures) CheckImageLimit(); else _picturesCounted = true;
         RaiseStatusChanged();
     }
 
