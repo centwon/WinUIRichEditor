@@ -19,6 +19,7 @@ public partial class RichEditor
     // The fixed fallback; actual drawing uses EffectiveTextColor (DefaultForeground DP, themeable).
     private static readonly Color DefaultTextColor = Color.FromArgb(255, 0, 0, 0);
     private static readonly Color GrayBorderColor = Color.FromArgb(255, 128, 128, 128);
+    private static readonly Color TableGuideColor = Color.FromArgb(0x66, 0x7F, 0x9F, 0xCF); // ShowTableGuides
     private static readonly Color QuoteBarColor = Colors.Silver;
     private static readonly Color PlaceholderFill = Color.FromArgb(255, 244, 244, 244);
     private static readonly Color PlaceholderBorder = Color.FromArgb(255, 200, 200, 200);

@@ -1,2 +1,7 @@
 ﻿#nullable enable
 WinUIRichEditor.Controls.RichEditor.InsertJson(string! json) -> void
+WinUIRichEditor.Controls.RichEditor.ShowTableGuides.get -> bool
+WinUIRichEditor.Controls.RichEditor.ShowTableGuides.set -> void
+WinUIRichEditor.Documents.TableBlock.HasBorders.get -> bool
+WinUIRichEditor.Documents.TableBlock.HasBorders.set -> void
+static readonly WinUIRichEditor.Controls.RichEditor.ShowTableGuidesProperty -> Microsoft.UI.Xaml.DependencyProperty!

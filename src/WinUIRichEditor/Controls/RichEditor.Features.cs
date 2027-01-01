@@ -37,6 +37,21 @@ public partial class RichEditor
         set => SetValue(AllowTablesProperty, value);
     }
 
+    /// <summary>Identifies the <see cref="ShowTableGuides"/> dependency property.</summary>
+    public static readonly DependencyProperty ShowTableGuidesProperty = DependencyProperty.Register(
+        nameof(ShowTableGuides), typeof(bool), typeof(RichEditor), new PropertyMetadata(true,
+            (d, _) => ((RichEditor)d).InvalidateCanvas()));
+
+    /// <summary>Whether a table without lines (<see cref="Documents.TableBlock.HasBorders"/> false) shows where its cells
+    /// are, as a pale dotted guide, while it is edited. On screen only, never in print or PDF, and not while
+    /// <see cref="IsReadOnly"/>: a viewer shows what will be printed. A setting of the control, so nothing is saved.
+    /// Default: true.</summary>
+    public bool ShowTableGuides
+    {
+        get => (bool)GetValue(ShowTableGuidesProperty);
+        set => SetValue(ShowTableGuidesProperty, value);
+    }
+
     /// <summary>Identifies the <see cref="AllowRichPaste"/> dependency property.</summary>
     public static readonly DependencyProperty AllowRichPasteProperty = DependencyProperty.Register(
         nameof(AllowRichPaste), typeof(bool), typeof(RichEditor), new PropertyMetadata(true));

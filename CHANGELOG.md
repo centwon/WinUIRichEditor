@@ -21,6 +21,11 @@ and follows [Semantic Versioning](https://semver.org/).
   갖고 있는 글 조각을 넣을 때 쓴다. 붙여넣기처럼 `AllowImages`·`AllowTables`를 따르고, 이 형식의 문서가 아닌 JSON은 `JsonException`이며 아무것도
   바뀌지 않는다. 문단 하나짜리는 캐럿이 있는 줄에 글로 들어가고, 그 줄이 비어 있고 제 탭 위치가 없으면 탭 위치도 따라온다. AvaloniaRichEditor와
   이름과 동작이 같다(centwon/AvaloniaRichEditor#132).
+- **`TableBlock.HasBorders`**: `false`면 선 없는 표다(내용을 나란히 놓기만 하는 표). 화면·인쇄·PDF에 선이 없고, 문서와 함께 저장되며, HTML·RTF에도
+  선 없이 나간다. 선은 자리를 차지하지 않아 배치는 그대로다. 이전 버전은 이런 문서를 선을 그려 열고, 저장하면 이 값이 빠진다. HTML·RTF에서 읽은
+  표에는 전처럼 선이 있다.
+- **`RichEditor.ShowTableGuides`**(기본 `true`): 편집하는 동안 선 없는 표의 셀 자리를 흐린 점선으로 보인다. 인쇄되지 않고, 읽기 전용에서는 보이지
+  않는다. 둘 다 AvaloniaRichEditor와 이름과 동작이 같다. @wadimk의 제안에서 나왔다(centwon/AvaloniaRichEditor#152).
 
 ### 속도와 메모리
 
