@@ -43,6 +43,9 @@ public class RenderPixelOriginTests
         {
             var ed = new RichEditor { Document = ShortDocument(), PageSize = RichEditorPageSize.Continuous };
             using var rt = new CanvasRenderTarget(CanvasDevice.GetSharedDevice(), (StripW + 30) / 1.5f, (SlotB + StripH) / 1.5f, Dpi);
+            // A new target is not empty: it can get the video memory of one disposed of before, pixels and all. Without this
+            // the strips were drawn over the text of the test above, and differed when that one had run first (2027-01-01).
+            using (var ds = rt.CreateDrawingSession()) ds.Clear(Microsoft.UI.Colors.Transparent);
             foreach (int slot in new[] { SlotA, SlotB })
             {
                 using var ds = rt.CreateDrawingSession();
