@@ -1236,6 +1236,7 @@ public partial class RichEditor
         if (Document == null || IsReadOnly || _caret.Paragraph == null) return;
         if (string.IsNullOrEmpty(text) && !HasSelection) return; // nothing to insert, nothing to replace: no undo step
         text = NormalizeLineBreaks(text ?? "");
+        bool countPictures = !_picturesCounted || HasSelection;
         ClearObjectSelection(); // no key let go of it: the next Backspace took the picture, not the text
         // Typed over a selection, the text begins a run of its own, with the deletion in it: that was a step of its own, so
         // one Undo gave back neither the typing nor the selection.
@@ -1251,7 +1252,7 @@ public partial class RichEditor
         if (AutoLinkOnType && text.Length == 1 && (text[0] == ' ' || text[0] == '\t'))
             TryAutoLink(para, preCaret);
         CollapseSelectionToCaret();
-        AfterEdit();
+        AfterLetters(countPictures);
     }
 
     // Inserts text at localIndex, formatted by TypingSource — the rule the caret report shows. Next to an
@@ -1410,12 +1411,13 @@ public partial class RichEditor
         var p = _caret.Paragraph!;
         if (_caret.Offset > 0)
         {
-            PushUndo("del");
             int to = StepOffset(BuildPlain(p), _caret.Offset, forward: false);
+            bool countPictures = !_picturesCounted || HoldsObject(p, to, _caret.Offset);
+            PushUndo("del");
             DeleteLocalText(p, to, _caret.Offset - to);
             _caret = new TextPointer(p, to);
             CollapseSelectionToCaret();
-            AfterEdit();
+            AfterLetters(countPictures);
         }
         else
         {
@@ -1430,11 +1432,12 @@ public partial class RichEditor
         int len = GetParagraphLength(p);
         if (_caret.Offset < len)
         {
-            PushUndo("del");
             int to = StepOffset(BuildPlain(p), _caret.Offset, forward: true);
+            bool countPictures = !_picturesCounted || HoldsObject(p, _caret.Offset, to);
+            PushUndo("del");
             DeleteLocalText(p, _caret.Offset, to - _caret.Offset);
             CollapseSelectionToCaret();
-            AfterEdit();
+            AfterLetters(countPictures);
         }
         else
         {
@@ -1784,7 +1787,11 @@ public partial class RichEditor
     }
 
     // After a content edit: re-measure and repaint (the changed paragraph reshapes via ParagraphSig).
-    private void AfterEdit()
+    private void AfterEdit() => AfterLetters(countPictures: true);
+
+    // The same after an edit that wrote letters or took some out: no need to count the pictures again, unless one may have
+    // been among them or their number was not known before (_picturesCounted).
+    private void AfterLetters(bool countPictures)
     {
         DropDetachedObjectSelection();
         InvalidateCaretTableMeasure();
@@ -1793,7 +1800,7 @@ public partial class RichEditor
         SyncIme();
         UpdateDesiredX(); // the next Up/Down goes by where the edit left the caret, not by the click before it
         ScrollCaretIntoView();
-        CheckImageLimit();
+        if (countPictures) CheckImageLimit(); else _picturesCounted = true;
         RaiseStatusChanged();
     }
 

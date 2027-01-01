@@ -172,6 +172,7 @@ public partial class RichEditor
         _inTextUpdating = true;
         try
         {
+            bool countPictures = !_picturesCounted || HasSelection;
             ClearObjectSelection(); // the emoji panel writes with no key press before it (see InsertTextCore)
             var p = _caret.Paragraph;
             // An input service that writes without a composition (the emoji panel) over a selection: see BeginComposition.
@@ -193,6 +194,7 @@ public partial class RichEditor
 
             int len = GetParagraphLength(p);
             var (s, e) = MapImeRange(from, to, _imeRangeDelta, len);
+            countPictures |= HoldsObject(p, s, e);
 
             // Snapshot before the edit so a composition is undoable: in the typing run's group (see BeginComposition).
             PushUndo("type");
@@ -223,7 +225,7 @@ public partial class RichEditor
             // (they waited for the next unrelated input). English input, which goes through
             // CharacterReceived -> InsertText -> AfterEdit, did all three.
             // SyncIme inside AfterEdit no-ops here: _inTextUpdating is set for this whole handler.
-            AfterEdit();
+            AfterLetters(countPictures);
             return true;
         }
         catch (Exception ex)
