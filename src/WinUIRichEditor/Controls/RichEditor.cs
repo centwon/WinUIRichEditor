@@ -101,6 +101,7 @@ public partial class RichEditor : ContentControl
     {
         public readonly long Sig = sig; public readonly double Width = width; public readonly CanvasTextLayout Layout = layout;
         public long Stamp; // last use, for TrimLayoutCache
+        public bool? LeavesItsLines; // known when asked for (see RichEditor.LetterRepaint.cs)
     }
     private readonly Dictionary<Paragraph, LayoutEntry> _layoutCache = new();
     private long _layoutStamp;
@@ -124,6 +125,7 @@ public partial class RichEditor : ContentControl
         var old = new List<KeyValuePair<Paragraph, LayoutEntry>>();
         foreach (var kv in _layoutCache) if (kv.Value.Stamp <= passStart) old.Add(kv);
         old.Sort((a, b) => a.Value.Stamp.CompareTo(b.Value.Stamp));
+        if (old.Count > 0) _layoutsDropped++;
         for (int i = 0; i < old.Count && _layoutCache.Count > LayoutKeep; i++)
         {
             old[i].Value.Layout.Dispose();
@@ -439,7 +441,10 @@ public partial class RichEditor : ContentControl
 
     // The content width = the ScrollViewer viewport (so text wraps to the visible area, no horizontal
     // scroll), floored so a tiny window still reads. Recomputes content height and resizes the canvas.
-    private void RelayoutToViewport()
+    private void RelayoutToViewport() => Relayout(null);
+
+    // `letters`: what an edit that only changed letters started from; see RepaintLetters.
+    private void Relayout(BeforeEdit? letters)
     {
         // Unconditional: drag-resize paths (image/table column/row) mutate the model per pointer move
         // with only ONE PushUndo at drag start, so MarkTextChanged alone would leave the map stale.
@@ -454,7 +459,6 @@ public partial class RichEditor : ContentControl
 
         _measuredHeight = FiniteExtent(MeasureContentHeight(_layoutWidth));
         _pageBreaks = null; // recompute lazily at the new width
-        ClearRecordedGeometry(); // positions may have moved; the next draw re-records what's visible
         _paraIndexMap = null;    // belt-and-braces alongside MarkTextChanged (see ComparePositions)
         _automationText = null;  // the edit marked it dirty at its START: what was asked for in between is from before it
         // The physical canvas is the logical content size × zoom (Win2D re-rasterizes under the scale, so
@@ -472,6 +476,10 @@ public partial class RichEditor : ContentControl
             _canvas.Width = CanvasExtent(_layoutWidth * z);
             _canvas.Height = CanvasExtent(_measuredHeight * z);
         }
+        // Repainted in part, everything is where it was: what the last draw recorded stands, and is not recorded again
+        // outside the part. A table kept no boundary to drag once a letter was typed above it.
+        if (RepaintLetters(letters)) return;
+        ClearRecordedGeometry(); // positions may have moved; the next draw re-records what's visible
         InvalidateCanvas();
     }
 
@@ -503,8 +511,7 @@ public partial class RichEditor : ContentControl
             foreach (var (_, e) in _lineCache) _carriedLines[(e.Sig, e.Width)] = e;
             foreach (var (_, e) in _statsCache) _carriedStats[e.Sig] = e;
         }
-        foreach (var entry in _layoutCache.Values) entry.Layout.Dispose();
-        _layoutCache.Clear();
+        EvictLayouts();
         _heightCache.Clear();
         _lineCache.Clear();
         _statsCache.Clear();
@@ -520,6 +527,7 @@ public partial class RichEditor : ContentControl
     {
         foreach (var entry in _layoutCache.Values) entry.Layout.Dispose();
         _layoutCache.Clear();
+        _layoutsDropped++;
     }
 
     // ---- block layout map ---------------------------------------------------
