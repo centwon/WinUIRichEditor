@@ -352,6 +352,16 @@ public partial class RichEditor
         return false;
     }
 
+    // Whether a table's edge goes from the one place to the other: that of a column, or the left one that selects it.
+    private bool OnEdgeThrough(Point from, Point to)
+    {
+        if (!IsReadOnly)
+            foreach (var list in _columnBoundaries.Values)
+                foreach (var (_, rect) in list)
+                    if (rect.Contains(from) && rect.Contains(to)) return true;
+        return OnTableSelectBorder(from, out var table) && OnTableSelectBorder(to, out var same) && ReferenceEquals(table, same);
+    }
+
     // `y`, or the nearest place above it that is on no row boundary. The one above a table's lowest edge may be on the edge
     // of a table in its last row: that one was drawn, and recorded, after it.
     private double AboveRowEdges(double x, double y)

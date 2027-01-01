@@ -463,7 +463,8 @@ public partial class RichEditor
     internal sealed class PageList : List<double>
     {
         // What goes on there, from x to right, and where it ends. (No Rect, which has no room without end: see AddOver.)
-        internal readonly record struct Part(double X, double Right, double Bottom);
+        // `Again`: taller than a page, and on the next one too (ItemOnPage).
+        internal readonly record struct Part(double X, double Right, double Bottom, bool Again);
 
         private readonly List<(double End, List<Part> Over)> _ends = new();
 
@@ -480,6 +481,15 @@ public partial class RichEditor
             foreach (var r in _ends[page].Over)
                 if (x >= r.X && x < r.Right) return r.Bottom;
             return this[page + 1];
+        }
+
+        // Where a page begins at x: under what of the page before goes on past its start there, and is not on it.
+        public double HeadAt(int page, double x)
+        {
+            if (page > 0)
+                foreach (var r in _ends[page - 1].Over)
+                    if (x >= r.X && x < r.Right) return r.Again ? this[page] : r.Bottom;
+            return this[page];
         }
     }
 
@@ -627,11 +637,14 @@ public partial class RichEditor
     // and in the room below a short one. The caret goes from there to the nearest line (ViewToDoc), but what stands on that
     // line is not under the pointer: a drag made a row higher or a column wider, or moved the selected text or the picture or
     // table the page began with, and a click opened the link. The edge of a table at the page's very top is, to its width, and
-    // so is the handle of the selected picture at its foot.
+    // so is the handle of the selected picture at its foot. In a cell the page may begin farther down (PageList.HeadAt): over
+    // that there is nothing but the edges of the table, and a click selected the picture the page before shows there.
     private Point HitPoint(Point v)
     {
         var at = ViewToDoc(v);
         double off = OffPage(v);
+        if (PagedChrome && EnsurePageBreaks() is var pages && PageOfPoint(at) is var page && pages.HeadAt(page, at.X) is var head && head > pages[page] && at.Y < head)
+            return off == 0 && OnEdgeThrough(at, new Point(at.X, head + SliceEdge)) ? at : Nowhere;
         bool there = off == 0
             || (off < 0 && off >= -TableBorderGrab && (OverRowBoundary(at) || OnTableSelectBorder(at, out _) || OverInlineTableBorder(at)))
             || (off > 0 && off < HandleReach && !IsReadOnly && SelectedGripAt(at).grip != ResizeGrip.None);
@@ -822,8 +835,9 @@ public partial class RichEditor
                 int line = FirstBelow(bottoms.Length, l => top + bottoms[l], y);
                 if (line >= bottoms.Length || (line > 0 && top + bottoms[line - 1] >= y - SliceEdge)) return;
                 bottom = top + bottoms[line];
+                if (line > 0) top += bottoms[line - 1];
             }
-            over.Add(new(left, right, bottom));
+            over.Add(new(left, right, bottom, bottom - top > pageHeight + SliceEdge));
         }
     }
 }

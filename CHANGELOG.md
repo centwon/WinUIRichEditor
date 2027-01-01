@@ -78,6 +78,15 @@ and follows [Semantic Versioning](https://semver.org/).
   줄인 것은 전과 같다. 화살표 키와 PageUp·PageDown, 쪽 나눔, 인쇄와 PDF는 그대로다.
 - 테스트: `PageMarginPressTests`의 `AboveAPage_IsItsFirstLine`, `BesideWhereThePageEndsInACell_EachMarginIsItsOwnPages`, 수정 빼면 빨강.
 
+### 고침 — 셀의 빈 맨 위를 누르면 앞 쪽의 그림이 선택됨
+
+- 쪽 보기에서 표의 행이 쪽을 넘어갈 때, 한 셀의 그림이나 줄이 앞 쪽에서 끝나고 옆 셀은 다음 쪽으로 이어지면 그 셀의 맨 위가 다음 쪽에서 빈다. 그
+  빈자리를 누르거나 우클릭하면 거기에는 보이지 않는 앞 쪽의 그림이나 "글자처럼 취급"한 표가 선택됐다. 그 아래의 글이 선택돼 있으면 글 끌기가
+  시작됐다. 이제 캐럿이 그 쪽에서 그 셀의 첫 줄로 간다.
+- 빈자리를 지나는 표의 세로 경계는 전처럼 잡힌다(열 너비 조절, 왼쪽 테두리로 표 선택). 한 쪽보다 커서 다음 쪽에도 이어 보이는 그림은 거기서도
+  선택된다.
+- 테스트: `PageMarginPressTests`의 `TheEmptyTopOfACell_IsNotWhatIsOnThePageBefore` 등, 수정 빼면 빨강.
+
 ### 고침 — `InsertHtml`이 선택한 글을 남김
 
 - 글이나 표의 칸을 선택한 채 `InsertHtml`을 부르면 선택한 것이 그대로 남고 새 내용이 그 옆에 들어갔다. 이제 붙여넣기와 AvaloniaRichEditor처럼

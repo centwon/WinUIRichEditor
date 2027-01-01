@@ -510,6 +510,194 @@ public class PageMarginPressTests
         }
     });
 
+    // A row that goes on over the pages: in the first column what `what` says, in the second the lines the pages begin with.
+    private static TableBlock TallRow(string what)
+    {
+        Block Item(int i) => what switch
+        {
+            "a picture" => Picture(130),
+            "a picture in a line" => Line(InlinePicture(130)),
+            "a table in a line" => Line(new InlineTable { Table = Rows(1, 120) }),
+            _ => new Paragraph { Inlines = { new Run { Text = "aa " + i, FontSize = 60, NavigateUri = what == "a link" ? "https://example.com/" + i : null } } },
+        };
+        var t = new TableBlock(1, 2);
+        t.ColumnWidths[0] = t.ColumnWidths[1] = 160;
+        t.Cells[0][0].Blocks.Clear();
+        t.Cells[0][1].Blocks.Clear();
+        for (int i = 0; i < 30; i++) t.Cells[0][0].Blocks.Add(Item(i));
+        for (int i = 0; i < 40; i++) t.Cells[0][1].Blocks.Add(new Paragraph { Inlines = { new Run { Text = "b " + i, FontSize = 82 } } });
+        return t;
+    }
+
+    private static void DrawPages(RichEditor ed, int page)
+    {
+        int w = (int)Math.Ceiling(ed.PaperWidth) + 40, top = (int)((page - 1) * (ed.PaperHeight + RichEditor.PageGap)), h = (int)(2 * (ed.PaperHeight + RichEditor.PageGap)) + 20;
+        using var rt = new CanvasRenderTarget(CanvasDevice.GetSharedDevice(), w, h, 96);
+        using var ds = rt.CreateDrawingSession();
+        ds.Transform = System.Numerics.Matrix3x2.CreateTranslation(0, -top);
+        Call(ed, "DrawDocument", ds, new Rect(0, top, w, h));
+    }
+
+    // The top of a cell is empty where what stands there is on the page before, past the start of this one: it was taken hold
+    // of there, unseen (2027-01-02).
+    [Theory]
+    [InlineData("a picture")]
+    [InlineData("a picture", true)]
+    [InlineData("a picture in a line")]
+    [InlineData("a table in a line")]
+    [InlineData("a table in a line", true)]
+    [InlineData("a link")]
+    [InlineData("a link", true)]
+    [InlineData("selected text")]
+    public void TheEmptyTopOfACell_IsNotWhatIsOnThePageBefore(string what, bool readOnly = false) => With(ed =>
+    {
+        int opened = 0;
+        ed.LaunchOverride = _ => { opened++; return Task.CompletedTask; };
+        var t = TallRow(what);
+        Load(ed, t, P("after"));
+        var pages = (RichEditor.PageList)Call(ed, "EnsurePageBreaks")!;
+        ed.IsReadOnly = readOnly;
+        string shape = Shape(ed.Document!.Blocks);
+        var lines = t.Cells[0][0].Blocks.OfType<Paragraph>().ToList();
+        var cap = new FakeCapture(ed);
+        RichEditor.PointerStep Step(Point p) => new(p, false, false, false, cap);
+        int seen = 0;
+        for (int page = 1; page < pages.Count; page++)
+        {
+            double empty = pages.FootAt(page - 1, 40) - pages[page], x = what == "a table in a line" ? 7 : 40; // its left edge takes it
+            if (empty < 20) continue;
+            void Ready()
+            {
+                Call(ed, "ClearObjectSelection");
+                DrawPages(ed, page);
+                T.GetField("_lastPressTime", NP)!.SetValue(ed, DateTime.MinValue);
+                if (what != "selected text") { Call(ed, "CollapseSelectionToCaret"); return; }
+                T.GetField("_selStart", NP)!.SetValue(ed, new TextPointer(lines[0], 0));
+                T.GetField("_selEnd", NP)!.SetValue(ed, new TextPointer(lines[^1], 2));
+            }
+            foreach (double y in new[] { -3, 1, empty / 2, empty - 6, empty - 1 })
+            {
+                seen++;
+                string where = $"{what}: {y} down page {page}, whose cell is empty for {empty}";
+                var at = At(ed, page, x, y);
+                Ready();
+                ed.PointerMovedCore(Step(at));
+                Assert.True(InputSystemCursorShape.IBeam.Equals(Field(ed, "_cursorShape")), $"{where}, the cursor is {Field(ed, "_cursorShape")}");
+                Assert.True(ed.GetHyperlinkAt(((Microsoft.UI.Xaml.UIElement)Field(ed, "_canvas")!).TransformToVisual(ed).TransformPoint(at)) == null, where);
+                Call(ed, "BuildContextMenuAt", at);
+                // A viewer's menu copies the table the caret is in: one that is on this page.
+                bool its = readOnly && (ReferenceEquals(t, Field(ed, "_selectedBlock"))
+                    || Field(ed, "_selectedInlineTable") is (Paragraph host, InlineTable) && LineOf(ed, new TextPointer(host, 0)).Top >= pages[page] + empty - 1);
+                Assert.True(its || Held(ed) == "", $"{where}, a right-click takes {Held(ed)}");
+
+                Ready();
+                ed.PointerPressedCore(Step(at));
+                Assert.True(Held(ed) == "", $"{where}, a press takes {Held(ed)}");
+                if (what is "a link" or "selected text")
+                    Assert.Equal(pages[page] + empty, LineOf(ed, (TextPointer)Field(ed, "_caret")!).Top, 0); // the first line there
+                for (int i = 1; i <= 4; i++) ed.PointerMovedCore(Step(new Point(at.X + 6 * i, at.Y + 20 * i)));
+                ed.PointerReleasedCore(Step(new Point(at.X + 24, at.Y + 80)));
+                Assert.True(shape == Shape(ed.Document!.Blocks), $"{where}, a drag changed the document");
+                Ready();
+                ed.PointerPressedCore(Step(at) with { Ctrl = true });
+                ed.PointerReleasedCore(Step(at) with { Ctrl = true });
+                Assert.True(opened == 0, $"{where}, the link was opened");
+            }
+
+            // Control: what the page shows under it is there.
+            Ready();
+            ed.PointerPressedCore(Step(At(ed, page, x, empty + 30)));
+            Assert.True(Held(ed) != "", $"{what}: nothing under the empty top of page {page}: vacuous");
+            Call(ed, "EndPointerDrags");
+            T.GetField("_pressLink", NP)!.SetValue(ed, null);
+        }
+        Assert.True(seen >= 10, $"{seen} places: vacuous");
+    });
+
+    // The edges of the table and of its columns are drawn down through the empty top, and are there.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheEmptyTopOfACell_HasTheEdgesOfTheTableDrawnThere(bool nested) => With(ed =>
+    {
+        var t = TallRow("a picture");
+        if (nested) { t.ColumnWidths[0] = t.ColumnWidths[1] = 150; var outer = Cell(t); outer.ColumnWidths[0] = 340; Load(ed, outer, P("after")); }
+        else Load(ed, t, P("after"));
+        var pages = (RichEditor.PageList)Call(ed, "EnsurePageBreaks")!;
+        int page = Enumerable.Range(1, pages.Count - 1).First(p => pages.FootAt(p - 1, 40) - pages[p] >= 40);
+        double empty = pages.FootAt(page - 1, 40) - pages[page], left = nested ? 5 : 0, width = t.ColumnWidths[0];
+        var cap = new FakeCapture(ed);
+        RichEditor.PointerStep Step(Point p) => new(p, false, false, false, cap);
+        foreach (double y in new[] { 1, empty / 2, empty - 1 })
+        {
+            DrawPages(ed, page);
+            Call(ed, "ClearObjectSelection");
+            T.GetField("_lastPressTime", NP)!.SetValue(ed, DateTime.MinValue);
+            ed.PointerMovedCore(Step(At(ed, page, left + t.ColumnWidths[0] - 1, y)));
+            Assert.Equal(InputSystemCursorShape.SizeWestEast, Field(ed, "_cursorShape"));
+            ed.PointerMovedCore(Step(At(ed, page, left + 1, y)));
+            Assert.Equal(InputSystemCursorShape.SizeAll, Field(ed, "_cursorShape"));
+            ed.PointerPressedCore(Step(At(ed, page, left + 1, y)));
+            Assert.Same(t, Field(ed, "_selectedBlock"));
+            Call(ed, "EndPointerDrags");
+        }
+        var from = At(ed, page, left + t.ColumnWidths[0] - 1, empty / 2);
+        Call(ed, "ClearObjectSelection");
+        DrawPages(ed, page);
+        ed.PointerPressedCore(Step(from));
+        Assert.Equal("ResizingColumnTable", Held(ed));
+        foreach (double by in new[] { -4.0, -20 }) ed.PointerMovedCore(Step(new Point(from.X + by, from.Y)));
+        ed.PointerReleasedCore(Step(new Point(from.X - 20, from.Y)));
+        Assert.True(t.ColumnWidths[0] < width - 10, $"{width} to {t.ColumnWidths[0]}");
+    });
+
+    // What is taller than a page is on the next page too, from its top: it is there, and a press on a row of a table in it is
+    // on that row.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WhatIsTallerThanAPage_IsAtTheTopOfTheNextPages(bool picture) => With(ed =>
+    {
+        int seen = 0;
+        foreach (double size in new[] { 40.0, 60, 90 })
+        {
+            var tall = Rows(90);
+            var t = new TableBlock(1, 2);
+            t.ColumnWidths[0] = t.ColumnWidths[1] = 180;
+            t.Cells[0][0].Blocks.Clear();
+            t.Cells[0][1].Blocks.Clear();
+            t.Cells[0][0].Blocks.Add(picture ? Picture(2200) : Line(new InlineTable { Table = tall }));
+            for (int i = 0; i < 60; i++) t.Cells[0][1].Blocks.Add(new Paragraph { Inlines = { new Run { Text = "b " + i, FontSize = size } } });
+            Load(ed, t, P("after"));
+            var pages = (RichEditor.PageList)Call(ed, "EnsurePageBreaks")!;
+            for (int page = 1; page < pages.Count; page++)
+            {
+                double goesOn = pages.FootAt(page - 1, 40) - pages[page];
+                if (goesOn < 60) continue;
+                Call(ed, "ClearObjectSelection");
+                DrawPages(ed, page);
+                if (picture)
+                    foreach (double y in new[] { 1, goesOn / 2, goesOn - 2 })
+                    {
+                        if (y > ed.PaperContentHeight - 2) continue;
+                        seen++;
+                        Press(ed, page, 40, y);
+                        Assert.True(Field(ed, "_selectedBlock") is ImageBlock, $"{size}: {y} down page {page}, where it goes on for {goesOn}");
+                    }
+                else
+                    foreach (var row in tall.Cells.Select(r => (Paragraph)r[0].Blocks[0]))
+                    {
+                        var (top, bottom) = LineOf(ed, new TextPointer(row, 0));
+                        double y = (top + bottom) / 2 - pages[page];
+                        if (y < 1 || y > Math.Min(goesOn, ed.PaperContentHeight - 2)) continue;
+                        seen++;
+                        Assert.True(ReferenceEquals(row, Press(ed, page, 40, y).Paragraph), $"{size}: {y} down page {page}, where it goes on for {goesOn}: not on {((Run)row.Inlines[0]).Text}");
+                    }
+            }
+        }
+        Assert.True(seen >= 9, $"{seen} places: vacuous");
+    });
+
     // The page a point was on is that of the document it was on: a drag looks for its last point again.
     [Fact]
     public void APointFromBeforeTheDocumentChanged_IsLookedForInThisOne() => With(ed =>
