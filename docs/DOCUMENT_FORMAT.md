@@ -92,7 +92,7 @@ FlowDocument
 | `2` | 문서 수준 `Images` 풀 도입. 블록은 `ImageRef`(SHA-256 hex 키)로 참조. 동일 이미지 1회 저장 | v1 필드(`ImageBase64`, `IsListItem`)는 읽기 폴백 유지 |
 | `"1.0"` (현재) | 안정 기준선. 정수→SemVer 표기 전환 + 이미지 풀 + **글자 크기 pt** + **비례 줄 간격(`LineSpacing`)** | 레거시 정수 버전 문서를 그대로 읽음 |
 
-> 버전 문자열은 `"1.0"`에서 움직이지 않는다. 그 뒤에 더해진 것(`PageSetup`, 1.2.0의 `HeadingFormat`, 1.5.0의 `TabStops`·`DefaultTabStop`)은 전부
+> 버전 문자열은 `"1.0"`에서 움직이지 않는다. 그 뒤에 더해진 것(`PageSetup`, 1.2.0의 `HeadingFormat`, 1.5.0의 `TabStops`·`DefaultTabStop`, 1.6.0의 `Borders`)은 전부
 > **선택 필드**라 모르는 판독기가 무시하면 그만이다.
 
 - 풀 키 = **원본 인코딩 바이트의 SHA-256, 대문자 16진 문자열** (`Convert.ToHexString`).
@@ -161,6 +161,7 @@ FlowDocument
 | `RowHeights` | number[]? | 행 최소 높이 px. **없음·빈 배열·0 = 자동**. 비어 있으면 쓰지 않는다 |
 | `Cells` | BlockDto[][] | 행 우선(row-major) **밀집 격자**. 평범한 1문단 셀은 Paragraph형 BlockDto(레거시 호환), 다중 블록·비문단 셀은 `Type:"Cell"` 래퍼(아래). 병합으로 가려진 칸도 자리는 유지 |
 | `ColSpans`, `RowSpans` | int[][]? | 셀 병합 격자(밀집, `Cells`와 같은 크기). 앵커 셀=병합 칸 수(평범한 셀은 1), **가려진(covered) 셀=0**. 없으면 전부 1×1 — **병합이 없는 표는 쓰지 않는다** |
+| `Borders` | object? | 표의 선(1.6.0). 변 여섯 `Top`·`Bottom`·`Left`·`Right`·`InsideH`·`InsideV`를 가진 객체이고, 변 하나는 `{"Style":"None"}`처럼 선 하나다. **선이 있는 표는 쓰지 않는다.** 여섯 변이 모두 선 없음(`Style`이 `"None"`이거나 `Width`가 0 이하)이면 선 없는 표(`HasBorders = false`)로 읽고, 그 밖의 값은 기본 선으로 읽는다 |
 
 가져오기 상한(신뢰할 수 없는 입력): 표는 **1,000열·25만 셀·중첩 32단(`TableNesting.Max`)**까지 읽고 넘는 셀은 버리며 더 깊은 중첩은 평탄화한다(JSON 파서 자체도 `MaxDepth = 320`).
 행이 하나도 없는 표(`"Cells": []`)는 표가 아니다 — 블록이든 인라인이든 읽지 않는다(두 에디터 공통).

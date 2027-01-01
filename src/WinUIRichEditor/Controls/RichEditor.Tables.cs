@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Windows.Foundation;
 using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Geometry;
 using WinUIRichEditor.Documents;
 
 namespace WinUIRichEditor.Controls;
@@ -271,9 +272,33 @@ public partial class RichEditor
             if (cellSel is { } cb && ReferenceEquals(cb.tb, tb)
                 && r >= cb.r0 && r <= cb.r1 && c >= cb.c0 && c <= cb.c1)
                 ds.FillRectangle(rect, SelectionFill);
-            ds.DrawRectangle(OnPage(topLevel ? InsetTableEdges(rect, tableBox) : rect), GrayBorderColor, 1f);
+            if (tb.HasBorders) ds.DrawRectangle(OnPage(topLevel ? InsetTableEdges(rect, tableBox) : rect), GrayBorderColor, 1f);
             DrawCellBlockList(ds, cell.Blocks, rect.X + CellPad, rect.Y + CellPad + CellContentOffsetY(cell, rect),
                 Math.Max(10, rect.Width - 2 * CellPad));
+        }
+        if (!_printMode) DrawTableGuides(ds, tb, tl, tableBox);
+    }
+
+    // Where the cells of a table without borders are, while it is edited. Two cells share one line, drawn once (it is
+    // translucent): each cell draws its left and top side, and the other two only where no cell follows — at the
+    // table's edge and where the page ends. After every cell, so a neighbour's background does not cover half of it.
+    private void DrawTableGuides(CanvasDrawingSession ds, TableBlock tb, TableLayout tl, Rect table)
+    {
+        if (tb.HasBorders || !ShowTableGuides || IsReadOnly) return;
+        using var dots = new CanvasStrokeStyle { CustomDashStyle = new[] { 1f, 1f }, DashCap = CanvasCapStyle.Flat };
+        foreach (var (_, _, rect) in tl.AnchorRects)
+        {
+            if (OutsideDrawn(rect.Y, rect.Bottom)) continue;
+            var cell = InsetTableEdges(rect, table);
+            var part = OnPage(cell);
+            Across(part.Top);
+            Down(part.Left);
+            if (cell.Right < rect.Right) Down(part.Right);
+            if (part.Bottom < rect.Bottom) Across(part.Bottom);
+
+            // From a whole pixel: dots that start half way into one are smeared into an even line.
+            void Across(double y) => ds.DrawLine((float)Math.Round(rect.X), (float)y, (float)rect.Right, (float)y, TableGuideColor, 1f, dots);
+            void Down(double x) => ds.DrawLine((float)x, (float)Math.Round(part.Top), (float)x, (float)part.Bottom, TableGuideColor, 1f, dots);
         }
     }
 

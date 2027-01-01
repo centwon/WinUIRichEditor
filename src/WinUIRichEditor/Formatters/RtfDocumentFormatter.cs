@@ -3040,7 +3040,8 @@ internal sealed class RtfWriter
             if (bg > 0) d.Append($@"\clcbpat{bg}");
             // Per-cell borders (single line, ~0.5pt) on all four sides — must precede this cell's
             // \cellx. Without them HWP/Word render the table with no visible lines (transparent grid).
-            d.Append(@"\clbrdrt\brdrs\brdrw10\clbrdrl\brdrs\brdrw10\clbrdrb\brdrs\brdrw10\clbrdrr\brdrs\brdrw10");
+            if (tb.HasBorders)
+                d.Append(@"\clbrdrt\brdrs\brdrw10\clbrdrl\brdrs\brdrw10\clbrdrb\brdrs\brdrw10\clbrdrr\brdrs\brdrw10");
             d.Append($@"\cellx{left + edges[col]}");
         }
         return d.ToString();
