@@ -34,15 +34,7 @@ public partial class RichEditor
             _editContext.InputPaneDisplayPolicy = CoreTextInputPaneDisplayPolicy.Automatic;
             _editContext.InputScope = CoreTextInputScope.Text;
 
-            _editContext.TextRequested += OnImeTextRequested;
-            _editContext.SelectionRequested += OnImeSelectionRequested;
-            _editContext.TextUpdating += OnImeTextUpdating;
-            _editContext.SelectionUpdating += OnImeSelectionUpdating;
-            _editContext.FormatUpdating += OnImeFormatUpdating;
-            _editContext.LayoutRequested += OnImeLayoutRequested;
-            _editContext.CompositionStarted += (_, _) => BeginComposition();
-            _editContext.CompositionCompleted += (_, _) => EndComposition();
-            _editContext.FocusRemoved += (_, _) => { _composing = false; _composRange = null; _imeRangeDelta = 0; };
+            ListenTo(_editContext, new WeakReference<RichEditor>(this));
             _imeEnabled = true;
         }
         catch (Exception ex)
@@ -68,6 +60,13 @@ public partial class RichEditor
         _imeRangeDelta = 0;
         _pendingCaretStyles = null;
         if (!RepaintLetters(BeforeLetters())) InvalidateCanvas(); // the underline was under the caret's paragraph
+    }
+
+    private void OnImeFocusRemoved()
+    {
+        _composing = false;
+        _composRange = null;
+        _imeRangeDelta = 0;
     }
 
     private void ImeNotifyFocusEnter()

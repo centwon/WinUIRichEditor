@@ -57,26 +57,7 @@ public static class RichEditorPrintHelper
         var job = new Job { Window = windowHandle, Document = printDoc };
         lock (_jobs) _jobs.Add(job);
 
-        // The page count does not depend on the options (the page is scaled to fit any paper), but the
-        // dialog asks for it here, and the preview has to be redrawn for the new paper.
-        printDoc.PrintTaskOptionsChanged += (sender, args) => OnUiThread(queue, args.GetDeferral, () =>
-        {
-            int count = 1;
-            editor.WithPrintPages((n, _) => count = Math.Max(1, n));
-            sender.SetPageCount((uint)count);
-            sender.InvalidatePreview();
-        });
-        printDoc.Preview += (_, args) => OnUiThread(queue, args.GetDeferral, () =>
-            editor.WithPrintPages((_, draw) => DrawFitted(args.DrawingSession, args.PrintTaskOptions, (int)args.PageNumber, paper, draw)));
-        printDoc.Print += (_, args) => OnUiThread(queue, args.GetDeferral, () =>
-            editor.WithPrintPages((count, draw) =>
-            {
-                for (int page = 1; page <= count; page++)
-                {
-                    using var ds = args.CreateDrawingSession();
-                    DrawFitted(ds, args.PrintTaskOptions, page, paper, draw);
-                }
-            }));
+        PrintPagesOf(editor, printDoc, queue, paper);
 
         PrintManager manager;
         try { manager = PrintManagerInterop.GetForWindow(windowHandle); }
@@ -125,6 +106,33 @@ public static class RichEditorPrintHelper
         {
             if (op != 0) ComRelease(op);
         }
+    }
+
+    // The document asks the editor for its pages. Apart from ShowPrintUIAsync, whose lambdas share one closure: with the
+    // document in it, a handler on the document held the document, and with it the editor, for good (RichEditor.Listening.cs).
+    // The editor itself is held on purpose: the spooler may still be reading when the host has closed it.
+    private static void PrintPagesOf(RichEditor editor, CanvasPrintDocument document, DispatcherQueue queue, Size paper)
+    {
+        // The page count does not depend on the options (the page is scaled to fit any paper), but the
+        // dialog asks for it here, and the preview has to be redrawn for the new paper.
+        document.PrintTaskOptionsChanged += (sender, args) => OnUiThread(queue, args.GetDeferral, () =>
+        {
+            int count = 1;
+            editor.WithPrintPages((n, _) => count = Math.Max(1, n));
+            sender.SetPageCount((uint)count);
+            sender.InvalidatePreview();
+        });
+        document.Preview += (_, args) => OnUiThread(queue, args.GetDeferral, () =>
+            editor.WithPrintPages((_, draw) => DrawFitted(args.DrawingSession, args.PrintTaskOptions, (int)args.PageNumber, paper, draw)));
+        document.Print += (_, args) => OnUiThread(queue, args.GetDeferral, () =>
+            editor.WithPrintPages((count, draw) =>
+            {
+                for (int page = 1; page <= count; page++)
+                {
+                    using var ds = args.CreateDrawingSession();
+                    DrawFitted(ds, args.PrintTaskOptions, page, paper, draw);
+                }
+            }));
     }
 
     // One page, scaled uniformly onto the printer's page and centred: the editor's paper (its own page size,

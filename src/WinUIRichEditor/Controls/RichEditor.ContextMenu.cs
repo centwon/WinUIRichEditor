@@ -19,8 +19,6 @@ namespace WinUIRichEditor.Controls;
 // the AvaloniaRichEditor original. Built in code (no XAML).
 public partial class RichEditor
 {
-    private void SetupContextMenu() => _surface.RightTapped += OnCanvasRightTapped;
-
     private static string Loc(string k) => RichEditorLocalization.GetString(k);
 
     // Context-menu item font size, in DIPs (px) — WinUI's FontSize unit. 12px gives a compact, HWP-like menu,

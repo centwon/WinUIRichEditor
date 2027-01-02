@@ -61,24 +61,7 @@ public partial class RichEditor
         _canvas.UseSystemFocusVisuals = false;
         ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.IBeam); // text I-beam by default
 
-        _surface.PointerPressed += OnCanvasPointerPressed;
-        _surface.PointerMoved += OnCanvasPointerMoved;
-        _surface.PointerReleased += OnCanvasPointerReleased;
-        _surface.PointerCaptureLost += OnCanvasPointerCaptureLost;
-        _surface.PointerWheelChanged += OnCanvasPointerWheel;
-
-        _canvas.KeyDown += OnEditorKeyDown;
-        _canvas.KeyUp += OnEditorKeyUp; // Ctrl let go mid-drag (RichEditor.DragBlock.cs)
-        _canvas.CharacterReceived += OnEditorCharacterReceived;
-        _canvas.GotFocus += (_, _) =>
-        {
-            _hasFocus = true;
-            ImeNotifyFocusEnter();
-            RefreshSystemInputTimings(); // the user may have changed them while we were away
-            RestartBlink();
-            InvalidateCanvas();
-        };
-        _canvas.LostFocus += (_, _) => { _hasFocus = false; ImeNotifyFocusLeave(); StopBlink(); InvalidateCanvas(); };
+        // The pointer, the keys and the focus: RichEditor.Listening.cs.
 
         // Drag-and-drop of image files onto the editor (inserts each as a block image).
         AllowDrop = true;
@@ -93,7 +76,23 @@ public partial class RichEditor
         RefreshSystemInputTimings(); // sets the blink interval; there is no meaningful built-in default
 
         SetupIme();
-        SetupContextMenu();
+    }
+
+    private void OnCanvasGotFocus()
+    {
+        _hasFocus = true;
+        ImeNotifyFocusEnter();
+        RefreshSystemInputTimings(); // the user may have changed them while we were away
+        RestartBlink();
+        InvalidateCanvas();
+    }
+
+    private void OnCanvasLostFocus()
+    {
+        _hasFocus = false;
+        ImeNotifyFocusLeave();
+        StopBlink();
+        InvalidateCanvas();
     }
 
     // Re-reads the caret blink rate and double-click interval from the OS. Called at setup and on every
