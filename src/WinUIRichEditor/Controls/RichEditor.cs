@@ -186,7 +186,7 @@ public partial class RichEditor : ContentControl
             // 캔버스 자신에 붙어 캔버스 로컬 좌표를 쓰므로 Margin이 캐럿/클릭 좌표에 영향 없음.
             Margin = new Thickness(0, DocContentLeft, 0, 0),
         };
-        _canvas.RegionsInvalidated += OnRegionsInvalidated;
+        ListenTo(_canvas, _surface, new WeakReference<RichEditor>(this));
 
         _surface.Children.Add(_canvas);
         ApplyCanvasBackground();
@@ -209,22 +209,6 @@ public partial class RichEditor : ContentControl
         _scroll.SizeChanged += OnFirstViewport;
         _scroll.ViewChanging += OnScrollViewChanging;
         _scroll.ViewChanged += OnScrollViewChanged;
-        _canvas.CreateResources += (_, args) =>
-        {
-            // A NEW device (lost device after a sleep/resume, a driver reset, a display change)
-            // invalidates every device-bound resource we hold. ClearLayoutCache drops the layouts and
-            // marker layouts for exactly that reason — and the decoded CanvasBitmaps in _images are
-            // just as device-bound: drawing one created on the lost device into the new device's
-            // session raises E_INVALIDARG ("objects used together must be created by the same
-            // CanvasDevice"). Two halves of one invariant; only one of them was being honoured.
-            // Prune with an empty live set is ImageCache's documented "clear" (the in-flight decodes,
-            // which were also issued against the old device, self-dispose on completion).
-            // FirstTime has nothing cached yet and DpiChanged keeps the device, so neither needs it.
-            if (args.Reason == Microsoft.Graphics.Canvas.UI.CanvasCreateResourcesReason.NewDevice)
-                _images.Prune(new HashSet<object>());
-            ClearLayoutCache();
-            RelayoutToViewport();
-        };
 
         Unloaded += (_, _) => { CloseOpenContextMenu(); ReleaseWhileUnloaded(); };
         _images.OnReleased += ScheduleDeviceTrim;
@@ -233,6 +217,23 @@ public partial class RichEditor : ContentControl
         // An editor a host gives no document starts with an empty one, as WPF's RichTextBox: with none there is no caret, so
         // it took no typing at all. Loaded, not assigned: it is not a change to save.
         LoadDocument(new FlowDocument());
+    }
+
+    private void OnCreateResources(Microsoft.Graphics.Canvas.UI.CanvasCreateResourcesReason reason)
+    {
+        // A NEW device (lost device after a sleep/resume, a driver reset, a display change)
+        // invalidates every device-bound resource we hold. ClearLayoutCache drops the layouts and
+        // marker layouts for exactly that reason — and the decoded CanvasBitmaps in _images are
+        // just as device-bound: drawing one created on the lost device into the new device's
+        // session raises E_INVALIDARG ("objects used together must be created by the same
+        // CanvasDevice"). Two halves of one invariant; only one of them was being honoured.
+        // Prune with an empty live set is ImageCache's documented "clear" (the in-flight decodes,
+        // which were also issued against the old device, self-dispose on completion).
+        // FirstTime has nothing cached yet and DpiChanged keeps the device, so neither needs it.
+        if (reason == Microsoft.Graphics.Canvas.UI.CanvasCreateResourcesReason.NewDevice)
+            _images.Prune(new HashSet<object>());
+        ClearLayoutCache();
+        RelayoutToViewport();
     }
 
     // The first layout runs before the width of the view is known, with the canvas as wide as an A4 page's text
@@ -260,17 +261,17 @@ public partial class RichEditor : ContentControl
     // further 38 MB of Private bytes and 70 MB of GPU memory. It is a hint that costs a stall, so it runs once,
     // two seconds after the last release (a scroll through photos releases every few frames), never per frame.
     // The device is shared by every Win2D control in the process; trimming only drops what nothing is using.
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _deviceTrimTimer;
+    // A DispatcherTimer, not the queue's own: a handler on that one kept the editor for good (RichEditor.Listening.cs), and
+    // held weakly it was gone, and the trim with it, when the editor was collected within the two seconds. This one lives
+    // while it runs, the editor with it, and no longer.
+    private DispatcherTimer? _deviceTrimTimer;
 
     private void ScheduleDeviceTrim()
     {
         if (_deviceTrimTimer == null)
         {
-            if (DispatcherQueue is not { } queue) return;
-            _deviceTrimTimer = queue.CreateTimer();
-            _deviceTrimTimer.Interval = TimeSpan.FromSeconds(2);
-            _deviceTrimTimer.IsRepeating = false;
-            _deviceTrimTimer.Tick += (_, _) => TrimDevice();
+            _deviceTrimTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            _deviceTrimTimer.Tick += (_, _) => { _deviceTrimTimer.Stop(); TrimDevice(); };
         }
         _deviceTrimTimer.Stop();
         _deviceTrimTimer.Start();
