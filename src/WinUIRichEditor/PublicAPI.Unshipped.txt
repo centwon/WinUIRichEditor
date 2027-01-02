@@ -2,6 +2,23 @@
 WinUIRichEditor.Controls.RichEditor.InsertJson(string! json) -> void
 WinUIRichEditor.Controls.RichEditor.ShowTableGuides.get -> bool
 WinUIRichEditor.Controls.RichEditor.ShowTableGuides.set -> void
+WinUIRichEditor.Controls.RichEditorFindBar
+WinUIRichEditor.Controls.RichEditorFindBar.Close() -> void
+WinUIRichEditor.Controls.RichEditorFindBar.IsOpen.get -> bool
+WinUIRichEditor.Controls.RichEditorFindBar.Open(bool withReplace) -> void
+WinUIRichEditor.Controls.RichEditorFindBar.RichEditorFindBar() -> void
+WinUIRichEditor.Controls.RichEditorFindBar.Target.get -> WinUIRichEditor.Controls.RichEditor?
+WinUIRichEditor.Controls.RichEditorFindBar.Target.set -> void
+WinUIRichEditor.Controls.RichEditorShortcutId.FocusNext = 36 -> WinUIRichEditor.Controls.RichEditorShortcutId
+WinUIRichEditor.Controls.RichEditorShortcutId.FocusPrevious = 37 -> WinUIRichEditor.Controls.RichEditorShortcutId
+WinUIRichEditor.Controls.RichEditorShortcutId.Print = 35 -> WinUIRichEditor.Controls.RichEditorShortcutId
+WinUIRichEditor.Controls.RichEditorToolbar.ShowPrintAction.get -> bool
+WinUIRichEditor.Controls.RichEditorToolbar.ShowPrintAction.set -> void
+WinUIRichEditor.Controls.RichEditorView.ShowPrintAction.get -> bool
+WinUIRichEditor.Controls.RichEditorView.ShowPrintAction.set -> void
 WinUIRichEditor.Documents.TableBlock.HasBorders.get -> bool
 WinUIRichEditor.Documents.TableBlock.HasBorders.set -> void
 static readonly WinUIRichEditor.Controls.RichEditor.ShowTableGuidesProperty -> Microsoft.UI.Xaml.DependencyProperty!
+static readonly WinUIRichEditor.Controls.RichEditorFindBar.TargetProperty -> Microsoft.UI.Xaml.DependencyProperty!
+static readonly WinUIRichEditor.Controls.RichEditorToolbar.ShowPrintActionProperty -> Microsoft.UI.Xaml.DependencyProperty!
+static readonly WinUIRichEditor.Controls.RichEditorView.ShowPrintActionProperty -> Microsoft.UI.Xaml.DependencyProperty!

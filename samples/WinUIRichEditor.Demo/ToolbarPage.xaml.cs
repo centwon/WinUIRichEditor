@@ -16,6 +16,7 @@ public sealed partial class ToolbarPage : Page
         InitializeComponent();
 
         var toolbar = new RichEditorToolbar { ToolbarLevel = ToolbarLevel.Maximum, Target = Editor };
+        FindBar.Target = Editor;
         ReadOnlyBox.Checked += (_, _) => Editor.IsReadOnly = true;
         ReadOnlyBox.Unchecked += (_, _) => Editor.IsReadOnly = false;
         toolbar.ImagePicker = PickImageBytesAsync;

@@ -204,8 +204,10 @@ not the rest of the view.
   app, and is not written to any file format
 - `IsReadOnly` turns the editor into a viewer, and the `Allow*` flags turn off features (pictures, tables, …)
 - `IsModified`, `IsDocumentEmpty` and `TextChanged` for save prompts and empty-state UI
-- `Paragraph.TabStops` and `FlowDocument.DefaultTabStop` hold the tab stops read from RTF or JSON, so opening and
-  saving a file keeps them (they are not laid out here yet)
+- `Paragraph.TabStops` and `FlowDocument.DefaultTabStop`: left, center, right and decimal tab stops with leaders, read
+  from RTF or JSON or set in code, and laid out as Word does
+- `RichEditorFindBar`, a find and replace bar for an app that builds its own screen: put it where you like and set its
+  `Target` to the editor. `RichEditorView` has one already
 - `ToolbarLevel` (Auto/Minimal/Normal/Maximum) sets how much the toolbar shows; the toolbar and view settings are
   bindable dependency properties
 - Toolbar icons are Segoe Fluent Icons (Segoe MDL2 Assets on Windows 10) by default; replace any of them with `RichEditorIcons.Provider`
@@ -217,7 +219,7 @@ not the rest of the view.
 |---|---|---|---|
 | JSON / `.flow` | ✓ | ✓ | Lossless. `.flow` is the JSON plus its pictures in one zip. [Specification](https://github.com/centwon/WinUIRichEditor/blob/main/docs/DOCUMENT_FORMAT.md) |
 | HTML | ✓ | ✓ | Round-trips nearly everything, inline tables included; also the rich clipboard format. Gaps: tab stops and table row heights are not written |
-| RTF | ✓ | ✓ | For Word and HWP. Gaps: an inline table arrives there as a block table, picture alt text is not written, and a quote is a left border to them (it is read back as a quote unless they saved the file). Footnotes are read as text at the end. Tab stops are read and written, but not laid out here yet |
+| RTF | ✓ | ✓ | For Word and HWP. Gaps: an inline table arrives there as a block table, picture alt text is not written, and a quote is a left border to them (it is read back as a quote unless they saved the file). Footnotes are read as text at the end |
 | PDF | | ✓ | Vector text with subset fonts |
 | Plain text | ✓ | ✓ | Clipboard |
 

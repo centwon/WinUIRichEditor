@@ -19,15 +19,9 @@ public sealed partial class ViewDemoPage : Page
         InitializeComponent();
 
         var view = new RichEditorView();
-        // Enable the toolbar's built-in Export/Import (file picker needs the window handle in an
-        // unpackaged app) and wire the Print button to the Windows print dialog, falling back to the
-        // demo's print-to-PDF when printing is unavailable on this system.
+        // Enables the toolbar's built-in Export/Import (the file picker needs the window handle in an unpackaged app) and
+        // its Print button, which opens the Windows print dialog. ToolbarPage handles PrintRequested itself instead.
         view.WindowHandle = WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow);
-        view.PrintRequested += async (_, _) =>
-        {
-            if (!await RichEditorPrintHelper.ShowPrintUIAsync(view.Editor, view.WindowHandle, "WinUIRichEditor"))
-                await SavePdfFallbackAsync();
-        };
 
         async System.Threading.Tasks.Task<byte[]?> PickImageBytesAsync()
         {
@@ -139,22 +133,5 @@ public sealed partial class ViewDemoPage : Page
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalScrollMode = ScrollMode.Auto,
         };
-    }
-
-    // Print fallback when the system print dialog is unavailable: save to PDF instead. (The toolbar's
-    // Export button also offers PDF; this only backs the Print button.)
-    private async System.Threading.Tasks.Task SavePdfFallbackAsync()
-    {
-        var ed = ((RichEditorView)Host.Child).Editor;
-        if (ed.Document is null) return;
-        var picker = new FileSavePicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary, SuggestedFileName = "document" };
-        picker.FileTypeChoices.Add("PDF", new[] { ".pdf" });
-        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindow);
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
-        var file = await picker.PickSaveFileAsync();
-        if (file == null) return;
-        using var ms = new System.IO.MemoryStream();
-        ed.SavePdf(ms);                       // renders on the UI thread (Win2D)
-        await FileIO.WriteBytesAsync(file, ms.ToArray());
     }
 }

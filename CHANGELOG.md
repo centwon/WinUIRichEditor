@@ -21,6 +21,12 @@ and follows [Semantic Versioning](https://semver.org/).
   위치 같은 카메라의 기록은 빠진다. 방향을 바꿀 것이 없는 그림은 바이트 그대로다. 이미 문서에 들어 있는 사진은 바뀌지 않는다.
 - **`CaretBrush`를 정하지 않으면 캐럿이 글자색을 따른다.** `DefaultForeground`를 바꾼 앱은 캐럿의 색도 바뀐다. 전처럼 검은색이 필요하면
   `CaretBrush`에 검은 브러시를 넣을 것.
+- **탭 위치(`Paragraph.TabStops`)가 있는 문단의 탭이 그 자리로 간다.** 주로 RTF에서 읽은 문서다. 줄이 바뀌는 자리와 높이가 달라져 쪽 수가 바뀔 수
+  있고, 그런 문단에서는 Tab 키가 공백 네 칸이 아니라 탭을 친다(아래 "추가"). 탭 위치가 없는 문단은 그대로다.
+- **툴바에 인쇄 단추가 더 자주 보인다.** 이제 `ShowFileActions`가 아니라 새 `ShowPrintAction`을 따르고, `PrintRequested`를 처리하지 않아도
+  `WindowHandle`이 있으면 나와서 Windows 인쇄 창을 띄운다. 인쇄 단추가 필요 없으면 `ShowPrintAction`을 `false`로 둘 것.
+- **편집기가 Ctrl+P와 F6·Shift+F6을 쓴다.** Ctrl+P는 툴바가 인쇄할 수 있을 때만이고, F6은 편집할 수 있을 때만이다. 나머지는 전처럼 앱이 받는다.
+- **`ShowBuiltInFindBar`를 `false`로 두고 `FindRequested`도 처리하지 않으면 툴바의 찾기 단추가 사라진다.** 전에는 눌러도 아무 일이 없었다.
 
 ### 추가
 
@@ -33,6 +39,18 @@ and follows [Semantic Versioning](https://semver.org/).
   표에는 전처럼 선이 있다.
 - **`RichEditor.ShowTableGuides`**(기본 `true`): 편집하는 동안 선 없는 표의 셀 자리를 흐린 점선으로 보인다. 인쇄되지 않고, 읽기 전용에서는 보이지
   않는다. 둘 다 AvaloniaRichEditor와 이름과 동작이 같다. @wadimk의 제안에서 나왔다(centwon/AvaloniaRichEditor#152).
+- **`RichEditorFindBar`**: `RichEditorView`의 찾기·바꾸기 막대를 따로 쓸 수 있는 컨트롤로 냈다. `RichEditor`와 `RichEditorToolbar`로 화면을 직접
+  짜는 앱이 원하는 자리에 놓고 `Target`에 편집기를 넣으면, 편집기의 Ctrl+F·Ctrl+H와 툴바의 찾기 단추가 이 막대를 연다. `Open`, `Close`, `IsOpen`이
+  있다.
+- **`ShowPrintAction`**(`RichEditorToolbar`, `RichEditorView`, 기본 `true`): 인쇄 단추를 가져오기·내보내기 단추와 따로 켜고 끈다. 편집기에서
+  **Ctrl+P**를 눌러도 인쇄한다. `PrintRequested`를 처리하면 그쪽이 먼저고, 없으면 Windows 인쇄 창이 뜬다.
+- **탭 위치를 화면에 맞춰 그린다.** `Paragraph.TabStops`의 왼쪽·가운데·오른쪽·소수점 맞춤과 채움선(점, 붙임표, 밑줄)이 화면·인쇄·PDF에 나온다.
+  마지막 탭 위치를 지난 탭은 `FlowDocument.DefaultTabStop` 간격으로 간다. 규칙은 Word의 것이고, Word에서 뽑은 문단 414개와 줄이 바뀌는 자리와 글의
+  자리를 맞춰 보았다. 그런 문단에서 Tab은 탭을 치고 Shift+Tab은 그것을 지운다.
+- **F6·Shift+F6**: 편집 중에 키보드만으로 다음·앞 컨트롤로 나간다. Tab은 편집기가 쓰기 때문에 나갈 길이 없었다.
+- 단축키 표에 `RichEditorShortcutId.Print`·`FocusNext`·`FocusPrevious`가 더해졌다. 이 항목들은 AvaloniaRichEditor와 이름과 동작이 같다. 다만 그쪽에는
+  운영 체제의 인쇄 창이 없어 `PrintRequested`를 처리해야 인쇄 단추가 나온다.
+- 테스트: `FindBarControlTests`, `PrintActionTests`, `TabStopLayoutTests`, 수정 빼면 빨강.
 
 ### 속도와 메모리
 
@@ -57,12 +75,16 @@ and follows [Semantic Versioning](https://semver.org/).
 ### 고침 — 편집과 보기
 
 - **확대·축소하거나 창의 폭을 바꿔도 보던 자리가 그대로다.** 전에는 스크롤 위치의 픽셀 수만 남아서, 긴 문서의 가운데에서 확대하면 다른 쪽이
-  보였다. 캐럿의 줄이 화면에 있으면 그 줄이, 아니면 화면 맨 위의 줄이 제자리에 남는다.
+  보였다. 캐럿의 줄이 화면에 있으면 그 줄이, 아니면 화면 맨 위의 줄이 제자리에 남는다. 용지, 방향, 여백, 쪽 경계 표시, 쪽 보기와 연속 보기를 바꿀
+  때도 같다.
 - **셀 여러 개를 골라 Delete나 Backspace를 누르면 글만 지워진다.** 정렬, 목록, 글자 서식까지 지워져 다음에 친 글이 기본 모양으로 나왔다.
 - **어두운 바탕에서 캐럿이 보인다.** `CaretBrush`를 정하지 않으면 글자색을 따른다. 쪽 보기의 흰 종이 위에서는 검은색이다.
 - **휴대폰 사진이 누워서 들어오지 않는다.** 그림 넣기, 바꾸기, 끌어 놓기, 붙여넣기, HTML 읽기가 사진의 방향 정보를 따른다.
 - **긴 머리글·바닥글이 여백과 종이를 넘지 않는다.** 들어가지 않는 글은 …로 줄이고, 바닥글은 쪽 번호 앞에서 끝난다.
-- **가져오기가 실패하면 알린다.** 읽지 못한 파일은 아무 일도 없는 것처럼 지나갔다. 이제 가져오기 단추 아래에 알림이 뜬다. 문서는 전처럼 그대로다.
+- **가져오기, 내보내기, 인쇄가 실패하면 알린다.** 읽지 못한 파일은 아무 일도 없는 것처럼 지나갔고, 저장하지 못한 파일은 저장된 줄 알게 했다. 이제
+  누른 단추 아래에 알림이 뜬다. 가져오기가 실패하면 문서는 전처럼 그대로다.
+- **툴바의 구분선이 홀로 남지 않는다.** 찾기나 삽입 단추가 모두 숨으면 구분선 둘이 나란히 보였다.
+- **Native AOT로 게시한 앱에서 목록의 번호와 기호가 글과 같은 줄에 선다.** 줄 간격이 넓은 목록에서 글보다 위에 있었다.
 - **찾기 막대의 단추에 포커스가 있을 때도 F3과 Esc가 듣는다.**
 - **표 크기를 골라 놓고 다른 편집을 하면 표 그리기가 끝난다.** 한참 뒤의 클릭이 표를 넣었다. 표 크기를 키보드(Enter, 스페이스)로 고르면 끌기를
   기다리지 않고 캐럿 자리에 표를 넣는다.

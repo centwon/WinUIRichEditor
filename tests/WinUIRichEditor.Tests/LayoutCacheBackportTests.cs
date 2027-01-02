@@ -21,10 +21,11 @@ public class LayoutCacheBackportTests
     [Fact]
     public void TwoWideChangesInOneEdit_NeverCancelInTheSignature()
     {
-        var sig = T.GetMethod("ParagraphSig", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var sig = T.GetMethod("ParagraphSig", BindingFlags.NonPublic | BindingFlags.Instance)!;
         var cancelled = new List<string>();
         UiThread.Run(() =>
         {
+            var ed = new RichEditor();
             var tb = new TableBlock(1, 1);
             var cell = tb.Cells[0][0].Para;
             cell.Inlines.Add(new Run { Text = "cell" });
@@ -34,9 +35,9 @@ public class LayoutCacheBackportTests
                 {
                     host.HeadingLevel = heading;
                     host.LineSpacing = cell.LineSpacing = double.NaN;
-                    long before = (long)sig.Invoke(null, [host])!;
+                    long before = (long)sig.Invoke(ed, [host])!;
                     host.LineSpacing = cell.LineSpacing = v;
-                    if ((long)sig.Invoke(null, [host])! == before) cancelled.Add($"{v}/h{heading}");
+                    if ((long)sig.Invoke(ed, [host])! == before) cancelled.Add($"{v}/h{heading}");
                 }
         });
         Assert.Empty(cancelled);

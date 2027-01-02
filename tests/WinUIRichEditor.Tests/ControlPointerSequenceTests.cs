@@ -856,6 +856,28 @@ public class ControlPointerSequenceTests
         });
     }
 
+    // Ctrl+P and F6 change nothing in the document, but the editor is left by them: with the edge still held the next move
+    // over it went on with the resize.
+    [Theory]
+    [InlineData(Windows.System.VirtualKey.P, true)]
+    [InlineData(Windows.System.VirtualKey.F6, false)]
+    public void AKeyOfTheWindows_EndsAResizeToo(Windows.System.VirtualKey key, bool ctrl)
+    {
+        Hosted(ed =>
+        {
+            Load(ed, Para("top text"), Table(), Para("end"));
+            var tb = ed.Document!.Blocks.OfType<TableBlock>().Single();
+            var edge = ColumnEdge(ed, tb, 0);
+            var cap = new FakeCapture(ed);
+            ed.PointerPressedCore(Step(edge, cap));
+            Assert.NotNull(ed._gesture.ResizingColumnTable);
+            ed.HandleKeyDown(key, shift: false, ctrl, alt: false);
+            Assert.Null(ed._gesture.ResizingColumnTable);
+            ed.PointerReleasedCore(Step(edge, cap));
+            Assert.False(cap.Held);
+        });
+    }
+
     // ---- another window came to the front mid-drag ----------------------------------------------------
     // WinUI keeps the pointer capture while the button is held, even when another window takes the foreground,
     // so no capture-lost arrives: the drag went on until the release, and the release inserted a table drawn

@@ -1089,6 +1089,8 @@ public partial class RichEditor
         // Ctrl+Alt shortcut (the heading keys took ² and ³) or the object Copy below (which took ć). See AltGrKeys.
         if (AltGrKeys.IsTyping(ctrl, alt, () => AltGrKeys.TextForCtrlAlt(key, shift))) return false;
 
+        if (WindowKey(key, shift, ctrl, alt) is { } used) return used;
+
         // A formatting key, or the link key, is for the picture or table held selected, which stays so (see HeldObjectHost).
         // Any other lets go of it.
         if (HasBlockSelection && RichEditorShortcuts.TryMatch(ctrl, shift, alt, key, out var fid)
@@ -1148,6 +1150,35 @@ public partial class RichEditor
             default: return false;
         }
     }
+
+    // A key about the window and not about the document, where nothing changes by it: a picture held selected stays so. Null
+    // when it is none; false when the host is to have it.
+    private bool? WindowKey(VirtualKey key, bool shift, bool ctrl, bool alt)
+    {
+        if (!RichEditorShortcuts.TryMatch(ctrl, shift, alt, key, out var id)) return null;
+        switch (id)
+        {
+            case RichEditorShortcutId.Print:
+                EndResizeOnKey(key);
+                var asked = new System.ComponentModel.HandledEventArgs();
+                PrintAsked?.Invoke(this, asked);
+                return asked.Handled;
+            case RichEditorShortcutId.FocusNext or RichEditorShortcutId.FocusPrevious:
+                if (IsReadOnly) return false; // Tab leaves a viewer
+                EndResizeOnKey(key);
+                return MoveFocusOut(forward: id == RichEditorShortcutId.FocusNext);
+            default: return null;
+        }
+    }
+
+    // Ctrl+P: the toolbars answer, and the one that has something to print with takes it.
+    internal event EventHandler<System.ComponentModel.HandledEventArgs>? PrintAsked;
+
+    // Tab and Ctrl+Tab are taken in here (an indent, the next cell, a tab character), so nothing on the keyboard led out.
+    private bool MoveFocusOut(bool forward)
+        => XamlRoot?.Content is { } root && Microsoft.UI.Xaml.Input.FocusManager.TryMoveFocus(
+            forward ? Microsoft.UI.Xaml.Input.FocusNavigationDirection.Next : Microsoft.UI.Xaml.Input.FocusNavigationDirection.Previous,
+            new Microsoft.UI.Xaml.Input.FindNextElementOptions { SearchRoot = root });
 
     // Cell-block keys (unified with upstream, 2026-09-13). F5 (HWP) selects the caret's cell as a one-cell
     // block. Shift+arrow on a cell block grows or shrinks it by whole cells (ExtendCellBlock). A plain arrow is

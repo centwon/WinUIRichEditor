@@ -306,6 +306,7 @@ public partial class RichEditorToolbar : UserControl
             (_toolbar, _target) = (new(toolbar), target);
             target.StatusChanged += OnChanged;
             target.FindUiChanged += OnChanged;
+            target.PrintAsked += OnPrintAsked;
             target.FontFamilyChoicesChanged += OnFontChoicesChanged;
             // Page setup set by host code raises no StatusChanged, so the paper, orientation and margin fields kept showing
             // the old values until the caret next moved (upstream #115, for the margin).
@@ -317,12 +318,19 @@ public partial class RichEditorToolbar : UserControl
         {
             _target.StatusChanged -= OnChanged;
             _target.FindUiChanged -= OnChanged;
+            _target.PrintAsked -= OnPrintAsked;
             _target.FontFamilyChoicesChanged -= OnFontChoicesChanged;
             foreach (var (dp, token) in _tokens) _target.UnregisterPropertyChangedCallback(dp, token);
             _tokens.Clear();
         }
 
         private void OnChanged(object? sender, EventArgs e) { if (_toolbar.TryGetTarget(out var t)) t.Sync(); else Remove(); }
+
+        private void OnPrintAsked(object? sender, System.ComponentModel.HandledEventArgs e)
+        {
+            if (!_toolbar.TryGetTarget(out var t)) Remove();
+            else if (!e.Handled) e.Handled = t.Print();
+        }
 
         // A rebuild, not an in-place refill: mutating a ComboBox's Items from a sync path is what crashed the toolbar
         // once already (the storm crash), and a curated font list changes rarely.
@@ -443,10 +451,10 @@ public partial class RichEditorToolbar : UserControl
             // hidden). Find works read-only, so a viewer keeps it.
             _findBtn = IconButton("🔎" + Mono, TipSc("Find", RichEditorShortcutId.Find),
                 () => Target?.RaiseFindRequested(false), RichEditorIcon.Find);
-            Add(_findBtn); AddSep();
-            bool page = ShowPageControls, file = ShowFileActions;
-            if (page) BuildPageControls(strip);
-            if (file) { if (page) AddSep(); BuildFileActions(strip); }
+            Add(_findBtn);
+            if (ShowPageControls) { AddSep(); BuildPageControls(strip); }
+            if (ShowFileActions) { AddSep(); BuildFileActions(strip); }
+            if (ShowPrintAction) BuildPrintAction(strip);
         }
         else
         {
@@ -552,6 +560,7 @@ public partial class RichEditorToolbar : UserControl
             {
                 if (ShowPageControls) { AddSep(); BuildPageControls(strip); }
                 if (ShowFileActions) { AddSep(); BuildFileActions(strip); }
+                if (ShowPrintAction) BuildPrintAction(strip);
             }
         }
 
@@ -973,6 +982,7 @@ public partial class RichEditorToolbar : UserControl
             if (_findBtn != null) _findBtn.Visibility = rt.AllowFindReplace && rt.HasFindUi ? Visibility.Visible : Visibility.Collapsed;
             SyncPage();        // reflect zoom/paper/orientation state
             SyncFileActions(); // Print/Import button visibility
+            SyncLines();
         }
         finally { _suppress = false; }
     }
@@ -1000,11 +1010,36 @@ public partial class RichEditorToolbar : UserControl
         combo.SelectedIndex = -1;
     }
 
+    // A line stands between two groups that show something: a group can be hidden as a whole (find, print, the inserts).
+    // The host's items count whether they show or not, as nothing tells when one of them is shown.
+    private void SyncLines()
+    {
+        if (_strip == null) return;
+        UIElement? waiting = null;
+        bool any = false;
+        foreach (var c in _strip.Children)
+        {
+            if (c is Border { Tag: { } tag } && tag == Line)
+            {
+                if (any && waiting == null) waiting = c;
+                else c.Visibility = Visibility.Collapsed;
+            }
+            else if (c.Visibility == Visibility.Visible || LeadingItems.Contains(c) || TrailingItems.Contains(c))
+            {
+                if (waiting != null) waiting.Visibility = Visibility.Visible;
+                (waiting, any) = (null, true);
+            }
+        }
+        if (waiting != null) waiting.Visibility = Visibility.Collapsed;
+    }
+    private static readonly object Line = new();
+
     // ---- small widget builders --------------------------------------------
     // Fixed-height group divider (a full-line bar looked heavy; wrap-panel centering aligns it).
     // Small extra margin so group gaps (spacing 4 + 2×2) read wider than in-group gaps (4).
     private static UIElement Sep() => new Border
     {
+        Tag = Line,
         Width = 1, Height = 20, Margin = new Thickness(2, 0, 2, 0),
         Background = new SolidColorBrush(Color.FromArgb(60, 0, 0, 0)),
     };

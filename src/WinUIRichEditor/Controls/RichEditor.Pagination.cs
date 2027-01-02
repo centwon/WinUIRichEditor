@@ -23,10 +23,11 @@ public partial class RichEditor
     // which puts the content box — and the page clip, which Win2D antialiases — on a fractional pixel. A table's
     // outer border there came out at 60% of an interior line even drawn inside its box (measured). Every walker,
     // the clip, the transforms and the hit-tests read these four, so the rounding cannot make them disagree.
-    internal double PagePadLeft => Math.Round(PageMargin.LeftDips);
-    internal double PagePadRight => Math.Round(PageMargin.RightDips);
-    internal double PagePadTop => Math.Round(PageMargin.TopDips);
-    internal double PagePadBottom => Math.Round(PageMargin.BottomDips);
+    internal double PagePadLeft => Math.Round(Margins.LeftDips);
+    internal double PagePadRight => Math.Round(Margins.RightDips);
+    internal double PagePadTop => Math.Round(Margins.TopDips);
+    internal double PagePadBottom => Math.Round(Margins.BottomDips);
+    private Documents.PageMargins Margins => _shownSetup?.Margin ?? PageMargin;
     internal const double PageGap = 14;    // grey desk gap between stacked pages (page view)
 
     // ---- visual zoom -------------------------------------------------------
@@ -245,7 +246,7 @@ public partial class RichEditor
     /// Continuous. Default true.</summary>
     public static readonly DependencyProperty ShowPageBoundariesProperty = DependencyProperty.Register(
         nameof(ShowPageBoundaries), typeof(bool), typeof(RichEditor),
-        new PropertyMetadata(true, OnLayoutAffectingChanged));
+        new PropertyMetadata(true, (d, e) => ((RichEditor)d).KeepReadingPlaceAcross(e, () => OnLayoutAffectingChanged(d, e))));
 
     /// <summary>Gets or sets whether page boundaries are drawn for a concrete <see cref="PageSize"/>.</summary>
     public bool ShowPageBoundaries
@@ -329,7 +330,7 @@ public partial class RichEditor
             ed.SetValue(PageMarginProperty, e.OldValue); // re-enters with the old (usable) value
             return;
         }
-        OnLayoutAffectingChanged(d, e);
+        ed.KeepReadingPlaceAcross(e, () => OnLayoutAffectingChanged(d, e));
     }
 
     // The other half of that refusal: a margin is usable only for a paper, and the paper changes too. 80 mm margins fit
@@ -339,9 +340,12 @@ public partial class RichEditor
     private static void OnPaperChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         var ed = (RichEditor)d;
-        var (w, h) = Documents.PageSetup.PaperMillimetres(ed.PageSize, ed.PageOrientation);
-        if (!Documents.PageSetup.IsUsableMargin(ed.PageMargin, w, h)) ed.PageMargin = Documents.PageSetup.DefaultMargin;
-        OnLayoutAffectingChanged(d, e);
+        ed.KeepReadingPlaceAcross(e, () =>
+        {
+            var (w, h) = Documents.PageSetup.PaperMillimetres(ed.PageSize, ed.PageOrientation);
+            if (!Documents.PageSetup.IsUsableMargin(ed.PageMargin, w, h)) ed.PageMargin = Documents.PageSetup.DefaultMargin;
+            OnLayoutAffectingChanged(d, e);
+        });
     }
 
     /// <summary>Identifies the <see cref="ViewMode"/> dependency property.</summary>
@@ -364,20 +368,23 @@ public partial class RichEditor
     private static void OnViewModeChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         var ed = (RichEditor)d;
-        ed._pageBreaks = null;
-        ed.ClearLayoutCache(); // shaped at the other mode's width
-        if (ed._fitWidth) ed.FitToWidth(); // the fitted zoom differs between a page and a reflowed column
-        else ed.RelayoutToViewport();
+        ed.KeepReadingPlaceAcross(e, () =>
+        {
+            ed._pageBreaks = null;
+            ed.ClearLayoutCache(); // shaped at the other mode's width
+            if (ed._fitWidth) ed.FitToWidth(); // the fitted zoom differs between a page and a reflowed column
+            else ed.RelayoutToViewport();
+        });
         ed.RaiseStatusChanged(); // the toolbar rebuilds its paper fields from this (see RichEditorToolbar.Sync)
     }
 
     /// <summary>True when pages are drawn: page view at a concrete (non-Continuous) paper size. Otherwise the text
     /// reflows to the control width.</summary>
-    internal bool IsPaged => ViewMode == RichEditorViewMode.Page && PageSize != RichEditorPageSize.Continuous;
+    internal bool IsPaged => (_shownSetup?.View ?? ViewMode) == RichEditorViewMode.Page && (_shownSetup?.Size ?? PageSize) != RichEditorPageSize.Continuous;
 
     // The paper's pixel size at 96 DPI, accounting for orientation. Continuous reports its A4 fallback.
     // The table itself lives in Documents.PageSetup so the RTF writer uses the very same numbers.
-    private (double w, double h) PaperDims => Documents.PageSetup.PaperDips(PageSize, PageOrientation);
+    private (double w, double h) PaperDims => Documents.PageSetup.PaperDips(_shownSetup?.Size ?? PageSize, _shownSetup?.Orientation ?? PageOrientation);
 
     internal double PaperWidth => PaperDims.w;
     internal double PaperHeight => PaperDims.h;
@@ -390,7 +397,7 @@ public partial class RichEditor
 
     // ---- page-view geometry (increment 2) ---------------------------------
     // Paged AND boundaries enabled = stack white pages on a grey desk (the doc->view transform path).
-    private bool PagedChrome => IsPaged && ShowPageBoundaries;
+    private bool PagedChrome => IsPaged && (_shownSetup?.Boundaries ?? ShowPageBoundaries);
 
     internal const double DocContentLeft = 10; // listIndent: the doc-space left origin of content
 

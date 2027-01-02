@@ -9,18 +9,19 @@ namespace WinUIRichEditor.Controls;
 /// or table — rule #2: an atomic inline occupies one U+FFFC character position). It paints nothing:
 /// the editor draws the actual bitmap/table after <c>DrawTextLayout</c> using the layout's character
 /// regions, so a cached layout never holds a stale drawing session.</summary>
-internal sealed partial class SpacerInlineObject : ICanvasTextInlineObject
+internal sealed partial class SpacerInlineObject(Size size,
+    CanvasLineBreakCondition breakBefore = CanvasLineBreakCondition.Neutral,
+    CanvasLineBreakCondition breakAfter = CanvasLineBreakCondition.Neutral, double above = 1) : ICanvasTextInlineObject
 {
-    public SpacerInlineObject(Size size) => Size = size;
-
-    public Size Size { get; }
-    // Bottom of the box sits on the text baseline (matches the Avalonia ImageTextRun.Baseline = height).
-    public float Baseline => (float)Size.Height;
+    public Size Size => size;
+    // Bottom of the box sits on the text baseline (matches the Avalonia ImageTextRun.Baseline = height). `above`: how much of
+    // the box is over it, where it is not all.
+    public float Baseline => (float)(size.Height * above);
     // From the top left of the box, not from the baseline: the layout's own ink bounds count on it (LeavesItsLines).
     public Rect DrawBounds => new(0, 0, Size.Width, Size.Height);
     public bool SupportsSideways => false;
-    public CanvasLineBreakCondition BreakBefore => CanvasLineBreakCondition.Neutral;
-    public CanvasLineBreakCondition BreakAfter => CanvasLineBreakCondition.Neutral;
+    public CanvasLineBreakCondition BreakBefore => breakBefore;
+    public CanvasLineBreakCondition BreakAfter => breakAfter;
 
     public void Draw(ICanvasTextRenderer renderer, Vector2 point, bool isSideways, bool isRightToLeft, object brush)
     {

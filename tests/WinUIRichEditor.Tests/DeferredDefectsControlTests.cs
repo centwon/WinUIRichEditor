@@ -145,9 +145,9 @@ public class DeferredDefectsControlTests
             try { await view.Toolbar.ImportAsync(() => view.Toolbar.ImportBytesAsync(Encoding.UTF8.GetBytes(file))); }
             finally { RichEditorDiagnostics.Fault -= OnFault; }
 
-            Assert.NotNull(view.Toolbar._importFailed);
-            Assert.Equal(RichEditorLocalization.GetString("ImportFailed"), ((TextBlock)view.Toolbar._importFailed!.Content).Text);
-            Assert.Equal(Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Bottom, view.Toolbar._importFailed.Placement);
+            Assert.NotNull(view.Toolbar._failed);
+            Assert.Equal(RichEditorLocalization.GetString("ImportFailed"), ((TextBlock)view.Toolbar._failed!.Content).Text);
+            Assert.Equal(Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Bottom, view.Toolbar._failed.Placement);
             Assert.Equal(before, view.Editor.ToJson());
             Assert.True(faults >= reported, $"{faults} reported"); // the diagnostics hear of it as before
         });
@@ -162,7 +162,7 @@ public class DeferredDefectsControlTests
             var view = new RichEditorView { Document = new FlowDocument { Blocks = { P("before") } } };
             await view.Toolbar.ImportAsync(() => view.Toolbar.ImportBytesAsync(Encoding.UTF8.GetBytes("<p>new</p>")));
             Assert.Equal("new", Text((Paragraph)view.Document!.Blocks[0]));
-            Assert.Null(view.Toolbar._importFailed);
+            Assert.Null(view.Toolbar._failed);
         });
     }
 
@@ -186,18 +186,18 @@ public class DeferredDefectsControlTests
     {
         var view = new RichEditorView { Document = new FlowDocument { Blocks = { P("one two one two one") } } };
         view.Editor.RaiseFindRequested(false);
-        T2<TextBox>(view, "_findBox").Text = "one";
+        T2<TextBox>(view.FindBar, "_findBox").Text = "one";
         int At() => ((TextPointer)T.GetField("_selStart", NP)!.GetValue(view.Editor)!).Offset;
-        Assert.True(view.FindBarKey(VirtualKey.F3, shift: false));
+        Assert.True(view.FindBar.FindBarKey(VirtualKey.F3, shift: false));
         int first = At();
-        Assert.True(view.FindBarKey(VirtualKey.F3, shift: false));
+        Assert.True(view.FindBar.FindBarKey(VirtualKey.F3, shift: false));
         Assert.True(At() > first, $"{first} -> {At()}");
-        Assert.True(view.FindBarKey(VirtualKey.F3, shift: true));
+        Assert.True(view.FindBar.FindBarKey(VirtualKey.F3, shift: true));
         Assert.Equal(first, At());
-        Assert.False(view.FindBarKey(VirtualKey.Enter, shift: false)); // the button's own
-        Assert.False(view.FindBarKey(VirtualKey.Tab, shift: false));
-        Assert.True(view.FindBarKey(VirtualKey.Escape, shift: false));
-        Assert.Equal(Visibility.Collapsed, T2<Border>(view, "_findBarHost").Visibility);
+        Assert.False(view.FindBar.FindBarKey(VirtualKey.Enter, shift: false)); // the button's own
+        Assert.False(view.FindBar.FindBarKey(VirtualKey.Tab, shift: false));
+        Assert.True(view.FindBar.FindBarKey(VirtualKey.Escape, shift: false));
+        Assert.Equal(Visibility.Collapsed, T2<Border>(view.FindBar, "_findBarHost").Visibility);
     });
 
     private static TField T2<TField>(object o, string name) where TField : class => (TField)o.GetType().GetField(name, NP)!.GetValue(o)!;

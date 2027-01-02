@@ -210,7 +210,7 @@ public class ControlHostSurfaceTests
     [Fact]
     public void TheBuiltInFindBar_OpensOnlyWhenAllowed() => UiThread.Run(() =>
     {
-        Visibility Bar(RichEditorView v) => Field<Border>(v, "_findBarHost")!.Visibility;
+        Visibility Bar(RichEditorView v) => v.FindBar.IsOpen ? Visibility.Visible : Visibility.Collapsed;
 
         var off = new RichEditorView { Document = new FlowDocument(), ShowBuiltInFindBar = false };
         off.ShowFindBar(false);
