@@ -19,11 +19,14 @@ internal static class ColorUtil
     // One number token with no overlapping digit quantifiers (the old [0-9]*\.?[0-9]+ backtracked polynomially across
     // four channels — 250 digits took seconds), and the whole trimmed value anchored, so an rgb() inside a gradient is
     // not read as a solid colour (upstream #115).
+    // No time limit: the time taken grows with the length and no faster (measured to 2,000,000 characters), and a limit
+    // is wall-clock time, which the first match of a process spends on compiling the pattern. On a slow machine a limit
+    // of 100 ms threw for an rgb(255 0 0) that takes 0.0004 ms, out of whatever was reading the document.
     private const string Chan = @"((?:\d+(?:\.\d+)?|\.\d+)%?)";
     private static readonly Regex RgbRx = new(
         @"^rgba?\(\s*" + Chan + @"\s*,\s*" + Chan + @"\s*,\s*" + Chan + @"\s*(?:,\s*" + Chan + @"\s*)?\)$",
         RegexOptions.IgnoreCase | RegexOptions.Compiled,
-        TimeSpan.FromMilliseconds(100));
+        Regex.InfiniteMatchTimeout);
 
     /// <summary>Parses a CSS/hex color string, or returns <see langword="null"/> when empty/unrecognized.</summary>
     public static Color? Parse(string? value, bool css = false)

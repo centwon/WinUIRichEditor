@@ -93,6 +93,13 @@ and follows [Semantic Versioning](https://semver.org/).
   선택을 바꿔 넣는다(실행 취소 한 단계). 선택한 글 옆에 덧붙이려고 `InsertHtml`을 쓰던 앱은 확인할 것.
 - 테스트: `InsertHtml_ReplacesTheSelection_AsOneUndoStep`, `InsertHtml_OverABlockOfCells_EmptiesThem_AndGoesInTheFirst`, 수정 빼면 빨강.
 
+### 고침 — 느린 PC에서 HTML을 처음 읽을 때 드물게 예외가 남
+
+- `rgb(255 0 0)`처럼 라이브러리가 읽지 않는 `rgb()` 표기가 있는 HTML을 프로그램을 켠 뒤 처음 읽거나 붙여 넣을 때, 느리거나 바쁜 PC에서
+  `RegexMatchTimeoutException`이 날 수 있었다. 색을 읽는 정규식의 시간 제한(100ms)에 그 정규식을 처음 컴파일하는 시간까지 들어갔기 때문이다. 제한을
+  뺐다. 걸리는 시간은 값의 길이에 비례할 뿐이라 제한이 없어도 오래 걸리지 않는다. 그런 표기는 전처럼 색이 없는 것으로 읽는다.
+- 테스트: `AColourThatTakesLongToRead_IsNoColour_NotAnException`, 수정 빼면 빨강.
+
 ### 고침 — RTF의 마지막 문단이 서식을 잃음
 
 - 파일이 마지막 문단 안에서 끝나고 그 문단이 제 서식을 준 그룹에 들어 있으면(`{\pard\tx1440 a\tab b\par c\tab d}}`, 끝에 `\par`가
