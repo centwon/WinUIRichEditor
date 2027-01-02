@@ -28,7 +28,8 @@ public partial class RichEditor
         set => SetValue(SelectionBrushProperty, value);
     }
 
-    /// <summary>Brush for the blinking caret. Defaults to black.</summary>
+    /// <summary>Brush for the blinking caret. Until one is set the caret has the colour of the text
+    /// (<see cref="DefaultForeground"/>; black on a page's white paper), though this reads as black.</summary>
     public static readonly DependencyProperty CaretBrushProperty = DependencyProperty.Register(
         nameof(CaretBrush), typeof(Brush), typeof(RichEditor),
         PropertyMetadata.Create(() => new SolidColorBrush(Colors.Black), OnAppearanceBrushChanged));
@@ -122,8 +123,9 @@ public partial class RichEditor
     // The selection-highlight color, resolved from SelectionBrush (Win2D fills take a Color).
     private Color SelectionFill => BrushColor(SelectionBrush, Color.FromArgb(80, 0, 120, 215));
 
-    // The caret color, resolved from CaretBrush.
-    private Color CaretColor => BrushColor(CaretBrush, Colors.Black);
+    // The caret color, resolved from CaretBrush. With none set it is the text's: black, it was not to be seen on a dark canvas.
+    private Color CaretColor => CaretBrush is SolidColorBrush brush && (brush.Color != Colors.Black || ReadLocalValue(CaretBrushProperty) != DependencyProperty.UnsetValue)
+        ? brush.Color : EffectiveTextColor;
 
     private static Color BrushColor(Brush? brush, Color fallback)
         => brush is SolidColorBrush scb ? scb.Color : fallback;

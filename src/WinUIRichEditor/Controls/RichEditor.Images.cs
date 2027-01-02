@@ -133,6 +133,7 @@ public partial class RichEditor
         if (bytes is not { Length: > 0 }) return;
         // The host's picker can outlast a document swap or a switch to read-only. (Upstream second review, 2026-11-01.)
         if (Document == null || !ReferenceEquals(Document, doc) || IsReadOnly) return;
+        bytes = ImageDecoder.Upright(bytes);
         PushUndo(null);
         var mime = ImageMime.Detect(bytes);
         // The cache is keyed by the RawBytes array; drop the OLD bytes' entry (an undo snapshot may
@@ -329,7 +330,7 @@ public partial class RichEditor
     /// <summary>Inserts an image (from its encoded bytes) as a block at the caret. The natural pixel size
     /// is read from the header and scaled to fit the content width (and the page's height in page view); the GPU decode
     /// is deferred to render.</summary>
-    public void InsertImageBlock(byte[] bytes, string? mimeType = null) => InsertImageBlock(bytes, mimeType, 0, 0);
+    public void InsertImageBlock(byte[] bytes, string? mimeType = null) => InsertImageBlock(ImageDecoder.Upright(bytes), mimeType, 0, 0);
 
     // Core insert with an optional display size (used by paste to restore a copied image's size; 0 = the
     // image's natural header size). It is fitted either way (FitBlockPicture). Paste passes
@@ -360,7 +361,7 @@ public partial class RichEditor
 
     /// <summary>Inserts an image inline at the caret (flows within the paragraph text). The natural size
     /// is read from the header and capped to a modest inline size.</summary>
-    public void InsertInlineImage(byte[] bytes, string? mimeType = null) => InsertInlineImage(bytes, mimeType, 0, 0);
+    public void InsertInlineImage(byte[] bytes, string? mimeType = null) => InsertInlineImage(ImageDecoder.Upright(bytes), mimeType, 0, 0);
 
     // Core insert with an optional display size (used by paste to restore a copied inline image's size;
     // 0 = the image's natural header size). The width is capped to the modest inline max either way.

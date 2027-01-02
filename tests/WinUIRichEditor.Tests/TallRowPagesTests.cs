@@ -418,10 +418,10 @@ public class TallRowPagesTests
         EveryLineIsOnOnePageWhole(ed, surface, colors);
     });
 
-    // Any table: rows of any height, merged or not, tables in cells.
-    private static Colors RandomDocument(RichEditor ed, int seed)
+    // Any table: rows of any height, merged or not, tables in cells. And with some of them each in a line of text.
+    private static Colors RandomDocument(RichEditor ed, int seed, bool inLines = false)
     {
-        var rnd = new Random(seed);
+        Random rnd = new(seed), line = new(seed);
         var colors = new Colors();
         Paragraph Text(string what)
         {
@@ -447,14 +447,24 @@ public class TallRowPagesTests
                     if (t.IsCovered(r, c)) continue;
                     var blocks = new List<Block>();
                     for (int n = rnd.Next(3) == 0 ? rnd.Next(budget) : rnd.Next(1, 4); n >= 0; n--)
-                        blocks.Add(depth < 2 && c == 0 && rnd.Next(12) == 0 ? Table(depth + 1, $"{name}{r},{c}/", budget / 3)
+                        blocks.Add(depth < 2 && c == 0 && rnd.Next(12) == 0 ? In(Table(depth + 1, $"{name}{r},{c}/", budget / 3), 2)
                             : rnd.Next(12) switch { 0 => new DividerBlock(), 1 => colors.Picture("a picture", rnd.Next(20, 250)), _ => Text($"{name}{r},{c}#{blocks.Count}") });
                     Fill(t.Cells[r][c], blocks.ToArray());
                     t.Cells[r][c].VerticalAlignment = (CellVerticalAlignment)rnd.Next(3);
                 }
             return t;
         }
-        Load(ed, Text("before"), Table(0, "", 24), Text("after"));
+        Block In(TableBlock t, int oneIn)
+        {
+            if (!inLines || line.Next(oneIn) > 0) return t;
+            var p = new Paragraph { Inlines = { new InlineTable { Table = t } } };
+            if (line.Next(3) == 0) p.Inlines.Insert(0, new Run { Text = "a" });
+            if (line.Next(3) != 0) return p;
+            p.Inlines.Add(new Run { Text = "b\n", FontSize = 11 }); // not in the next one's colour: a line is known by it
+            p.Inlines.Add(new Run { Text = Blank, FontSize = 11, Background = colors.Next("under a table") });
+            return p;
+        }
+        Load(ed, Text("before"), In(Table(0, "", 24), 1), Text("after"));
         return colors;
     }
 
@@ -474,6 +484,100 @@ public class TallRowPagesTests
         Assert.True(over > 5, $"{over} documents over two pages");
     });
 
+    // A table taller than a page in a line of text: what its page did not hold was on none (until 1.5).
+    [Theory]
+    [InlineData(1, Surface.Print)]
+    [InlineData(2, Surface.PageView)]
+    public void RandomTablesInLines(int part, Surface surface) => With(ed =>
+    {
+        int over = 0;
+        for (int seed = part * 1000; seed < part * 1000 + 30; seed++)
+        {
+            var colors = RandomDocument(ed, seed, inLines: true);
+            if (Breaks(ed).Count > 2) over++;
+            EveryLineIsOnOnePageWhole(ed, surface, colors, $"seed {seed}: ");
+        }
+        Assert.True(over > 5, $"{over} documents over two pages");
+    });
+
+    // Text beside such a table stands at its foot, where the table ends: there it is drawn, once, and there are its caret and
+    // its clicks.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TextBesideATallTable_IsAtItsFoot(bool inACell) => With(ed =>
+    {
+        var tall = new TableBlock(60, 1);
+        tall.ColumnWidths[0] = 120;
+        for (int r = 0; r < 60; r++) Fill(tall.Cells[r][0], P("row " + r));
+        var red = Windows.UI.Color.FromArgb(255, 255, 0, 0);
+        var line = new Paragraph { Inlines = { new InlineTable { Table = tall }, new Run { Text = "MMMM", FontSize = 20, Foreground = red } } };
+        if (!inACell) Load(ed, P("before"), line, P("after"));
+        else
+        {
+            var around = new TableBlock(1, 1);
+            around.ColumnWidths[0] = 400;
+            Fill(around.Cells[0][0], line);
+            Load(ed, P("before"), around, P("after"));
+        }
+        int n = Breaks(ed).Count;
+        Assert.True(n > 2);
+        Set(ed, "_hasFocus", false);
+        var drawn = new List<(int Page, int X, int Y)>();
+        for (int i = 0; i < n; i++)
+        {
+            var px = DrawPage(ed, i);
+            for (int o = 0; o < px.Length; o += 4)
+                if (px[o + 2] > 200 && px[o] < 60 && px[o + 1] < 60) drawn.Add((i, o / 4 % W, (int)Math.Floor(PageTop(ed, i)) + o / 4 / W));
+        }
+        Assert.Equal(n - 1, Assert.Single(drawn.Select(d => d.Page).Distinct()));
+        int left = drawn.Min(d => d.X), right = drawn.Max(d => d.X), top = drawn.Min(d => d.Y), bottom = drawn.Max(d => d.Y);
+        Assert.InRange(bottom - top, 10, 24); // whole
+
+        var hit = (TextPointer)Call(ed, "GetPositionFromPoint", Call(ed, "ViewToDoc", new Point((left + right) / 2.0, (top + bottom) / 2.0)))!;
+        Assert.Same(line, hit.Paragraph);
+        Assert.Equal(3, hit.Offset);
+        At(ed, line, 3);
+        var caret = CaretBox(ed, line, 3);
+        var shown = (Point)Call(ed, "CaretToView", new TextPointer(line, 3), caret)!;
+        Assert.InRange(shown.X, left, right);
+        Assert.True(shown.Y <= top && shown.Y + caret.Height >= bottom && caret.Height < 60, $"the caret is at {shown.Y:0}, {caret.Height:0} high, the letters from {top} to {bottom}");
+        Set(ed, "_hasFocus", true); Set(ed, "_caretOn", true); Set(ed, "_caretDrawnAt", null);
+        DrawPage(ed, n - 2); // the table is on it, the caret is not
+        Assert.Null(Get(ed, "_caretDrawnAt"));
+        DrawPage(ed, n - 1);
+        Assert.Equal(shown.Y, Assert.IsType<Rect>(Get(ed, "_caretDrawnAt")).Top + Math.Floor(PageTop(ed, n - 1)), 1.0);
+        Set(ed, "_hasFocus", false);
+    });
+
+    [Theory]
+    [InlineData(Surface.PageView, false)]
+    [InlineData(Surface.Print, false)]
+    [InlineData(Surface.PageView, true)]
+    public void ATableInALine_GoesOnOverThePages(Surface surface, bool inACell) => With(ed =>
+    {
+        var colors = new Colors();
+        var tall = new TableBlock(12, 2);
+        for (int r = 0; r < 12; r++)
+        {
+            Fill(tall.Cells[r][0], colors.Picture($"picture {r}", 130));
+            Fill(tall.Cells[r][1], Lines(colors, $"row {r}", 3));
+        }
+        var line = new Paragraph { Inlines = { new Run { Text = "a" }, new InlineTable { Table = tall }, new Run { Text = "b" } } };
+        Block block = line;
+        if (inACell)
+        {
+            var t = new TableBlock(1, 2);
+            t.ColumnWidths[0] = 300;
+            Fill(t.Cells[0][0], line);
+            Fill(t.Cells[0][1], Lines(colors, "beside", 40));
+            block = t;
+        }
+        Load(ed, P("before"), block, P("after"));
+        Assert.True(Breaks(ed).Count >= 4, $"{Breaks(ed).Count} pages");
+        EveryLineIsOnOnePageWhole(ed, surface, colors);
+    });
+
     private static IEnumerable<Paragraph> ParagraphsIn(IEnumerable<Block> blocks) => blocks.SelectMany(b =>
         b is TableBlock t ? t.LogicalCells().SelectMany(c => ParagraphsIn(c.cell.Blocks))
         : b is Paragraph p ? p.Inlines.OfType<InlineTable>().SelectMany(i => ParagraphsIn(new[] { i.Table })).Prepend(p) : Array.Empty<Paragraph>());
@@ -483,10 +587,11 @@ public class TallRowPagesTests
     [Theory]
     [InlineData(1)]
     [InlineData(2)]
-    public void ClicksAndTheCaret_AreWhereTheLineIs(int part) => With(ed =>
+    [InlineData(3, true)]
+    public void ClicksAndTheCaret_AreWhereTheLineIs(int part, bool inLines = false) => With(ed =>
     {
         int looked = 0;
-        for (int seed = part * 1000; seed < part * 1000 + 12; seed++) { RandomDocument(ed, seed); looked += ClicksAndTheCaret(ed, seed); }
+        for (int seed = part * 1000; seed < part * 1000 + 12; seed++) { RandomDocument(ed, seed, inLines); looked += ClicksAndTheCaret(ed, seed); }
         Assert.True(looked > 50, $"{looked} lines at a page's end");
     });
 
@@ -590,8 +695,7 @@ public class TallRowPagesTests
         }
     });
 
-    // A table in a line that is taller than a page goes on over the pages of the lines beside it, or is cut where its page
-    // ends: a click under a page is on the row that page ends with.
+    // A table in a line that is taller than a page goes on over the pages: a click under a page is on the row that page ends with.
     [Theory]
     [InlineData(80)]
     [InlineData(1)]
@@ -624,31 +728,34 @@ public class TallRowPagesTests
         Assert.True(within >= (linesBeside > 1 ? 2 : 1));
     });
 
-    // Nor on the last page, which has no next page's start to end at: the click was on a row below the paper, and a drag made
-    // it taller.
+    // On every page, the last one too: a click was on a row below the paper, and a drag made it taller.
     [Theory]
     [InlineData(80, false)]
     [InlineData(60, true)]
     [InlineData(24, true)] // a few rows more than the page holds
-    public void AClickBelowTheLastPage_IsOnARowThatIsShown(int rows, bool textAbove) => With(ed =>
+    public void AClickBelowAPage_IsOnARowThatIsShownThere(int rows, bool textAbove) => With(ed =>
     {
         var tall = new TableBlock(rows, 1);
         tall.ColumnWidths[0] = 120;
         for (int r = 0; r < rows; r++) Fill(tall.Cells[r][0], P("row " + r));
         var line = new Paragraph { Inlines = { new InlineTable { Table = tall } } };
         Load(ed, textAbove ? new Block[] { P("above"), line } : new Block[] { line });
-        var pages = Breaks(ed);
-        int page = pages.Count - 1;
-        Assert.Equal(textAbove ? 1 : 0, page);
-        double end = pages[page] + ed.PaperContentHeight, x = (double)typeof(RichEditor).GetProperty("PageDeskX", NP)!.GetValue(ed)! + ed.PagePadLeft + 60;
-        Assert.True(CaretBox(ed, line, 1).LineBottom > end + 50, "the table fits: vacuous");
-        Draw(ed, 0, (int)PageTop(ed, page + 1));
-        for (double y = ed.PaperHeight - ed.PagePadBottom + 0.5; y < ed.PaperHeight + RichEditor.PageGap; y += 1.5)
+        var pages = (RichEditor.PageList)Breaks(ed);
+        double x = (double)typeof(RichEditor).GetProperty("PageDeskX", NP)!.GetValue(ed)! + ed.PagePadLeft + 60, last = CaretBox(ed, (Paragraph)tall.Cells[^1][0].Blocks[0], 0).LineBottom;
+        Assert.True(pages.Count >= (textAbove ? 3 : 2));
+        Draw(ed, 0, (int)PageTop(ed, pages.Count));
+        for (int page = textAbove ? 1 : 0; page < pages.Count; page++)
         {
-            var at = (Point)Call(ed, "ViewToDoc", new Point(x, PageTop(ed, page) + y))!;
-            Assert.False((bool)Call(ed, "OverRowBoundary", at)!, $"a press {y} down the page, at {at.Y}, takes hold of a row's edge");
-            var row = CaretBox(ed, ((TextPointer)Call(ed, "GetPositionFromPoint", at)!).Paragraph!, 0);
-            Assert.True(row.LineTop < end && row.LineBottom > end - 40, $"{y} down the page, which ends at {end}: a row at {row.LineTop}..{row.LineBottom}");
+            double end = Math.Min(pages.EndOf(page), last);
+            for (double y = ed.PaperHeight - ed.PagePadBottom + 0.5; y < ed.PaperHeight + RichEditor.PageGap; y += 1.5)
+            {
+                var at = (Point)Call(ed, "ViewToDoc", new Point(x, PageTop(ed, page) + y))!;
+                Assert.False((bool)Call(ed, "OverRowBoundary", at)!, $"a press {y} down page {page}, at {at.Y}, takes hold of a row's edge");
+                var hit = ((TextPointer)Call(ed, "GetPositionFromPoint", at)!).Paragraph!;
+                if (page == pages.Count - 1 && ReferenceEquals(hit, line)) continue; // under the table, in its line
+                var row = CaretBox(ed, hit, 0);
+                Assert.True(row.LineTop < end && row.LineBottom > end - 40, $"{y} down page {page}, which ends at {end}: a row at {row.LineTop}..{row.LineBottom}");
+            }
         }
     });
 
@@ -934,7 +1041,7 @@ public class TallRowPagesTests
             int offset = 0;
             foreach (var run in p.Inlines)
             {
-                if (run is not Run { Background: { } color } r) { offset++; continue; }
+                if (run is not Run { Background: { } color } r || r.Text!.Length < 12) { offset += run is Run few ? few.Text!.Length : 1; continue; }
                 var box = boxes[Rgb(color)];
                 // High and low in it: a page may end between the two.
                 foreach (int y in new[] { box.Top + 2, (box.Top + box.Bottom) / 2, box.Bottom - 2 })
@@ -977,7 +1084,15 @@ public class TallRowPagesTests
         var high = new Dictionary<string, List<double>>();
         foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(text, @"(line|beside|after) \d+"))
         {
-            var r = ed.AutomationBoundingRects(m.Index, m.Index + m.Length);
+            // The view may still be on its way to where the test before sent it: the same place before and after.
+            double[] r;
+            Point there;
+            do
+            {
+                there = (Point)Call(ed, "CanvasPointToScreen", default(Point))!;
+                r = ed.AutomationBoundingRects(m.Index, m.Index + m.Length);
+            }
+            while (there != (Point)Call(ed, "CanvasPointToScreen", default(Point))!);
             Assert.Equal(4, r.Length);
             string kind = m.Groups[1].Value;
             if (!high.TryGetValue(kind, out var all)) high[kind] = all = new();

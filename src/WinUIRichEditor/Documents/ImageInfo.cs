@@ -1,3 +1,5 @@
+using System;
+
 namespace WinUIRichEditor.Documents;
 
 /// <summary>Reads an image's pixel dimensions directly from its encoded header — synchronously and
@@ -136,6 +138,31 @@ internal static class ImageInfo
         }
 
         return (0, 0);
+    }
+
+    /// <summary>How a camera says its JPEG is to be turned (EXIF orientation), 1 to 8; 1 for upright, and for any other file.</summary>
+    internal static int Orientation(byte[] b)
+    {
+        if (b is not [0xFF, 0xD8, ..]) return 1;
+        for (int i = 2; i + 4 <= b.Length && b[i] == 0xFF;)
+        {
+            int marker = b[i + 1];
+            if (marker == 0xFF) { i++; continue; }         // a fill byte
+            if (marker is 0xDA or 0xD9) break;             // the picture itself: nothing is said after it
+            int from = i + 10, end = i + 2 + BE16(b, i + 2); // behind "Exif\0\0"
+            if (marker == 0xE1 && end <= b.Length && from + 8 <= end && b.AsSpan(i + 4, 6).SequenceEqual("Exif\0\0"u8))
+            {
+                bool big = b[from] == 'M';
+                int Short(int at) => big ? BE16(b, at) : LE16(b, at);
+                long at = from + (big ? BE32(b, from + 4) : LE32(b, from + 4));
+                for (int n = at + 2 <= end ? Short((int)at) : 0; n > 0 && at + 14 <= end; n--, at += 12)
+                    if (Short((int)at + 2) == 0x112) return Short((int)at + 10) is >= 1 and <= 8 and var turn ? turn : 1;
+                return 1;
+            }
+            if (end < i + 4) break;
+            i = end;
+        }
+        return 1;
     }
 
     private static int BE16(byte[] b, int i) => (b[i] << 8) | b[i + 1];

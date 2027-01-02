@@ -12,8 +12,8 @@ namespace WinUIRichEditor.Controls;
 //  · It is async only. Printing draws synchronously, so a picture not yet decoded for the screen printed as
 //    the "loading" placeholder — any page never scrolled into view, or a file printed right after opening.
 //
-// Output is premultiplied BGRA (Win2D's own format for loaded bitmaps). The first frame only, no EXIF
-// rotation — both as LoadAsync does, so the picture looks the same as before.
+// Output is premultiplied BGRA (Win2D's own format for loaded bitmaps). The first frame only, as LoadAsync does, and no
+// EXIF rotation, which LoadAsync has: a photo is turned as it comes in (Upright).
 //
 // Called through COM vtables with function pointers, like WindowsPdfPrinter: the projection-free route that
 // Native AOT compiles. WIC's factory is free-threaded, so this runs on a pool thread or the UI thread.
@@ -79,6 +79,104 @@ internal static unsafe class ImageDecoder
         {
             Release(converter); Release(scaler); Release(frame); Release(decoder); Release(stream); Release(factory);
         }
+    }
+
+    /// <summary>The picture as it is to be seen: a photo whose camera wrote it lying and says how to turn it is turned and
+    /// encoded again; any other is the array given. For a picture that comes in: everything after that shows the bytes as they
+    /// are, and so does Word with the pictures of an RTF.</summary>
+    internal static byte[] Upright(byte[] encoded)
+    {
+        int turn = Documents.ImageInfo.Orientation(encoded);
+        if (turn == 1) return encoded;
+        try
+        {
+            if (Decode(encoded, int.MaxValue, int.MaxValue) is not { } d || d.Width != d.NaturalWidth || d.Height != d.NaturalHeight)
+                return encoded; // not to be read, or too large to be read whole
+            int w = d.Width, h = d.Height;
+            bool stands = turn >= 5;                                                   // 5 to 8 stand on a side
+            bool right = turn is 2 or 3 or 6 or 7, bottom = turn is 3 or 4 or 7 or 8;  // where the columns and the rows begin
+            int newW = stands ? h : w, newH = stands ? w : h;
+            var upright = new byte[d.Width * d.Height * 3]; // as it goes into the file: blue, green, red
+            var from = MemoryMarshal.Cast<byte, uint>(d.Pixels.AsSpan(0, w * h * 4));
+            int at = 0;
+            for (int y = 0; y < newH; y++)
+                for (int x = 0; x < newW; x++, at += 3)
+                {
+                    int across = right ? newW - 1 - x : x, down = bottom ? newH - 1 - y : y;
+                    uint pixel = stands ? from[across * w + down] : from[down * w + across];
+                    upright[at] = (byte)pixel;
+                    upright[at + 1] = (byte)(pixel >> 8);
+                    upright[at + 2] = (byte)(pixel >> 16);
+                }
+            return EncodeJpeg(upright, newW, newH) is { } file ? WithColorProfile(file, encoded) : encoded;
+        }
+        catch (Exception ex) { RichEditorDiagnostics.Report(ex); return encoded; }
+    }
+
+    private static readonly Guid GUID_ContainerFormatJpeg = new("19E4A5AA-5662-4FC5-A0C0-1758028E1057");
+    private static readonly Guid GUID_WICPixelFormat24bppBGR = new("6FDDC324-4E03-4BFE-B185-3D77768DC90C");
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PropBag2 { public uint Type; public ushort Vt, CfType; public uint Hint; public char* Name; public Guid Clsid; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FloatVariant { public ushort Vt; private ushort _r1, _r2, _r3; public float Value; private nint _rest; }
+
+    private static byte[]? EncodeJpeg(byte[] bgr, int width, int height)
+    {
+        nint factory = 0, stream = 0, encoder = 0, frame = 0, options = 0;
+        try
+        {
+            Guid clsid = CLSID_WICImagingFactory, iid = IID_IWICImagingFactory, jpeg = GUID_ContainerFormatJpeg, format = GUID_WICPixelFormat24bppBGR;
+            if (Check(CoCreateInstance(&clsid, 0, 1, &iid, &factory))
+                || Check(CreateStreamOnHGlobal(0, 1, &stream))
+                || Check(((delegate* unmanaged[Stdcall]<nint, Guid*, Guid*, nint*, int>)Vtbl(factory)[8])(factory, &jpeg, null, &encoder)) // CreateEncoder
+                || Check(((delegate* unmanaged[Stdcall]<nint, nint, int, int>)Vtbl(encoder)[3])(encoder, stream, 2 /* no cache */))
+                || Check(((delegate* unmanaged[Stdcall]<nint, nint*, nint*, int>)Vtbl(encoder)[10])(encoder, &frame, &options))) return null; // CreateNewFrame
+            fixed (char* name = "ImageQuality")
+            {
+                var which = new PropBag2 { Name = name };
+                var quality = new FloatVariant { Vt = 4 /* VT_R4 */, Value = 0.95f };
+                if (Check(((delegate* unmanaged[Stdcall]<nint, uint, PropBag2*, FloatVariant*, int>)Vtbl(options)[4])(options, 1, &which, &quality))) return null; // Write
+            }
+            if (Check(((delegate* unmanaged[Stdcall]<nint, nint, int>)Vtbl(frame)[3])(frame, options)) // IWICBitmapFrameEncode::Initialize
+                || Check(((delegate* unmanaged[Stdcall]<nint, uint, uint, int>)Vtbl(frame)[4])(frame, (uint)width, (uint)height))
+                || Check(((delegate* unmanaged[Stdcall]<nint, Guid*, int>)Vtbl(frame)[6])(frame, &format)) || format != GUID_WICPixelFormat24bppBGR) return null;
+            fixed (byte* pixels = bgr)
+                if (Check(((delegate* unmanaged[Stdcall]<nint, uint, uint, uint, byte*, int>)Vtbl(frame)[10])( // WritePixels
+                    frame, (uint)height, (uint)(width * 3), (uint)bgr.Length, pixels))) return null;
+            if (Check(((delegate* unmanaged[Stdcall]<nint, int>)Vtbl(frame)[12])(frame)) // Commit, the frame's and the file's
+                || Check(((delegate* unmanaged[Stdcall]<nint, int>)Vtbl(encoder)[11])(encoder))) return null;
+
+            ulong size;
+            if (Check(((delegate* unmanaged[Stdcall]<nint, long, uint, ulong*, int>)Vtbl(stream)[5])(stream, 0, 2 /* from the end */, &size)) // Seek
+                || Check(((delegate* unmanaged[Stdcall]<nint, long, uint, ulong*, int>)Vtbl(stream)[5])(stream, 0, 0, null))) return null;
+            var file = new byte[checked((int)size)];
+            uint read;
+            fixed (byte* to = file)
+                if (Check(((delegate* unmanaged[Stdcall]<nint, byte*, uint, uint*, int>)Vtbl(stream)[3])(stream, to, (uint)file.Length, &read)) || read != file.Length) return null;
+            return file;
+        }
+        finally { Release(options); Release(frame); Release(encoder); Release(stream); Release(factory); }
+    }
+
+    // A phone's colors are wider than the usual ones, and the file says which they are: without that another program shows them
+    // paler. The profile of a picture of other than three colors (printing inks, gray) is not that of what was written here.
+    private static byte[] WithColorProfile(byte[] file, byte[] original)
+    {
+        using var profile = new System.IO.MemoryStream();
+        bool threeColors = false;
+        for (int i = 2; i + 4 <= original.Length && original[i] == 0xFF;)
+        {
+            int marker = original[i + 1], length = 2 + (original[i + 2] << 8 | original[i + 3]);
+            if (marker == 0xFF) { i++; continue; }
+            if (marker is 0xDA or 0xD9 || length < 4 || i + length > original.Length) break;
+            if (marker == 0xE2 && length > 18 && original.AsSpan(i + 4, 12).SequenceEqual("ICC_PROFILE\0"u8)) profile.Write(original, i, length);
+            if (marker is >= 0xC0 and <= 0xCF and not 0xC4 and not 0xC8 and not 0xCC && length > 9) threeColors = original[i + 9] == 3;
+            i += length;
+        }
+        if (!threeColors || profile.Length == 0) return file;
+        int behind = file[3] == 0xE0 ? 4 + (file[4] << 8 | file[5]) : 2; // the JFIF segment comes first
+        return [.. file.AsSpan(0, behind), .. profile.ToArray(), .. file.AsSpan(behind)];
     }
 
     /// <summary>The longest side a Direct2D bitmap can have (feature level 11, the software device included). Above it
@@ -188,4 +286,7 @@ internal static unsafe class ImageDecoder
 
     [DllImport("ole32.dll")]
     private static extern int CoCreateInstance(Guid* clsid, nint outer, uint context, Guid* iid, nint* obj);
+
+    [DllImport("ole32.dll")]
+    private static extern int CreateStreamOnHGlobal(nint global, int deleteOnRelease, nint* stream);
 }

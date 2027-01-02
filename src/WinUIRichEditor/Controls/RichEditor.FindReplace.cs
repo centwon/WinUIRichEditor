@@ -520,6 +520,7 @@ public partial class RichEditor
     private void ShowFromTheTop()
     {
         _viewJumped = true;
+        (_keptPlace, _jumpTo) = (null, null); // places in the document before
         // At once, for an editor at rest. A movement on its way, a caret scroll or the wheel's, is not ended by a jump:
         // the jump is applied and the rest of the way is then gone from the top, which left the document opened that far
         // down (measured 24 of 24, anywhere in the 0.4 s). Another animated request is what replaces it.

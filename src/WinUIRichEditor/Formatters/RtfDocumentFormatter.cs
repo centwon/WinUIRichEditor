@@ -148,7 +148,7 @@ internal sealed class RtfParser
     private readonly string _s;
     private int _i;
 
-    private enum Dest { Normal, Skip, ColorTable, Pict, FontTable, FieldInst, PageChrome, ListText, NestProps, ListTable, LevelText, ListOverrides, ShapeName, ShapeValue }
+    private enum Dest { Normal, Skip, ColorTable, Pict, FontTable, FieldInst, PageChrome, ListText, NestProps, ListTable, LevelText, ListOverrides, ShapeName, ShapeValue, ColumnWidths }
 
     private struct State
     {
@@ -161,10 +161,12 @@ internal sealed class RtfParser
         public bool Hidden, Deleted; // \v (hidden text), \deleted (a tracked deletion): not part of the text
         public int Font;          // index into _fontNames (\fN); -1 = default font
         public string? LinkUrl;   // hyperlink applied to runs inside a \fldrslt group; null = none
+        public bool LinkUnmarked; // that link has no underline of its own
         public Dest Dest;
         public bool InChrome;     // inside a \header or \footer group, whatever the destination here
         public bool BodyShape;    // inside a shape of the body: not a header's, nor a comment's
         public bool BoxTextOnly;  // inside a text box with no table, so with none in the boxes it holds either
+        public int ShapeFrom;     // _shapeContents where the shape (or group of shapes) around this began
         public bool InTable;      // \intbl: the paragraph is a cell's, whether or not a \trowd came first
         public int UnicodeSkip;   // chars to swallow after a \uN (set by \ucN)
         public ParaFormat? Para;  // the paragraph's formatting where the group opened (see CloseGroupFormat) …
@@ -342,7 +344,8 @@ internal sealed class RtfParser
     // it gave a picture.
     private int[] _shapeRect = new int[4];
     private readonly StringBuilder _shapeProperty = new();
-    private bool _shapeHasPicture, _pictInShape;
+    private bool _pictInShape;
+    private int _shapeContents; // pictures and pieces of text the document's shapes gave so far
 
     // \sl / \slmult state (line spacing; see Apply's "sl"/"slmult" cases).
     private int _slTwips;
@@ -465,6 +468,7 @@ internal sealed class RtfParser
         FlushRun();
         var blocks = ReadApart(box: true);
         if (blocks.Count == 0) return;
+        _shapeContents++;
         _boxRead = true;
         (_boxes ??= new List<Block>()).AddRange(blocks);
         if (_para.Inlines.Count > 0) return;
@@ -533,6 +537,7 @@ internal sealed class RtfParser
                     if (_stack.Count == _listTextDepth) { _listText = _listTextChars.ToString(); _listTextOld = false; }
                 }
                 else if (_st.Dest == Dest.LevelText && _stack.Count == _levelTextDepth) FinalizeLevelText();
+                else if (_st.Dest == Dest.ColumnWidths) _exactWidths[_itap] = _widthText.ToString();
                 else { FlushRun(); if (_symbol != null) TakeSymbol(); }
                 bool closedRoot = _stack.Count == 1;
                 // The root's end is not the end of a paragraph's format: the last one may have no mark of its own.
@@ -549,6 +554,7 @@ internal sealed class RtfParser
             else if (_st.Dest == Dest.FontTable) { FontTableChar(c); _i++; }
             else if (_st.Dest == Dest.FieldInst) { FieldInstChar(c); _i++; }
             else if (_st.Dest == Dest.ShapeName) { _shapeProperty.Append(c); _i++; }
+            else if (_st.Dest == Dest.ColumnWidths) { _widthText.Append(c); _i++; }
             // Page chrome collects plain characters too — its text is ordinary text, just bound for the
             // header/footer band instead of the body. AppendByte itself gates on the destination.
             else { if (_st.Dest is Dest.Normal or Dest.PageChrome or Dest.ListText or Dest.LevelText) AppendByte(c); _i++; }
@@ -887,6 +893,10 @@ internal sealed class RtfParser
                 }
                 _nextTableInline = true; _inlineTableOpensHost = opens;
                 break;
+            // Ours as well: the widths of the table this cell is in, exactly (see WithExactWidths).
+            case "arcw":
+                if (_st.Dest == Dest.Skip && _stack.Count > 0 && _stack.Peek().Dest == Dest.Normal) { _st.Dest = Dest.ColumnWidths; _widthText.Clear(); }
+                break;
 
             // ...but not inside a header/footer, whose text box is not body text (upstream #115), or in a comment.
             case "shptxt":
@@ -899,7 +909,7 @@ internal sealed class RtfParser
             // picture, drawn over the shape's rectangle; every other property is skipped (so was that one: upstream round 37).
             case "shp":
                 _shapeRect = new int[4];
-                _shapeHasPicture = false;
+                _st.ShapeFrom = _shapeContents;
                 if (_st.Dest == Dest.Normal) _st.BodyShape = true;
                 break;
             case "shpleft": _shapeRect[0] = p ?? 0; break;
@@ -908,24 +918,29 @@ internal sealed class RtfParser
             case "shpbottom": _shapeRect[3] = p ?? 0; break;
             case "shpgrp": // the rectangle is the group's, not each picture's
                 _shapeRect = new int[4];
+                _st.ShapeFrom = _shapeContents;
                 if (_st.Dest == Dest.Normal) _st.BodyShape = true;
                 break;
             case "sp": _st.Dest = Dest.Skip; break;
             case "sn": _st.Dest = Dest.ShapeName; _shapeProperty.Clear(); break;
             case "sv": _st.Dest = Dest.ShapeValue; break;
-            // The same shape again for a reader that knows no shapes.
-            case "shprslt": if (_shapeHasPicture) _st.Dest = Dest.Skip; break;
+            // The same shape again for a reader that knows no shapes: read only when nothing came of the shape itself. A shape
+            // it holds in turn is not one of the body then: a text box inside a text box was read here once more.
+            case "shprslt":
+                if (_shapeContents > _st.ShapeFrom) { _st.Dest = Dest.Skip; _st.BodyShape = false; }
+                break;
 
             // \field {\*\fldinst HYPERLINK "url"}{\fldrslt text}: read the instruction (overriding the
             // \* skip, like \shppict) and hand the parsed URL to the result group's runs.
-            case "field": _pendingFieldUrl = null; _pageField = _linkUnmarked = false; break;
-            case "arnoul": _linkUnmarked = true; break; // ours: the \ul that follows is the link's look, not the run's own
+            case "field": _pendingFieldUrl = null; _pageField = false; break;
+            case "arnoul": MarkLink(); break; // ours: the \ul that follows is the link's look, not the run's own
             case "fldinst": _st.Dest = Dest.FieldInst; _fldInst.Clear(); _fldBytes.Clear(); _fldInstDepth = _stack.Count; break;
             case "fldrslt":
                 if (_pageField && _st.Dest == Dest.PageChrome) { _st.Dest = Dest.Skip; break; } // one page's number
                 // The result group already reads as its field does — only the link is added. Switching to Normal
                 // put the text of a field in a skipped destination (or a footer's NUMPAGES) into the document body.
-                if (_st.Dest == Dest.Normal) _st.LinkUrl = _pendingFieldUrl;
+                // A field of another kind inside a link's result (a date, a cross reference) is part of the link's text.
+                if (_st.Dest == Dest.Normal && _pendingFieldUrl != null) { _st.LinkUrl = _pendingFieldUrl; _st.LinkUnmarked = false; }
                 break;
 
             case "u": EmitUnicode(p ?? 0); break;
@@ -1120,7 +1135,6 @@ internal sealed class RtfParser
     private readonly List<byte> _fldBytes = new(); // the instruction's code-page bytes, decoded as body text's are
     private int _fldInstDepth = -1;                // the group \fldinst began
     private bool _pageField;                       // the field being read is a header or footer's page number
-    private bool _linkUnmarked;                    // the link being read has no underline of its own
 
     private void FieldInstChar(char c)
     {
@@ -1358,6 +1372,15 @@ internal sealed class RtfParser
         }
     }
 
+    // The marker is a group of its own inside the link's result: it says something of the one around it.
+    private void MarkLink()
+    {
+        if (_stack.Count == 0) return;
+        var link = _stack.Pop();
+        link.LinkUnmarked = true;
+        _stack.Push(link);
+    }
+
     // ---- page chrome ({\header …} / {\footer …}) ----
 
     private bool _chromeIsHeader;      // which of the two the current group is
@@ -1540,6 +1563,7 @@ internal sealed class RtfParser
         }
         if (_st.Dest != Dest.Normal) { _run.Clear(); return; }
         _para.Inlines.Add(MakeRun(_run.ToString()));
+        if (_st.BodyShape) _shapeContents++;
         _run.Clear();
     }
 
@@ -1553,7 +1577,7 @@ internal sealed class RtfParser
             FontSize = _st.FontSize > 0 ? _st.FontSize : 10, // pt; body default
         };
         var dec = TextDecorationFlags.None;
-        if (_st.Underline && !(_linkUnmarked && _st.LinkUrl != null)) dec |= TextDecorationFlags.Underline;
+        if (_st.Underline && !(_st.LinkUnmarked && _st.LinkUrl != null)) dec |= TextDecorationFlags.Underline;
         if (_st.Strike) dec |= TextDecorationFlags.Strikethrough;
         r.TextDecorations = dec;
         // Text that names no font is in the document's default one. "Default" is this writer's \f0: no font of its own.
@@ -1850,8 +1874,28 @@ internal sealed class RtfParser
     {
         if (_nestRow.ContainsKey(depth) || !_nestRows.Remove(depth, out var rows)) return null;
         _nestDefs.Remove(depth, out var defs);
-        return WithRowHeights(BuildTableFromGeometry(rows, defs?.ConvertAll(d => d.Cellx), defs?.ConvertAll(d => d.Defs), defs?.ConvertAll(d => d.Left)) ?? BuildTable(rows, null),
+        _exactWidths.Remove(depth, out var exact);
+        return WithExactWidths(exact, BuildTableFromGeometry(rows, defs?.ConvertAll(d => d.Cellx), defs?.ConvertAll(d => d.Defs), defs?.ConvertAll(d => d.Left)) ?? BuildTable(rows, null),
             defs?.ConvertAll(d => d.Height));
+    }
+
+    private readonly StringBuilder _widthText = new();
+    private readonly Dictionary<int, string> _exactWidths = new(); // {\*\arcw 100.7 33.35}, by the depth of the table
+
+    // A table whose edges, in twips, could not say its widths (a column dragged to 100.7 px). They are what the edges give to
+    // a twip, and one more where the one before was rounded: a table another program has changed since is its own.
+    private static TableBlock? WithExactWidths(string? exact, TableBlock? tb, List<int>? heights)
+    {
+        WithRowHeights(tb, heights);
+        if (tb == null || exact == null) return tb;
+        string[] words = exact.Split(' ');
+        if (words.Length != tb.Columns) return tb;
+        var widths = new double[words.Length];
+        for (int c = 0; c < widths.Length; c++)
+            if (!double.TryParse(words[c], NumberStyles.Float, CultureInfo.InvariantCulture, out widths[c])
+                || !(widths[c] > 0 && Math.Abs(widths[c] - tb.ColumnWidths[c]) < 0.1)) return tb;
+        for (int c = 0; c < widths.Length; c++) tb.ColumnWidths[c] = widths[c];
+        return tb;
     }
 
     // A row's height is a least height in the model; "exactly" (negative) is one too, which cuts no text off.
@@ -2186,8 +2230,10 @@ internal sealed class RtfParser
         _nestRows.Clear();
         _nestDefs.Clear();
         _cellPending.Clear();
+        _exactWidths.Remove(1, out var exact);
+        _exactWidths.Clear();
         _itap = 1;
-        if (rows == null || WithRowHeights(BuildTableFromGeometry(rows, rowCellx, defs, lefts) ?? BuildTable(rows, cellx), heights) is not { } tb)
+        if (rows == null || WithExactWidths(exact, BuildTableFromGeometry(rows, rowCellx, defs, lefts) ?? BuildTable(rows, cellx), heights) is not { } tb)
         {
             foreach (var b in open ?? []) _doc.Blocks.Add(b);
             return;
@@ -2261,8 +2307,8 @@ internal sealed class RtfParser
         {
             double rw = ((double)_shapeRect[2] - _shapeRect[0]) / 15, rh = ((double)_shapeRect[3] - _shapeRect[1]) / 15;
             if (rw > 0 && rh > 0) (w, h) = (rw, rh);
-            _shapeHasPicture = true;
         }
+        if (_st.BodyShape) _shapeContents++;
         string mime = ImageMime.Detect(bytes);
 
         bool inlinePic = kind == 1 || (kind != 2 && w < 64 && h < 64);
@@ -2840,6 +2886,7 @@ internal sealed class RtfWriter
     private void WriteTable(TableBlock tb, int depth = 1)
     {
         var anchors = Anchors(tb);
+        var edges = ColumnEdges(tb);
         for (int row = 0; row < tb.Rows; row++)
         {
             // The row definition (\trowd + every \cellx) is emitted TWICE at the top level: once before
@@ -2847,7 +2894,7 @@ internal sealed class RtfWriter
             // Word writes the repeated form and strict readers — HWP among them — need the definition
             // still in scope at \row. Without the repeat HWP dropped the row structure entirely and
             // pasted the cells as plain lines (the "표가 사라져" report).
-            string rowDef = BuildRowDefinition(tb, row, anchors);
+            string rowDef = BuildRowDefinition(tb, row, anchors, edges);
 
             if (depth == 1) _body.Append(@"\pard").Append(rowDef);
             for (int col = 0; col < tb.Columns; col++)
@@ -2861,6 +2908,7 @@ internal sealed class RtfWriter
 
                 // \itapN = nesting depth; modern readers use it to tell table paragraphs from body text.
                 _body.Append(@"\pard\intbl\itap").Append(depth);
+                if (row == 0 && ac == 0) WriteExactWidths(tb, edges); // in the cell: Hangul minds what stands around a \trowd
                 // Only the merge anchor carries content; a vertically covered slot emits an empty cell.
                 if (ar == row) WriteCellContent(tb.Cells[row][ac], depth);
                 _body.Append(depth == 1 ? @"\cell" : @"\nestcell");
@@ -2980,10 +3028,38 @@ internal sealed class RtfWriter
         }
     }
 
+    // Where each column ends, in twips: rounded from the running sum, so a column dragged to 100.7px is not cut to 100, and no
+    // column is nothing wide (two \cellx at one place are one edge to a reader, and the cell between them is gone).
+    private static int[] ColumnEdges(TableBlock tb)
+    {
+        var edges = new int[tb.Columns];
+        double sum = 0;
+        for (int col = 0; col < tb.Columns; col++)
+        {
+            sum += Width(tb, col);
+            int edge = (int)Math.Round(Math.Min(sum * 15, int.MaxValue / 2));
+            edges[col] = Math.Max(edge, (col == 0 ? 0 : edges[col - 1]) + 1);
+        }
+        return edges;
+    }
+
+    private static double Width(TableBlock tb, int col) => col < tb.ColumnWidths.Count ? tb.ColumnWidths[col] : 100;
+
+    // The widths themselves, when the edges do not say them, for this reader alone.
+    private void WriteExactWidths(TableBlock tb, int[] edges)
+    {
+        bool same = true;
+        for (int c = 0; c < tb.Columns; c++) same &= (edges[c] - (c == 0 ? 0 : edges[c - 1])) / 15.0 == Width(tb, c);
+        if (same) return;
+        _body.Append(@"{\*\arcw");
+        for (int c = 0; c < tb.Columns; c++) _body.Append(' ').Append(Width(tb, c).ToString("R", CultureInfo.InvariantCulture));
+        _body.Append('}');
+    }
+
     // "\trowd" + the per-cell properties and \cellx boundaries for one row. Built as a string because
     // WriteTable emits it both before the cells and again before \row (see there). Not static: cell
     // shading has to register its colour in the document's colour table (ColorIndex).
-    private string BuildRowDefinition(TableBlock tb, int row, (int r, int c)[,] anchors)
+    private string BuildRowDefinition(TableBlock tb, int row, (int r, int c)[,] anchors, int[] edges)
     {
         var d = new StringBuilder();
         // \trgaph = half the gap between cell text and border; \trleft = row origin. Word always writes
@@ -2996,17 +3072,7 @@ internal sealed class RtfWriter
         // Pin the row's width and turn AUTOFIT OFF. Without this Word stretches a pasted table to the full
         // text column — reported from a real paste — because its default on paste is to fit the window,
         // and the \cellx positions alone do not say "this width is intentional". \trftsWidth3 = the width
-        // that follows is absolute twips; \trwWidth is the row's total. The edges are worked out first:
-        // rounded from the running sum, so a column dragged to 100.7px is not cut to 100, and no column is
-        // nothing wide (two \cellx at one place are one edge to a reader, and the cell between them is gone).
-        var edges = new int[tb.Columns];
-        double sum = 0;
-        for (int col = 0; col < tb.Columns; col++)
-        {
-            sum += col < tb.ColumnWidths.Count ? tb.ColumnWidths[col] : 100;
-            int edge = (int)Math.Round(Math.Min(sum * 15, int.MaxValue / 2));
-            edges[col] = Math.Max(edge, (col == 0 ? 0 : edges[col - 1]) + 1);
-        }
+        // that follows is absolute twips; \trwWidth is the row's total.
         d.Append(@"\trautofit0\trftsWidth3\trwWidth").Append(tb.Columns > 0 ? edges[^1] : 0);
         for (int col = 0; col < tb.Columns; col++)
         {

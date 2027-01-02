@@ -577,6 +577,7 @@ public partial class RichEditorToolbar : UserControl
 
     // Draw-to-size table picker: hover the grid to choose rows×columns, click to arm the size drag.
     private const int GridRows = 8, GridCols = 10;
+    internal Func<Windows.System.VirtualKey, bool>? _tableGridKey; // the picker's keys, once it has been opened
     private Flyout BuildTableGridPicker()
     {
         var flyout = new Flyout { FlyoutPresenterStyle = TightFlyoutPresenter() };
@@ -605,8 +606,13 @@ public partial class RichEditorToolbar : UserControl
             label.Text = $"{curR + 1} × {curC + 1}";
         }
 
-        // Pick rows×cols here; then drag from the caret on the document to set the table's size.
-        void Commit(int rr, int cc) { Target?.BeginTableDraw(rr + 1, cc + 1); flyout.Hide(); }
+        // Pick rows×cols here; then drag on the document to set the table's size. With the keyboard it goes in at the
+        // caret: there is no drag to wait for.
+        void Commit(int rr, int cc, bool draw)
+        {
+            if (draw) Target?.BeginTableDraw(rr + 1, cc + 1); else Target?.InsertTable(rr + 1, cc + 1);
+            flyout.Hide();
+        }
 
         for (int r = 0; r < GridRows; r++)
             for (int c = 0; c < GridCols; c++)
@@ -620,7 +626,7 @@ public partial class RichEditorToolbar : UserControl
                 Grid.SetColumn(cell, c);
                 int rr = r, cc = c;
                 cell.PointerEntered += (_, _) => Highlight(rr, cc);
-                cell.Tapped += (_, _) => Commit(rr, cc);
+                cell.Tapped += (_, _) => Commit(rr, cc, draw: true);
                 cells[r, c] = cell;
                 grid.Children.Add(cell);
             }
@@ -635,20 +641,21 @@ public partial class RichEditorToolbar : UserControl
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(host, Loc("InsertTable"));
-        host.KeyDown += (_, e) =>
+        host.KeyDown += (_, e) => { if (_tableGridKey!(e.Key)) e.Handled = true; };
+        _tableGridKey = key =>
         {
-            switch (e.Key)
+            switch (key)
             {
                 case Windows.System.VirtualKey.Up: Highlight(curR - 1, curC); break;
                 case Windows.System.VirtualKey.Down: Highlight(curR + 1, curC); break;
                 case Windows.System.VirtualKey.Left: Highlight(curR, curC - 1); break;
                 case Windows.System.VirtualKey.Right: Highlight(curR, curC + 1); break;
                 case Windows.System.VirtualKey.Enter:
-                case Windows.System.VirtualKey.Space: Commit(curR, curC); break;
+                case Windows.System.VirtualKey.Space: Commit(curR, curC, draw: false); break;
                 case Windows.System.VirtualKey.Escape: flyout.Hide(); break;
-                default: return;
+                default: return false;
             }
-            e.Handled = true;
+            return true;
         };
         flyout.Opened += (_, _) =>
         {
