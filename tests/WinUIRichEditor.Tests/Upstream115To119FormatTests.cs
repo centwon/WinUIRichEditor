@@ -55,14 +55,16 @@ public class Upstream115To119FormatTests
 
     // ---- #115 P0: ColorUtil ReDoS, anchoring, overflow ----
 
+    // The pattern itself has no time limit, so one that backtracks would not end: waited for from outside, it is a failure
+    // and not a suite that hangs.
+    private static async Task<Color?> ReadColour(string value, int withinSeconds)
+        => await Task.Run(() => ColorUtil.Parse(value)).WaitAsync(TimeSpan.FromSeconds(withinSeconds));
+
     [Fact]
-    public void ColorUtil_RedosInput_ReturnsQuickly_GradientRejected_LargeChannelsClampTo255()
+    public async Task ColorUtil_RedosInput_ReturnsQuickly_GradientRejected_LargeChannelsClampTo255()
     {
         string digits = new string('1', 250);
-        var sw = Stopwatch.StartNew();
-        Assert.Null(ColorUtil.Parse($"rgb({digits},{digits},{digits},{digits}!"));
-        sw.Stop();
-        Assert.True(sw.ElapsedMilliseconds < 500, $"ColorUtil.Parse took {sw.ElapsedMilliseconds} ms");
+        Assert.Null(await ReadColour($"rgb({digits},{digits},{digits},{digits}!", withinSeconds: 5)); // 0.04 ms, and compiling it
 
         Assert.Null(ColorUtil.Parse("linear-gradient(rgb(255,0,0), rgb(0,0,255))"));
 
@@ -70,6 +72,16 @@ public class Upstream115To119FormatTests
         Assert.NotNull(clamped);
         Assert.Equal(255, clamped!.Value.R);
         Assert.Equal(255, clamped.Value.A);
+    }
+
+    // The pattern had a limit of 100 ms of wall-clock time. The first match of a process, compiling included, went past it
+    // on a slow machine, and the exception came out of whatever was reading the document. A value long enough to take longer
+    // than that stands in for the slow machine here.
+    [Fact]
+    public async Task AColourThatTakesLongToRead_IsNoColour_NotAnException()
+    {
+        string digits = new string('1', 4_000_000);
+        Assert.Null(await ReadColour($"rgb({digits},{digits},{digits},{digits}!", withinSeconds: 60));
     }
 
     // ---- #115 P0: HTML font-family sanitizing, non-finite font-size, SafeHref, image type allow-list ----
