@@ -554,6 +554,8 @@ public class PageMarginPressTests
         int opened = 0;
         ed.LaunchOverride = _ => { opened++; return Task.CompletedTask; };
         var t = TallRow(what);
+        var end = P("the end of the cell");
+        t.Cells[0][0].Blocks.Add(end);
         Load(ed, t, P("after"));
         var pages = (RichEditor.PageList)Call(ed, "EnsurePageBreaks")!;
         ed.IsReadOnly = readOnly;
@@ -565,6 +567,8 @@ public class PageMarginPressTests
         for (int page = 1; page < pages.Count; page++)
         {
             double empty = pages.FootAt(page - 1, 40) - pages[page], x = what == "a table in a line" ? 7 : 40; // its left edge takes it
+            // Where the cell ends on the page before, it has no line on this one to go to. By the font, which page that is.
+            if (LineOf(ed, new TextPointer(end, 0)).Top < pages[page] + empty + 1) break;
             if (empty < 20) continue;
             void Ready()
             {
