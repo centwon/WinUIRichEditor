@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using Microsoft.UI.Xaml;
 using WinUIRichEditor.Documents;
 using WinUIRichEditor.Formatters;
 using Xunit;
@@ -46,6 +47,7 @@ public class DeferredDefectsFormatTests
     [InlineData(@"\pard a{\shp{\*\shpinst{\shptxt\pard " + Png + @"\par}}{\shprslt\pard " + Png + @"\par}} b\par", "a|[picture]| b")]
     [InlineData(@"\pard a{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 1}}}{\shprslt instead\par}} b\par", "ainstead| b")] // control: nothing came of the shape
     [InlineData(@"\pard {\shp{\*\shpinst{\shptxt\pard one\par}}}{\shp{\*\shpinst{\sp{\sn shapeType}{\sv 1}}}{\shprslt two\par}}\par", "one|two")] // control: each for itself
+    [InlineData(@"\pard {\shp{\*\shpinst{\shptxt\pard one\par}}}{\shpgrp{\*\shpinst{\sp{\sn shapeType}{\sv 1}}}{\shprslt two\par}}\par", "one|two")] // and a group
     public void AShapesFallback_IsReadOnlyWhenTheShapeGaveNothing(string body, string want) => Assert.Equal(want, Rtf(body));
 
     // ---- RTF: a field in a link ----------------------------------------------------------------------------
@@ -213,8 +215,22 @@ public class DeferredDefectsFormatTests
     [InlineData("<table style=\"color:#ff0000\"><tbody style=\"font-size:20px\"><tr style=\"font-family:Georgia\"><td>a</td></tr></tbody><tr><td>b</td></tr></table>", "a:Georgia/15/ff0000 b:/10/ff0000")]
     [InlineData("<html><body style=\"font-family:Georgia\"><p>a</p></body></html>", "a:Georgia/10/")]
     [InlineData("<ul style=\"color:#ff0000\"><li>a<ul style=\"font-size:20px\"><li>b</li></ul></li></ul>", "a:/10/ff0000 b:/15/ff0000")]
+    [InlineData("<ul><li style=\"color:#ff0000\">a<ul><li>b</li></ul></li><li>c</li></ul>", "a:/10/ff0000 b:/10/ff0000 c:/10/")]
+    [InlineData("<ul style=\"color:#ff0000\">a<li>b</li></ul>", "a:/10/ff0000 b:/10/ff0000")]
+    [InlineData("<ul><b><li>a</li></b><li>b</li></ul>", "a:/10//b b:/10/")]
+    [InlineData("<table style=\"color:#ff0000\"><caption>a</caption><tr><td>b</td></tr></table>", "a:/10/ff0000 b:/10/ff0000")]
     [InlineData("<div data-are-base=\"1\" style=\"font-family:'Georgia';font-size:12pt\"><p>a</p></div>", "a:/10/")] // ours, and for other programs
     public void TablesListsAndThePage_HandTheirsDownToo(string html, string want) => Assert.Equal(want, Look(html));
+
+    // The caption of a table in an aligned cell is aligned with the cell.
+    [Theory]
+    [InlineData("<table><tr><td style=\"text-align:right\"><table><caption>c</caption><tr><td>a</td></tr></table></td></tr></table>", TextAlignment.Right)]
+    [InlineData("<table><caption>c</caption><tr><td>a</td></tr></table>", TextAlignment.Left)]
+    public void ACaption_IsAlignedAsTheCellItsTableIsIn(string html, TextAlignment want)
+    {
+        IEnumerable<Paragraph> In(IEnumerable<Block> blocks) => blocks.SelectMany(b => b is TableBlock t ? t.LogicalCells().SelectMany(c => In(c.cell.Blocks)) : b is Paragraph p ? [p] : Array.Empty<Paragraph>());
+        Assert.Equal(want, In(HtmlDocumentFormatter.ParseHtml(html).Blocks).Single(p => p.Inlines is [Run { Text: "c" }]).TextAlignment);
+    }
 
     // VS Code names the font once, around all the lines, and the colours on each piece.
     [Fact]

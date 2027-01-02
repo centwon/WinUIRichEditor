@@ -843,7 +843,7 @@ public static class HtmlDocumentFormatter
                 {
                     var holder = child.OwnerDocument.CreateElement("div");
                     holder.AppendChild(caption!.CloneNode(true));
-                    WalkBlocks(holder, flow, linkUri, InheritedTextStyle.FromBlockLeaf(child, name, inh));
+                    WalkBlocks(holder, flow, linkUri, InheritedTextStyle.FromBlockLeaf(child, name, inh) with { Align = inh.Align });
                 }
                 if (caption != null && !below) WalkCaption();
                 if (tbl != null) flow.Blocks.Add(tbl);
