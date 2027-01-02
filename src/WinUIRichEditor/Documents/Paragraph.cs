@@ -85,8 +85,9 @@ public class Paragraph : Block
     /// <summary>Nested list depth (0 = top level).</summary>
     public int ListLevel { get; set; } = 0;
     /// <summary>The paragraph's own tab positions, by increasing <see cref="TabStop.Position"/>. Empty by default.</summary>
-    /// <remarks><para>They are read from and written to JSON, <c>.flow</c> and RTF. This control does not lay text out by them
-    /// yet: a tab is drawn as wide as in any other paragraph.</para>
+    /// <remarks><para>A tab goes to the first stop right of it, past the last one to the next multiple of
+    /// <see cref="FlowDocument.DefaultTabStop"/>, as in Word. In a paragraph without stops it is as wide as it always was. They
+    /// are read from and written to JSON, <c>.flow</c> and RTF.</para>
     /// <para>Setting it copies the stops and puts them in order; a position given twice, a negative one and one that is
     /// not a number are left out, and so is everything past the 64th. To change a stop, assign a new list.</para></remarks>
     public IReadOnlyList<TabStop> TabStops { get => _tabStops; set => _tabStops = TabStop.Normalize(value); }

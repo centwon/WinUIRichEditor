@@ -134,6 +134,304 @@ public class ReadingPlaceTests
         }
     });
 
+    // Another paper, other margins or the other kind of view: each breaks the lines and the pages elsewhere.
+    private static readonly (string Name, Action<RichEditor> Change)[] PageChanges =
+    {
+        ("continuous", ed => ed.ViewMode = RichEditorViewMode.Continuous),
+        ("no paper", ed => ed.PageSize = RichEditorPageSize.Continuous),
+        ("A5", ed => ed.PageSize = RichEditorPageSize.A5),
+        ("landscape", ed => ed.PageOrientation = RichEditorPageOrientation.Landscape),
+        ("margins", ed => ed.PageMargin = new PageMargins(50, 40, 50, 40)),
+        ("no boundaries", ed => ed.ShowPageBoundaries = false),
+        ("two at once", ed => { ed.PageSize = RichEditorPageSize.A5; ed.PageOrientation = RichEditorPageOrientation.Landscape; }),
+        ("margins the paper cannot have", ed => { ed.PageMargin = new PageMargins(80, 30, 80, 30); ed.PageSize = RichEditorPageSize.A5; }),
+    };
+    public static TheoryData<string, bool> EachPageChange()
+    {
+        var data = new TheoryData<string, bool>();
+        foreach (var (name, _) in PageChanges) { data.Add(name, false); data.Add(name, true); }
+        return data;
+    }
+
+    private static (RichEditorPageSize, RichEditorPageOrientation, PageMargins, bool, RichEditorViewMode) Setup(RichEditor ed)
+        => (ed.PageSize, ed.PageOrientation, ed.PageMargin, ed.ShowPageBoundaries, ed.ViewMode);
+
+    private static void Restore(RichEditor ed, (RichEditorPageSize Size, RichEditorPageOrientation Way, PageMargins Margin, bool Boundaries, RichEditorViewMode View) to)
+        => (ed.PageSize, ed.PageOrientation, ed.PageMargin, ed.ShowPageBoundaries, ed.ViewMode) = to;
+
+    [Theory]
+    [MemberData(nameof(EachPageChange))]
+    public void AnotherPaperOrView_KeepsThePlaceBeingRead(string change, bool fit) => Reading(RichEditorViewMode.Page, 0, async ed =>
+    {
+        var before = Setup(ed);
+        try
+        {
+            if (fit) { ed.FitToWidth(); await Settle(ed); }
+            await ScrollTo(ed, 200);
+            double was = Scroll(ed).VerticalOffset;
+            PageChanges.Single(c => c.Name == change).Change(ed);
+            await Settle(ed);
+            Assert.InRange(Top(ed), 199, 201); // the line is where it was: what is at the top of a page may be a margin
+            double at = OnScreen(ed, new TextPointer((Paragraph)ed.Document!.Blocks[200], 0));
+            Assert.InRange(at, -60, 60);
+            Assert.True(change == "no boundaries" || Math.Abs(Scroll(ed).VerticalOffset - was) > 300, "precondition: the same offset is another place");
+
+            Restore(ed, before);
+            await Settle(ed);
+            Assert.Equal(200, Top(ed));
+            Assert.InRange(Scroll(ed).VerticalOffset, was - 30, was + 30); // and back
+        }
+        finally { ed.SetZoom(1); Restore(ed, before); }
+    });
+
+    // With no caret on the screen the row at the top of the window is what is read.
+    [Theory]
+    [MemberData(nameof(EachPageChange))]
+    public void AnotherPaperOrView_KeepsTheRowBeingRead(string change, bool fit) => RowStays(change, fit, table => table);
+
+    [Theory]
+    [InlineData("A5", 1)]
+    [InlineData("continuous", 1)]
+    [InlineData("margins", 1)]
+    [InlineData("A5", 32)] // the words before it in its line are not the same on another paper
+    [InlineData("continuous", 32)]
+    [InlineData("margins", 32)]
+    public void AnotherPaperOrView_KeepsTheRowBeingRead_InALineOfText(string change, int words)
+        => RowStays(change, false, table => new Paragraph { Inlines = { new Run { Text = string.Concat(Enumerable.Repeat("with ", words)) }, new InlineTable { Table = table } } });
+
+    // Beside what the nearest line is looked for in: the place is then some way down the line of text, which goes on over the pages.
+    [Theory]
+    [InlineData("A5")]
+    [InlineData("margins")]
+    public void AnotherPaperOrView_KeepsTheRowBeingRead_OfANarrowTableInALine(string change) => RowStays(change, false, table =>
+    {
+        (table.ColumnWidths[0], table.ColumnWidths[1]) = (40, 20);
+        foreach (var row in table.Cells) row[0].Blocks[0] = new Paragraph { Inlines = { new Run { Text = "row" } } };
+        return new Paragraph { Inlines = { new Run { Text = "with " }, new InlineTable { Table = table } } };
+    });
+
+    private static void RowStays(string change, bool fit, Func<TableBlock, Block> put) => Reading(RichEditorViewMode.Page, 0, async ed =>
+    {
+        var before = Setup(ed);
+        try
+        {
+            var table = Table(300, 2);
+            ed.Document!.Blocks.Insert(1, put(table));
+            ed.NotifyDocumentChanged();
+            if (fit) ed.FitToWidth();
+            await Settle(ed);
+            Scroll(ed).ChangeView(null, Scroll(ed).VerticalOffset + OnScreen(ed, new TextPointer((Paragraph)table.Cells[200][0].Blocks[0], 0)) + 2, null, disableAnimation: true);
+            await Settle(ed);
+            int RowAt(double y) => Enumerable.Range(8, 36).Max(i => // somewhere the table is, on narrow paper and on wide
+            {
+                var doc = (Point)Call(ed, "ViewToDoc", new Point(i * 20 * ed.Zoom, Scroll(ed).VerticalOffset + y))!;
+                var p = ((TextPointer)Call(ed, "GetPositionFromPoint", doc)!).Paragraph!;
+                return table.Cells.FindIndex(row => row.Any(c => c.Blocks.Contains(p)));
+            });
+            Assert.Equal(200, RowAt(1)); // precondition
+
+            var went = new System.Collections.Generic.List<double>();
+            void OnChanging(object? s, ScrollViewerViewChangingEventArgs e) => went.Add(e.NextView.VerticalOffset);
+            Scroll(ed).ViewChanging += OnChanging;
+            PageChanges.Single(c => c.Name == change).Change(ed);
+            await Settle(ed);
+            Scroll(ed).ViewChanging -= OnChanging;
+            Assert.Equal(change is "two at once" or "margins the paper cannot have" ? 2 : 1, went.Count); // straight to it, with each property set
+            Assert.Contains(200, Enumerable.Range(0, 12).Select(i => RowAt(1 + i * 5)));
+            Assert.InRange(RowAt(1), 199, 200);
+        }
+        finally { ed.SetZoom(1); Restore(ed, before); }
+    });
+
+    // Nothing in it is text to go by.
+    [Theory]
+    [InlineData("A5")]
+    [InlineData("continuous")]
+    [InlineData("margins")]
+    public void AnotherPaperOrView_KeepsThePartOfAPictureBeingRead(string change) => Reading(RichEditorViewMode.Page, 0, async ed =>
+    {
+        var before = Setup(ed);
+        try
+        {
+            ed.Document!.Blocks.Insert(200, new ImageBlock { Width = 300, Height = 400 });
+            ed.NotifyDocumentChanged();
+            await Settle(ed);
+            double PartAtTheTop()
+            {
+                var map = (System.Collections.Generic.List<(Block, double, double, int)>)Call(ed, "EnsureBlockLayout", T.GetField("_layoutWidth", NP)!.GetValue(ed))!;
+                var (_, top, height, _) = map[200];
+                return (((Point)Call(ed, "ViewToDoc", new Point(200, Scroll(ed).VerticalOffset + 1))!).Y - top) / height;
+            }
+            await ScrollTo(ed, 199);
+            for (int i = 0; i < 2; i++)
+            {
+                Scroll(ed).ChangeView(null, Scroll(ed).VerticalOffset + (0.4 - PartAtTheTop()) * 400, null, disableAnimation: true);
+                await Settle(ed);
+            }
+            Assert.InRange(PartAtTheTop(), 0.37, 0.43); // precondition
+            PageChanges.Single(c => c.Name == change).Change(ed);
+            await Settle(ed);
+            Assert.InRange(PartAtTheTop(), 0.35, 0.45);
+        }
+        finally { Restore(ed, before); }
+    });
+
+    // In the bottom margin of a page what is read is the start of the next one.
+    [Theory]
+    [InlineData("A5")]
+    [InlineData("continuous")]
+    public void FromTheFootOfAPage_TheNextOneIsWhatIsRead(string change) => Reading(RichEditorViewMode.Page, 0, async ed =>
+    {
+        var before = Setup(ed);
+        try
+        {
+            double start = ((RichEditor.PageList)Call(ed, "EnsurePageBreaks")!)[5];
+            var first = (TextPointer)Call(ed, "GetPositionFromPoint", new Point(12, start + 3))!;
+            double down = ed.PagePadTop + RichEditor.PageGap + 10;
+            Scroll(ed).ChangeView(null, Scroll(ed).VerticalOffset + OnScreen(ed, first) - down, null, disableAnimation: true);
+            await Settle(ed);
+            Assert.InRange(OnScreen(ed, first), down - 4, down + 4); // precondition
+            PageChanges.Single(c => c.Name == change).Change(ed);
+            await Settle(ed);
+            Assert.InRange(OnScreen(ed, first), down - 4, down + 4);
+        }
+        finally { Restore(ed, before); }
+    });
+
+    // A file on another paper is no change of paper: it starts at its top.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AFileOnAnotherPaper_StartsAtItsTop_AlsoRightAfterAChangeOfPaper(bool changedBefore) => Reading(RichEditorViewMode.Page, 0, async ed =>
+    {
+        var before = Setup(ed);
+        try
+        {
+            await ScrollTo(ed, 200);
+            if (changedBefore) ed.PageOrientation = RichEditorPageOrientation.Landscape;
+            var next = Lines(300);
+            next.PageSetup = new PageSetup { PageSize = RichEditorPageSize.A5 };
+            var went = new System.Collections.Generic.List<double>();
+            void OnChanging(object? s, ScrollViewerViewChangingEventArgs e) => went.Add(e.NextView.VerticalOffset);
+            Scroll(ed).ViewChanging += OnChanging;
+            ed.Document = next;
+            await Settle(ed);
+            Scroll(ed).ViewChanging -= OnChanging;
+            Assert.Equal(RichEditorPageSize.A5, ed.PageSize); // precondition
+            Assert.Equal(0, Scroll(ed).VerticalOffset);
+            Assert.All(went, v => Assert.Equal(0, v)); // no place was looked for, which lays the file out on the paper before
+        }
+        finally { Restore(ed, before); }
+    });
+
+    private static TableBlock Table(int rows, int columns)
+    {
+        var table = new TableBlock(rows, columns);
+        for (int r = 0; r < rows; r++) table.Cells[r][0].Blocks[0] = new Paragraph { Inlines = { new Run { Text = string.Join(' ', Enumerable.Repeat($"r{r}", 1 + r % 40)) } } };
+        return table;
+    }
+
+    // A margin the paper cannot have is refused: nothing changed.
+    [Fact]
+    public void ARefusedMargin_MovesNothing() => Reading(RichEditorViewMode.Page, 0, async ed =>
+    {
+        await ScrollTo(ed, 200);
+        double was = Scroll(ed).VerticalOffset;
+        ed.PageMargin = new PageMargins(300, 300, 300, 300);
+        await Settle(ed);
+        Assert.Equal(PageSetup.DefaultMargin, ed.PageMargin);
+        Assert.Equal(was, Scroll(ed).VerticalOffset);
+    });
+
+    private static double OnScreen(RichEditor ed, object caret)
+        => ((Point)Call(ed, "CaretToView", caret, CaretAt(ed, caret))!).Y - Scroll(ed).VerticalOffset;
+
+    [Theory]
+    [MemberData(nameof(EachPageChange))]
+    public void AnotherPaperOrView_KeepsTheCaretsLineInPlace(string change, bool inACell) => Reading(RichEditorViewMode.Page, 200, async ed =>
+    {
+        var before = Setup(ed);
+        try
+        {
+            if (inACell) // in the middle of a table of several pages
+            {
+                var table = Table(120, 2);
+                ed.Document!.Blocks.Insert(200, table);
+                ed.NotifyDocumentChanged();
+                await Settle(ed);
+                var p = (Paragraph)table.Cells[60][0].Blocks[0];
+                foreach (var f in new[] { "_caret", "_selStart", "_selEnd" }) T.GetField(f, NP)!.SetValue(ed, new TextPointer(p, 0));
+            }
+            var caret = T.GetField("_caret", NP)!.GetValue(ed)!;
+            Scroll(ed).ChangeView(null, Scroll(ed).VerticalOffset + OnScreen(ed, caret) - 250, null, disableAnimation: true);
+            await Settle(ed);
+            Assert.InRange(OnScreen(ed, caret), 240, 260); // precondition
+            PageChanges.Single(c => c.Name == change).Change(ed);
+            await Settle(ed);
+            Assert.InRange(OnScreen(ed, caret), 240, 260);
+        }
+        finally { Restore(ed, before); }
+    }, focus: true);
+
+    // In a table in the line of a paragraph, in a table in a cell, and in the text beside a table of several pages.
+    [Theory]
+    [InlineData("A5", "in a cell")]
+    [InlineData("A5", "in a line")]
+    [InlineData("A5", "beside")]
+    [InlineData("continuous", "in a cell")]
+    [InlineData("continuous", "in a line")]
+    [InlineData("continuous", "beside")]
+    public void AnotherPaperOrView_KeepsACaretAtAnInnerTableInPlace(string change, string where) => Reading(RichEditorViewMode.Page, 200, async ed =>
+    {
+        var before = Setup(ed);
+        try
+        {
+            var inner = Table(where == "beside" ? 120 : 20, 2);
+            var line = new Paragraph { Inlines = { new Run { Text = "with " }, new InlineTable { Table = inner } } };
+            var outer = new TableBlock(3, 1);
+            outer.Cells[1][0].Blocks.Insert(0, where == "in a line" ? line : inner);
+            outer.Cells[1][0].Blocks.Insert(0, new Paragraph { Inlines = { new Run { Text = "before" } } });
+            ed.Document!.Blocks.Insert(200, where == "beside" ? line : outer);
+            ed.NotifyDocumentChanged();
+            await Settle(ed);
+            var caret = where == "beside" ? new TextPointer(line, 3) : new TextPointer((Paragraph)inner.Cells[1][1].Blocks[0], 0); // what is over it breaks elsewhere
+            foreach (var f in new[] { "_caret", "_selStart", "_selEnd" }) T.GetField(f, NP)!.SetValue(ed, caret);
+            Scroll(ed).ChangeView(null, Scroll(ed).VerticalOffset + OnScreen(ed, caret) - 250, null, disableAnimation: true);
+            await Settle(ed);
+            Assert.InRange(OnScreen(ed, caret), 240, 260); // precondition
+            PageChanges.Single(c => c.Name == change).Change(ed);
+            await Settle(ed);
+            Assert.InRange(OnScreen(ed, caret), 240, 260);
+        }
+        finally { Restore(ed, before); }
+    }, focus: true);
+
+    // At the very top nothing is lost, and the document stays there; one without paper on the screen does not move at all.
+    [Theory]
+    [MemberData(nameof(EachPageChange))]
+    public void AnotherPaperOrView_AtTheTop_StaysThere(string change, bool focus) => Reading(RichEditorViewMode.Page, 1, async ed =>
+    {
+        var before = Setup(ed);
+        try
+        {
+            PageChanges.Single(c => c.Name == change).Change(ed);
+            await Settle(ed);
+            Assert.Equal(0, Scroll(ed).VerticalOffset, 0);
+            Restore(ed, before);
+            await Settle(ed);
+            Assert.Equal(0, Scroll(ed).VerticalOffset, 0);
+
+            ed.ViewMode = RichEditorViewMode.Continuous;
+            await Settle(ed);
+            await ScrollTo(ed, 200);
+            double was = Scroll(ed).VerticalOffset;
+            ed.PageSize = RichEditorPageSize.A5;
+            await Settle(ed);
+            Assert.Equal(was, Scroll(ed).VerticalOffset);
+        }
+        finally { Restore(ed, before); }
+    }, focus);
+
     // The caret's line, when it is on screen, is what is being read: it stays where it was.
     [Theory]
     [InlineData(RichEditorViewMode.Page)]

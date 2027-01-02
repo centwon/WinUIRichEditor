@@ -234,23 +234,23 @@ public class Release15LeftoverControlTests
     {
         var view = new RichEditorView { Document = Doc(P("aa bb aa"), P("cc aa")) };
         view.ShowFindBar(false);
-        Field<TextBox>(view, "_findBox").Text = "aa";
+        Field<TextBox>(view.FindBar, "_findBox").Text = "aa";
         view.Editor.SetFindHighlight("aa", false); // what the box asks for a turn later, when it says that its text changed
         body(view);
     });
-    private static string Counter(RichEditorView v) => Field<TextBlock>(v, "_matchLabel").Text;
-    private static Visibility Bar(RichEditorView v) => Field<Border>(v, "_findBarHost").Visibility;
+    private static string Counter(RichEditorView v) => Field<TextBlock>(v.FindBar, "_matchLabel").Text;
+    private static Visibility Bar(RichEditorView v) => Field<Border>(v.FindBar, "_findBarHost").Visibility;
 
     [Fact]
     public void TheFindBarsCounter_FollowsTheEditor() => WithBar(view =>
     {
-        Assert.True(view.FindBoxKey(VirtualKey.Enter, false));
+        Assert.True(view.FindBar.FindBoxKey(VirtualKey.Enter, false));
         Assert.Equal("1/3", Counter(view));
         Assert.True(view.Editor.HandleKeyDown(VirtualKey.F3, false, false, false));
         Assert.Equal("2/3", Counter(view));
         view.Editor.SelectAll();
         Assert.Equal("3", Counter(view));
-        Assert.True(view.FindBoxKey(VirtualKey.Escape, false)); // control: a bar that is closed counts nothing
+        Assert.True(view.FindBar.FindBoxKey(VirtualKey.Escape, false)); // control: a bar that is closed counts nothing
         view.Editor.HandleKeyDown(VirtualKey.F3, false, false, false);
         Assert.Equal("3", Counter(view));
     });
@@ -260,7 +260,7 @@ public class Release15LeftoverControlTests
     public void TheFindBarsCounter_FollowsEveryChange() => WithBar(view =>
     {
         var ed = view.Editor;
-        Assert.True(view.FindBoxKey(VirtualKey.Enter, false));
+        Assert.True(view.FindBar.FindBoxKey(VirtualKey.Enter, false));
         Assert.Equal("1/3", Counter(view));
         ed.HandleKeyDown(VirtualKey.Right, false, false, false);
         Assert.Equal("3", Counter(view));

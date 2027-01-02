@@ -334,11 +334,11 @@ public class ControlAudit20261225Tests
         var host = P("a"); host.Inlines.Add(new InlineTable { Table = inner });
         Hosted(Doc(host, P("below")), ed =>
         {
-            var sig = typeof(RichEditor).GetMethod("ParagraphSig", BindingFlags.NonPublic | BindingFlags.Static)!;
-            object before = sig.Invoke(null, new object[] { host })!;
-            Assert.Equal(before, sig.Invoke(null, new object[] { host }));
+            var sig = typeof(RichEditor).GetMethod("ParagraphSig", BindingFlags.NonPublic | BindingFlags.Instance)!;
+            object before = sig.Invoke(ed, new object[] { host })!;
+            Assert.Equal(before, sig.Invoke(ed, new object[] { host }));
             inner.Cells[0][0].Para.MarginBottom += 30;
-            Assert.NotEqual(before, sig.Invoke(null, new object[] { host }));
+            Assert.NotEqual(before, sig.Invoke(ed, new object[] { host }));
         });
     }
 

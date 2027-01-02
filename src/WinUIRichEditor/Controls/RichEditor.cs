@@ -101,6 +101,7 @@ public partial class RichEditor : ContentControl
     {
         public readonly long Sig = sig; public readonly double Width = width; public readonly CanvasTextLayout Layout = layout;
         public long Stamp; // last use, for TrimLayoutCache
+        public List<TabPlace>? Leaders; // the tabs something is drawn in
         public bool? LeavesItsLines; // known when asked for (see RichEditor.LetterRepaint.cs)
     }
     private readonly Dictionary<Paragraph, LayoutEntry> _layoutCache = new();
@@ -678,7 +679,7 @@ public partial class RichEditor : ContentControl
             return cached.Layout;
         }
 
-        var layout = CreateLayout(p, maxWidth);
+        var layout = CreateLayout(p, maxWidth, out var tabs);
         LayoutBuilds++;
         if (_layoutCache.TryGetValue(p, out var prev)) { prev.Layout.Dispose(); _layoutCache.Remove(p); }
         // Don't evict while a walk holds a cached layout (see _layoutPinDepth): an inline-table walk keeps
@@ -686,7 +687,8 @@ public partial class RichEditor : ContentControl
         // dispose the layout still in use and the next GetCharacterRegions on it would throw. Deferring
         // lets the cache overshoot the cap briefly; the next unpinned build evicts it.
         if (_layoutPinDepth == 0 && _layoutCache.Count >= LayoutCacheCap) EvictLayouts();
-        _layoutCache[p] = new LayoutEntry(sig, maxWidth, layout) { Stamp = ++_layoutStamp };
+        tabs?.RemoveAll(t => t.Leader == Documents.TabLeader.None);
+        _layoutCache[p] = new LayoutEntry(sig, maxWidth, layout) { Stamp = ++_layoutStamp, Leaders = tabs is { Count: > 0 } ? tabs : null };
         return layout;
     }
 
@@ -710,13 +712,16 @@ public partial class RichEditor : ContentControl
     // so LayoutBounds is identical either way (pinned by MeasureLayoutMatchesDrawLayout). Every caller
     // that measures and throws the layout away — ParagraphHeight and ParagraphLines, i.e. the whole
     // document on load and on every relayout — was paying for a per-run colour object it never drew.
-    private CanvasTextLayout CreateLayout(Paragraph p, double maxWidth, bool forMeasure = false)
+    private CanvasTextLayout CreateLayout(Paragraph p, double maxWidth, bool forMeasure = false) => CreateLayout(p, maxWidth, out _, forMeasure);
+
+    private CanvasTextLayout CreateLayout(Paragraph p, double maxWidth, out List<TabPlace>? tabs, bool forMeasure = false)
     {
         var device = CanvasDevice.GetSharedDevice();
         string defaultFamily = DefaultFontFamily;
         double defaultSize = DefaultFontSize;
 
         string plain = BuildPlain(p);
+        tabs = TabsOf(p, ref plain);
         // `using`: CanvasTextLayout copies the format's state at construction, so the format is dead
         // weight afterwards. Without this the hottest path in the control (every measurement — see
         // ParagraphHeight / ParagraphLines, which deliberately dispose their transient LAYOUT) leaked a
@@ -729,10 +734,45 @@ public partial class RichEditor : ContentControl
             WordWrapping = CanvasWordWrapping.Wrap,
         };
         var layout = new CanvasTextLayout(device, plain, fmt, (float)Math.Max(1, maxWidth), 0f);
+        var (maxRunPt, maxObjectH) = SetRuns(layout, p, forMeasure);
+        if (tabs != null)
+        {
+            using var words = new CanvasTextLayout(device, plain, fmt, 0f, 0f) { WordWrapping = CanvasWordWrapping.WholeWord, HorizontalAlignment = CanvasHorizontalAlignment.Left };
+            SetRuns(words, p, forMeasure: true);
+            PlaceTabs(layout, words, tabs, p, plain, Math.Max(1, maxWidth));
+        }
 
+        // Line spacing (HWP "글자에 따라"): line box = largest font size × ratio, else an absolute
+        // LineHeight, else the HWP default 160%. With no text to measure, the size the first typed
+        // character will get — a heading's preset (as EmptyLineHeight), else the default.
+        // Uniform spacing ignores inline object sizes (DirectWrite), so a proportional paragraph holding
+        // an image/table taller than the box keeps content-driven spacing — the line grows to the object.
+        double basePt = maxRunPt > 0 ? maxRunPt : EmptyLinePt(p);
+        double lh = ResolveLineHeight(p, maxRunPt, basePt);
+        bool fixedHeight = double.IsNaN(p.LineSpacing) && !double.IsNaN(p.LineHeight);
+        if (!double.IsNaN(lh) && lh > 0 && (fixedHeight || maxObjectH <= lh))
+        {
+            layout.LineSpacingMode = CanvasLineSpacingMode.Uniform;
+            layout.LineSpacing = LayoutDip(lh);
+            // In a line shorter than its text the baseline stays where 100 % puts it: a share of the shorter box
+            // lifted the glyphs out of its top, and the first line of a document, a page or a cell has nothing
+            // above it to rise into — 80 % cut 8 of a 30 pt line's 36 rows. They reach below the box instead, as in
+            // the Avalonia control (see TextBottom). The distance between lines does not change.
+            layout.LineSpacingBaseline = LayoutDip(Math.Max(lh, PtToPx(basePt))) * (float)BaselineFraction;
+        }
+
+        return layout;
+    }
+
+    // The format of each run, and the room of each picture and table. Gives the size of the largest text, and the height of the
+    // tallest picture or table, which decides whether uniform spacing can apply.
+    private (double RunPt, double ObjectH) SetRuns(CanvasTextLayout layout, Paragraph p, bool forMeasure)
+    {
+        string defaultFamily = DefaultFontFamily;
+        double defaultSize = DefaultFontSize;
         int pos = 0;
         double maxRunPt = 0;
-        double maxObjectH = 0; // tallest inline image/table — decides whether uniform spacing can apply
+        double maxObjectH = 0;
         foreach (var inline in p.Inlines)
         {
             int len = InlineLen(inline);
@@ -772,27 +812,7 @@ public partial class RichEditor : ContentControl
             }
             pos += len;
         }
-
-        // Line spacing (HWP "글자에 따라"): line box = largest font size × ratio, else an absolute
-        // LineHeight, else the HWP default 160%. With no text to measure, the size the first typed
-        // character will get — a heading's preset (as EmptyLineHeight), else the default.
-        // Uniform spacing ignores inline object sizes (DirectWrite), so a proportional paragraph holding
-        // an image/table taller than the box keeps content-driven spacing — the line grows to the object.
-        double basePt = maxRunPt > 0 ? maxRunPt : EmptyLinePt(p);
-        double lh = ResolveLineHeight(p, maxRunPt, basePt);
-        bool fixedHeight = double.IsNaN(p.LineSpacing) && !double.IsNaN(p.LineHeight);
-        if (!double.IsNaN(lh) && lh > 0 && (fixedHeight || maxObjectH <= lh))
-        {
-            layout.LineSpacingMode = CanvasLineSpacingMode.Uniform;
-            layout.LineSpacing = LayoutDip(lh);
-            // In a line shorter than its text the baseline stays where 100 % puts it: a share of the shorter box
-            // lifted the glyphs out of its top, and the first line of a document, a page or a cell has nothing
-            // above it to rise into — 80 % cut 8 of a 30 pt line's 36 rows. They reach below the box instead, as in
-            // the Avalonia control (see TextBottom). The distance between lines does not change.
-            layout.LineSpacingBaseline = LayoutDip(Math.Max(lh, PtToPx(basePt))) * (float)BaselineFraction;
-        }
-
-        return layout;
+        return (maxRunPt, maxObjectH);
     }
 
     // How far down a paragraph's text reaches from its top, given its height: past its own box when the line is
@@ -847,7 +867,14 @@ public partial class RichEditor : ContentControl
         return (m.LayoutBounds, d.LayoutBounds);
     }
 
-    private static long ParagraphSig(Paragraph p)
+    private long ParagraphSig(Paragraph p)
+    {
+        // Where its tabs go when it has stops, too.
+        long sig = ContentSig(p);
+        return p.TabStops.Count > 0 && Document is { } d && !double.IsNaN(d.DefaultTabStop) ? Avalanche(sig ^ BitConverter.DoubleToInt64Bits(d.DefaultTabStop)) : sig;
+    }
+
+    private long ContentSig(Paragraph p)
     {
         unchecked
         {
@@ -898,6 +925,11 @@ public partial class RichEditor : ContentControl
             Mix(p.HeadingLevel);
             Mix(BitConverter.DoubleToInt64Bits(p.LineHeight));
             Mix(BitConverter.DoubleToInt64Bits(p.LineSpacing));
+            foreach (var t in p.TabStops)
+            {
+                Mix(BitConverter.DoubleToInt64Bits(t.Position));
+                Mix((int)t.Alignment * 16 + (int)t.Leader + 1);
+            }
             foreach (var inl in p.Inlines)
             {
                 if (inl is Run r)

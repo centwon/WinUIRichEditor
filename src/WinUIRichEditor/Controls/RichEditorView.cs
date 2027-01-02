@@ -114,14 +114,8 @@ public partial class RichEditorView : UserControl
         };
         Grid.SetRow(toolbarBar, 0);
 
-        _findBarHost = new Border
-        {
-            Visibility = Visibility.Collapsed,
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(40, 0, 0, 0)),
-            Background = new SolidColorBrush(Color.FromArgb(10, 0, 0, 0)),
-        };
-        Grid.SetRow(_findBarHost, 1);
+        FindBar.Target = Editor;
+        Grid.SetRow(FindBar, 1);
 
         Grid.SetRow(Editor, 2);
 
@@ -135,20 +129,19 @@ public partial class RichEditorView : UserControl
         Grid.SetRow(_statusBar, 3);
 
         grid.Children.Add(toolbarBar);
-        grid.Children.Add(_findBarHost);
+        grid.Children.Add(FindBar);
         grid.Children.Add(Editor);
         grid.Children.Add(_statusBar);
         Content = grid;
 
-        Editor.StatusChanged += (_, _) => { UpdateStatus(); SyncFindBarState(); };
+        Editor.StatusChanged += (_, _) => UpdateStatus();
         // The page count follows the paper: it stayed at the old paper's count until the caret next moved.
         // (Upstream code review 2026-11-01.)
         foreach (var dp in new[] { RichEditor.PageSizeProperty, RichEditor.PageOrientationProperty,
                                    RichEditor.PageMarginProperty, RichEditor.ViewModeProperty })
             Editor.RegisterPropertyChangedCallback(dp, (_, _) => UpdateStatus());
-        Editor.FindRequested += (_, withReplace) => ShowFindBar(withReplace); // Ctrl+F / Ctrl+H
         // Relocalized on load too: a language switched while unloaded (a tab switch) raised nothing here.
-        Loaded += (_, _) => { RichEditorLocalization.LanguageChanged += OnLanguageChanged; UpdateStatus(); RelocalizeFindBar(); };
+        Loaded += (_, _) => { RichEditorLocalization.LanguageChanged += OnLanguageChanged; UpdateStatus(); };
         Unloaded += (_, _) => RichEditorLocalization.LanguageChanged -= OnLanguageChanged;
     }
 
@@ -158,7 +151,6 @@ public partial class RichEditorView : UserControl
     {
         if (DispatcherQueue is { } dq && !dq.HasThreadAccess) { dq.TryEnqueue(() => OnLanguageChanged(sender, e)); return; }
         UpdateStatus();
-        RelocalizeFindBar();
     }
 
     private void UpdateStatus()

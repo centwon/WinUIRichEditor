@@ -43,5 +43,18 @@ internal static class DemoContent
         "incididunt ut labore et dolore magna aliqua. 한글과 영문이 섞인 긴 문장을 충분히 길게 " +
         "이어서 컨트롤 폭에서 자연스럽게 줄바꿈되는지 봅니다.</p>";
 
-    public static FlowDocument Sample() => HtmlDocumentFormatter.ParseHtml(SampleHtml);
+    public static FlowDocument Sample()
+    {
+        var doc = HtmlDocumentFormatter.ParseHtml(SampleHtml);
+        // HTML has no tab stops: a table of contents and a price list, at the end of the document.
+        void Add(string text, params TabStop[] stops) => doc.Blocks.Add(new Paragraph { TabStops = stops, Inlines = { new Run { Text = text } } });
+        Add("탭 위치 — Tab 키는 다음 탭 위치로, Shift+Tab은 그 탭을 지웁니다.");
+        TabStop contents = new(420, TabAlignment.Right, TabLeader.Dot);
+        Add("1장 시작하기\t3", contents);
+        Add("2장 표와 그림을 함께 넣기\t128", contents);
+        TabStop[] prices = [new(160, TabAlignment.Center), new(300, TabAlignment.Decimal), new(420, TabAlignment.Right, TabLeader.Underline)];
+        Add("사과\t가운데\t1,234.5\t확인", prices);
+        Add("배\t또 가운데\t12.25\t서명", prices);
+        return doc;
+    }
 }

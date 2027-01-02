@@ -186,6 +186,7 @@ public partial class RichEditor
 
         if (drawText) ds.DrawTextLayout(layout, (float)px, (float)y, EffectiveTextColor);
         DrawInlineObjects(ds, p, layout, px, y);
+        DrawTabLeaders(ds, p, layout, px, y);
         DrawCompositionUnderline(ds, p, layout, px, y);
         DrawCaret(ds, p, layout, px, y);
         DrawDropPreview(ds, p, layout, px, y);
@@ -543,17 +544,10 @@ public partial class RichEditor
         var ml = GetMarkerLayout(m, family, size, weight); // cached across frames (cache owns/disposes it)
         const double gap = 6;
         double mw = ml.LayoutBounds.Width;
-        // Baseline-align: the marker's own baseline sits on the text line's baseline. Falls back to
-        // top-align when line metrics were unavailable. With natural spacing the two baselines coincide
-        // (same font metrics), so this is a no-op there and only moves markers under custom spacing.
-        double y = lineTopY;
-        if (!double.IsNaN(lineBaseline))
-        {
-            double mlBaseline = 0;
-            var mlm = LineMetricsOf(ml, m.Length);
-            if (mlm.Length > 0 && !double.IsNaN(mlm[0].Baseline)) mlBaseline = mlm[0].Baseline;
-            if (mlBaseline > 0) y = lineTopY + lineBaseline - mlBaseline;
-        }
+        // Baseline-align: the marker's own baseline sits on the text line's baseline. Where the line's is not to be had,
+        // under AOT in a line with a tall picture, as if the line were no higher than the marker.
+        if (double.IsNaN(lineBaseline)) lineBaseline = PtToPx(size) * NaturalLineFactor * BaselineFraction;
+        double y = lineTopY + lineBaseline - MarkerBaseline(size);
         ds.DrawTextLayout(ml, (float)(textLeft - gap - mw), (float)y, color);
     }
 
@@ -568,10 +562,20 @@ public partial class RichEditor
         if (_markerLayouts.TryGetValue(key, out var cached)) return cached;
         if (_markerLayouts.Count > 256) ClearMarkerLayouts(); // tiny working set; clear-all is fine
         using var fmt = new CanvasTextFormat { FontFamily = family, FontSize = (float)PtToPx(sizePt), FontWeight = weight, WordWrapping = CanvasWordWrapping.NoWrap };
-        var layout = new CanvasTextLayout(CanvasDevice.GetSharedDevice(), m, fmt, 1000f, 0f);
+        // With a baseline of its own saying: asked for a font's, Win2D does not answer under AOT (RichEditor.LineMetrics.cs), and
+        // the markers stood at the top of their lines there.
+        var layout = new CanvasTextLayout(CanvasDevice.GetSharedDevice(), m, fmt, 1000f, 0f)
+        {
+            LineSpacingMode = CanvasLineSpacingMode.Uniform,
+            LineSpacing = LayoutDip(MarkerBaseline(sizePt) * 1.5),
+            LineSpacingBaseline = LayoutDip(MarkerBaseline(sizePt)),
+        };
         _markerLayouts[key] = layout;
         return layout;
     }
+
+    // How far below the top of its layout a marker stands.
+    private static double MarkerBaseline(double sizePt) => PtToPx(sizePt) * 1.5;
 
     private void ClearMarkerLayouts()
     {

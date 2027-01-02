@@ -529,7 +529,8 @@ public partial class RichEditor
             string plain = BuildPlain(p);
             int off = Math.Clamp(_caret.Offset, 0, plain.Length);
             int start = off;
-            while (start > 0 && off - start < 4 && plain[start - 1] == ' ') start--;
+            if (off > 0 && plain[off - 1] == '\t' && HasTabStops(p)) start--;
+            else while (start > 0 && off - start < 4 && plain[start - 1] == ' ') start--;
             if (start < off)
             {
                 PushUndo(null);
@@ -575,6 +576,8 @@ public partial class RichEditor
                 return;
             }
             if (shift) { ShiftTabOutsideTable(); return; }
+            // With tab stops there is somewhere for a tab to go.
+            if (_caret.Paragraph is { } withStops && HasTabStops(withStops)) { TypeText("\t"); return; }
             // Tab completes the token before it the way a typed space does — AutoLinkOnType's contract
             // names space, tab and Enter. The key inserts four spaces and InsertText auto-links only a single
             // typed whitespace, so Tab never linked (measured). The link joins the spaces' undo group: their

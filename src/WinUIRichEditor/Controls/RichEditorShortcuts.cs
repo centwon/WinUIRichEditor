@@ -80,6 +80,14 @@ public enum RichEditorShortcutId
     InsertLink,
     /// <summary>Select the caret's cell as a block (HWP's cell block key).</summary>
     SelectCell,
+    /// <summary>Print the document. The editor leaves the key to the host while its toolbar has nothing that prints
+    /// (<see cref="RichEditorToolbar.ShowPrintAction"/>).</summary>
+    Print,
+    /// <summary>Leave the editor for the next control, as Tab does elsewhere: in here Tab indents, and goes to the next
+    /// cell of a table. A viewer has no use for Tab and leaves both keys to the host.</summary>
+    FocusNext,
+    /// <summary>Leave the editor for the control before it.</summary>
+    FocusPrevious,
 }
 
 /// <summary>One shortcut in the table: the command, the modifiers it needs (each must match exactly), the
@@ -143,6 +151,9 @@ public static class RichEditorShortcuts
         // Not Ctrl-modified, so TryMatch (reached only with Ctrl) never runs it: OnEditorKeyDown routes F5
         // through TryCellBlockKey. Listed for the menu hint (HWP's cell block key).
         new(RichEditorShortcutId.SelectCell,         false, false, false, VirtualKey.F5, "F5"),
+        new(RichEditorShortcutId.Print,              true, false, false, VirtualKey.P, "Ctrl+P"),
+        new(RichEditorShortcutId.FocusNext,          false, false, false, VirtualKey.F6, "F6"),
+        new(RichEditorShortcutId.FocusPrevious,      false, true, false, VirtualKey.F6, "Shift+F6"),
     };
 
     /// <summary>Every shortcut, in the order the key handler matches them. A command can appear more than

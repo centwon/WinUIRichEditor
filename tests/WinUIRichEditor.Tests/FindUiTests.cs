@@ -63,21 +63,21 @@ public class FindUiTests
         {
             var view = new RichEditorView { Document = Doc() };
             view.Editor.RaiseFindRequested(false); // what Ctrl+F does
-            var host = Field<Border>(view, "_findBarHost")!;
+            var host = Field<Border>(view.FindBar, "_findBarHost")!;
             Assert.Equal(Visibility.Visible, host.Visibility);
 
-            Field<TextBox>(view, "_findBox")!.Text = "apple";
-            Assert.True(view.FindBoxKey(VirtualKey.Enter, shift: false));
+            Field<TextBox>(view.FindBar, "_findBox")!.Text = "apple";
+            Assert.True(view.FindBar.FindBoxKey(VirtualKey.Enter, shift: false));
             int first = SelStart(view.Editor);
 
-            Assert.True(view.FindBoxKey(VirtualKey.F3, shift: false));
+            Assert.True(view.FindBar.FindBoxKey(VirtualKey.F3, shift: false));
             int second = SelStart(view.Editor);
             Assert.True(second > first, $"F3 in the query box did not move on ({first} -> {second})");
 
-            Assert.True(view.FindBoxKey(VirtualKey.F3, shift: true));
+            Assert.True(view.FindBar.FindBoxKey(VirtualKey.F3, shift: true));
             Assert.Equal(first, SelStart(view.Editor));
 
-            Assert.True(view.FindBoxKey(VirtualKey.Escape, shift: false));
+            Assert.True(view.FindBar.FindBoxKey(VirtualKey.Escape, shift: false));
             Assert.Equal(Visibility.Collapsed, host.Visibility);
         });
     }
