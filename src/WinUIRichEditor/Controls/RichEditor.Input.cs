@@ -677,9 +677,8 @@ public partial class RichEditor
         if (!PagedChrome) return NearestPosition(point);
         var pages = EnsurePageBreaks();
         int page = PageOfPoint(point);
-        double head = pages[page], end = page + 1 < pages.Count ? pages[page + 1] : double.PositiveInfinity;
-        // In a cell the page may begin farther down: under a line of the page before that goes on past there (PageList.Over).
-        if (page > 0 && pages.FootAt(page - 1, point.X) is var foot && foot < end) head = foot;
+        double head = pages.HeadAt(page, point.X), end = page + 1 < pages.Count ? pages[page + 1] : double.PositiveInfinity;
+        if (head >= end) head = pages[page]; // nothing of the cell is on the page
         _pointPage = (head, end);
         point.Y = Math.Max(point.Y, head + 1); // clear of a line or a row that ends right where the page begins
         try { return UnderTheLastTable(point) ?? NearestPosition(point); }
