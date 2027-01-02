@@ -73,6 +73,44 @@ public class PageMarginDrawTests
         }
     }
 
+    // A line of text longer than the paper ran on over the right margin and off the sheet, and a footer over the page's number.
+    [Fact]
+    public void ALongHeaderAndFooter_EndAtTheMargin_AndBeforeThePagesNumber() => With(Surface.Print, Margins, new Block[] { new Paragraph() }, ed =>
+    {
+        string line = string.Join(' ', Enumerable.Range(0, 60).Select(i => $"word{i}"));
+        // The columns with anything drawn in the top or the bottom margin.
+        int[] Columns(bool top)
+        {
+            using var rt = ed.RenderPrintPage(0);
+            var px = rt.GetPixelBytes();
+            int w = (int)rt.SizeInPixels.Width, h = (int)rt.SizeInPixels.Height;
+            var (from, to) = top ? (0, (int)ed.PagePadTop - 2) : (h - (int)ed.PagePadBottom + 2, h);
+            return Enumerable.Range(0, w).Where(x => Enumerable.Range(from, to - from).Any(y => px[(y * w + x) * 4] < 225)).ToArray();
+        }
+        double left = ed.PagePadLeft, right = ed.PaperWidth - ed.PagePadRight;
+        try
+        {
+            ed.ShowPageNumbers = true;
+            int number = Columns(top: false)[0];
+            Assert.InRange(number, right - 60, right - 5); // precondition
+            ed.PageHeader = ed.PageFooter = line;
+            var header = Columns(top: true);
+            Assert.InRange(header[0], left - 1, left + 4);
+            Assert.InRange(header[^1], right - 20, right + 1);
+            var footer = Columns(top: false);
+            Assert.InRange(footer[0], left - 1, left + 4);
+            Assert.InRange(footer.Last(x => x < number), number - 32, number - 8);
+            Assert.InRange(footer[^1], right - 5, right + 1);
+
+            ed.ShowPageNumbers = false; // the whole room without one
+            Assert.InRange(Columns(top: false)[^1], right - 20, right + 1);
+
+            ed.PageHeader = ed.PageFooter = "short"; // Control: one that fits is not touched
+            Assert.InRange(Columns(top: true)[^1], left + 15, left + 60);
+        }
+        finally { ed.ShowPageNumbers = false; ed.PageHeader = ed.PageFooter = null; }
+    });
+
     private static void AssertBetweenTheMargins(RichEditor ed, (int From, int To) drawn)
     {
         Assert.InRange(drawn.From, ed.PagePadLeft - 1.5, ed.PagePadLeft + 1.5);

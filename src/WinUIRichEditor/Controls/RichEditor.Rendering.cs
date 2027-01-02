@@ -450,22 +450,27 @@ public partial class RichEditor
     private void DrawPageMarginChrome(CanvasDrawingSession ds, Rect pageRect, int pageIndex, int pageCount)
     {
         if (string.IsNullOrEmpty(PageHeader) && string.IsNullOrEmpty(PageFooter) && !ShowPageNumbers) return;
-        using var fmt = new CanvasTextFormat { FontFamily = DefaultFontFamily, FontSize = 11f, WordWrapping = CanvasWordWrapping.NoWrap };
-        double left = pageRect.X + PagePadLeft;
+        using var fmt = new CanvasTextFormat
+        {
+            FontFamily = DefaultFontFamily, FontSize = 11f, WordWrapping = CanvasWordWrapping.NoWrap,
+            TrimmingGranularity = CanvasTextTrimmingGranularity.Character, TrimmingSign = CanvasTrimmingSign.Ellipsis,
+        };
+        double left = pageRect.X + PagePadLeft, room = PaperContentWidth; // of the header and the footer, which ends before the page's number
 
         void DrawSmall(string text, bool top, bool right)
         {
             double band = top ? PagePadTop : PagePadBottom;
-            using var tl = new CanvasTextLayout(ds, text, fmt, (float)PaperContentWidth, (float)Math.Max(1, band));
+            using var tl = new CanvasTextLayout(ds, text, fmt, (float)Math.Max(1, room), (float)Math.Max(1, band));
             if (tl.LayoutBounds.Height > band) return;
+            if (right) room -= tl.LayoutBounds.Width + 12;
             double x = right ? left + PaperContentWidth - tl.LayoutBounds.Width : left;
             double bandCenter = top ? pageRect.Y + band / 2 : pageRect.Bottom - band / 2;
             ds.DrawTextLayout(tl, (float)x, (float)(bandCenter - tl.LayoutBounds.Height / 2), MarginChromeColor);
         }
 
         if (!string.IsNullOrEmpty(PageHeader)) DrawSmall(PageHeader!, top: true, right: false);
-        if (!string.IsNullOrEmpty(PageFooter)) DrawSmall(PageFooter!, top: false, right: false);
         if (ShowPageNumbers) DrawSmall($"{pageIndex + 1} / {pageCount}", top: false, right: true);
+        if (!string.IsNullOrEmpty(PageFooter)) DrawSmall(PageFooter!, top: false, right: false);
     }
 
     // Draws one marker per hard line (\n) of a list paragraph, right-aligned just left of the text and

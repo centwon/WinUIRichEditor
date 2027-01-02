@@ -173,6 +173,7 @@ public static class RichEditorLocalization
             // File actions (RichEditorView)
             ["Export"] = "Export (JSON / .flow / HTML / RTF / PDF)",
             ["Import"] = "Import",
+            ["ImportFailed"] = "The file could not be opened. It may be damaged, empty, or of a kind this editor does not read.",
             ["Print"] = "Print",
             ["PageCountFormat"] = "{0} page(s)",
             ["ImageLimitWarning"] = "⚠ {0} images — exceeds the recommended {1} (may slow down)",
@@ -329,6 +330,7 @@ public static class RichEditorLocalization
             // File actions (RichEditorView)
             ["Export"] = "내보내기 (JSON / .flow / HTML / RTF / PDF)",
             ["Import"] = "가져오기",
+            ["ImportFailed"] = "파일을 열지 못했습니다. 파일이 손상되었거나 비어 있거나, 이 편집기가 읽지 못하는 형식입니다.",
             ["Print"] = "인쇄",
             ["PageCountFormat"] = "{0}페이지",
             ["ImageLimitWarning"] = "⚠ 이미지 {0}개 — 권장 {1}개 초과 (성능 저하 가능)",
@@ -485,6 +487,7 @@ public static class RichEditorLocalization
             // File actions (RichEditorView)
             ["Export"] = "Exportar (JSON / .flow / HTML / RTF / PDF)",
             ["Import"] = "Importar",
+            ["ImportFailed"] = "No se pudo abrir el archivo. Puede que esté dañado o vacío, o que sea de un tipo que este editor no lee.",
             ["Print"] = "Imprimir",
             ["PageCountFormat"] = "{0} página(s)",
             ["ImageLimitWarning"] = "⚠ {0} imágenes: supera las {1} recomendadas y puede volverse lento",

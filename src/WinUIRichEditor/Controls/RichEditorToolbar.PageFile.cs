@@ -380,36 +380,57 @@ public partial class RichEditorToolbar
         if (ext != ".pdf" && Target is { } t && ReferenceEquals(t.Document, doc) && t.EditStamp == stamp) t.MarkSaved();
     }
 
-    private async Task ImportAsync()
+    private Task ImportAsync() => ImportAsync(ImportCoreAsync);
+
+    // `import` answers whether the file was read. One that was not went to the diagnostics only, which nobody using the
+    // editor sees: the picker closed and nothing happened.
+    internal async Task ImportAsync(Func<Task<bool>> import)
     {
-        try { await ImportCoreAsync(); }
+        try { if (!await import()) ShowImportFailed(); }
         catch (Exception ex)
         {
             RichEditorDiagnostics.Report(ex);
             System.Diagnostics.Debug.WriteLine($"Import failed: {ex.Message}");
+            ShowImportFailed();
         }
     }
 
-    private async Task ImportCoreAsync()
+    internal Flyout? _importFailed;
+
+    // Under the button that was pressed: above it, where a flyout goes by itself, it covered the other buttons.
+    private void ShowImportFailed()
     {
-        if (WindowHandle == 0 || Target == null) return;
+        _importFailed = new Flyout
+        {
+            Content = new TextBlock { Text = Loc("ImportFailed"), TextWrapping = TextWrapping.Wrap, MaxWidth = 300 },
+            Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Bottom,
+        };
+        ReturnsFocus(_importFailed);
+        if (IsLoaded) _importFailed.ShowAt(_importBtn is { Visibility: Visibility.Visible, IsLoaded: true } button ? button : this);
+    }
+
+    // False when the file could not be read; one that was not picked is no failure.
+    private async Task<bool> ImportCoreAsync()
+    {
+        if (WindowHandle == 0 || Target == null) return true;
         var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
         foreach (var ext in new[] { ".json", ".flow", ".html", ".htm", ".rtf" }) picker.FileTypeFilter.Add(ext);
         InitWithWindow(picker);
         var file = await picker.PickSingleFileAsync();
-        if (file == null) return;
+        if (file == null) return true;
 
         var buffer = await FileIO.ReadBufferAsync(file);
         byte[] bytes = new byte[buffer.Length];
         using (var reader = DataReader.FromBuffer(buffer)) reader.ReadBytes(bytes);
-        await ImportBytesAsync(bytes);
+        return await ImportBytesAsync(bytes);
     }
 
     /// <summary>Loads an imported file's bytes into the target, whatever format they are — Import minus its
-    /// picker, so a test can hand it the bytes of any file.</summary>
-    internal async Task ImportBytesAsync(byte[] bytes)
+    /// picker, so a test can hand it the bytes of any file. False when there is nothing in it to load.</summary>
+    internal async Task<bool> ImportBytesAsync(byte[] bytes)
     {
-        if (Target == null || bytes.Length == 0) return;
+        if (Target == null) return true;
+        if (bytes.Length == 0) return false;
 
         // Sniff the content: ZIP magic ("PK") = .flow package, "{\rtf" = RTF, "<" = HTML, else JSON.
         // Faults land in ImportAsync's guard; the RTF branch reports through TryParse before that.
@@ -417,14 +438,13 @@ public partial class RichEditorToolbar
         {
             using var ms = new MemoryStream(bytes);
             await Target.LoadPackageAsync(ms);
-            return;
+            return true;
         }
 
         // A byte-order mark goes before the sniff. Windows tools write one (Notepad before 1903, Visual Studio,
         // PowerShell 5's -Encoding utf8, "Unicode" = UTF-16), and it is not whitespace to TrimStart: the sniff
         // saw neither "<" nor "{\rtf" and every such file went to the JSON reader, which failed on it
         // (measured 2026-09-19: HTML, JSON and RTF with a UTF-8 BOM, HTML and JSON in UTF-16 — all five).
-        // The failure lands in the diagnostics channel only, so on screen the import did nothing.
         var (encoding, bom) = TextEncodingOf(bytes);
         string text = encoding.GetString(bytes, bom, bytes.Length - bom);
 
@@ -438,10 +458,14 @@ public partial class RichEditorToolbar
             if (RtfDocumentFormatter.TryParse(rtf, out var rtfDoc, out var rtfError))
                 Target.LoadDocument(rtfDoc);
             else
+            {
                 System.Diagnostics.Debug.WriteLine($"Import failed: {rtfError}");
+                return false;
+            }
         }
         else if (text.TrimStart().StartsWith("<", StringComparison.Ordinal)) await Target.LoadHtmlAsync(text); // its web pictures too, as a paste (AllowRemoteImagesOnPaste)
         else await Target.LoadJsonAsync(text);
+        return true;
     }
 
     // The encoding a byte-order mark names, and the mark's length. With none: UTF-8 (what every exporter here writes) when

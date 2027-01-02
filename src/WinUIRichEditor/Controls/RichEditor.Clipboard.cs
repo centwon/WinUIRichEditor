@@ -379,7 +379,8 @@ public partial class RichEditor
                     if (meta is { Inline: true } im)
                         InsertInlineImage(bytes, null, im.W, im.H, pushUndo: false);
                     else
-                        InsertImageBlock(bytes, null, meta?.W ?? 0, meta?.H ?? 0, pushUndo: false);
+                        // Our own picture (it has the meta) goes back as it was; one from elsewhere comes in.
+                        InsertImageBlock(meta == null ? ImageDecoder.Upright(bytes) : bytes, null, meta?.W ?? 0, meta?.H ?? 0, pushUndo: false);
                     return;
                 }
             }
@@ -1022,14 +1023,15 @@ public partial class RichEditor
     // Wraps the selection's exported HTML so consumers inherit the editor's base font/size. ToHtml omits
     // the 10pt body default and an empty font-family, which would otherwise fall back to the consumer's own
     // defaults (Word/HWP → Calibri 11pt) and look like the font/size was lost; runs with an explicit
-    // font/size still emit overriding spans. Double-quoted attribute + single-quoted family (valid for
+    // font/size still emit overriding spans. data-are-base: for them only, this library reads the text without it (it then
+    // has no font of its own, as where it was copied). Double-quoted attribute + single-quoted family (valid for
     // multi-word / CJK names), matching ToHtml. Null when there is nothing to emit.
     private string? BuildSelectionHtml(FlowDocument doc)
     {
         // Written into one pre-sized builder: formatting the HTML to a string and then interpolating it into
         // the <div> copied a picture's whole base64 payload once more (see HtmlDocumentFormatter.EstimateCapacity).
         string family = (DefaultFontFamily ?? "").Replace("'", "").Replace("\"", "");
-        string open = $"<div style=\"font-family:'{family}';font-size:10pt\">";
+        string open = $"<div data-are-base=\"1\" style=\"font-family:'{family}';font-size:10pt\">";
         var sb = new System.Text.StringBuilder(HtmlDocumentFormatter.EstimateCapacity(doc) + open.Length + 6);
         sb.Append(open);
         HtmlDocumentFormatter.AppendHtml(sb, doc);

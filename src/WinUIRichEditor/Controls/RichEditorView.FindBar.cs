@@ -198,6 +198,8 @@ public partial class RichEditorView
         _findBar = new StackPanel { Spacing = 4, Padding = new Thickness(8, 6, 8, 6) };
         _findBar.Children.Add(findRow);
         _findBar.Children.Add(_replaceRow);
+        // From its buttons too, reached with Tab: F3 and Esc did nothing there. (A box has handled its own by now.)
+        _findBar.KeyDown += (_, e) => { if (FindBarKey(e.Key, IsShiftDown(), IsKeyDown(VirtualKey.Control), IsKeyDown(VirtualKey.Menu))) e.Handled = true; };
         _findBarHost.Child = _findBar;
         // Accessible names: the buttons show only a glyph (◀ ▶ ✕ Aa), which a screen reader read out as the name.
         RelocalizeFindBar();
@@ -208,31 +210,27 @@ public partial class RichEditorView
     // editor's own F3 and did nothing (live check, 2026-09-19 — found in the upstream port of this bar first).
     internal bool FindBoxKey(VirtualKey key, bool shift, bool ctrl = false, bool alt = false)
     {
-        if (CommonFindKey(key, shift, ctrl, alt)) return true;
-        switch (key)
-        {
-            case VirtualKey.Enter: case VirtualKey.F3: DoFind(backwards: shift); return true;
-            case VirtualKey.Escape: HideFindBar(); return true;
-            default: return false;
-        }
+        if (key != VirtualKey.Enter) return FindBarKey(key, shift, ctrl, alt);
+        DoFind(backwards: shift);
+        return true;
     }
 
     internal bool ReplaceBoxKey(VirtualKey key, bool shift, bool ctrl = false, bool alt = false)
     {
-        if (CommonFindKey(key, shift, ctrl, alt)) return true;
-        switch (key)
-        {
-            case VirtualKey.Enter: DoReplace(); return true;
-            case VirtualKey.F3: DoFind(backwards: shift); return true;
-            case VirtualKey.Escape: HideFindBar(); return true;
-            default: return false;
-        }
+        if (key != VirtualKey.Enter) return FindBarKey(key, shift, ctrl, alt);
+        DoReplace();
+        return true;
     }
 
-    // Keys both boxes share (upstream #117). Ctrl+F / Ctrl+H are the editor's own shortcuts, so with the focus in a
-    // box they did nothing; Alt+C toggles match case (the button never takes focus, so it had no key at all).
-    private bool CommonFindKey(VirtualKey key, bool shift, bool ctrl, bool alt)
+    // Keys of the whole bar (upstream #117). Ctrl+F / Ctrl+H are the editor's own shortcuts, so with the focus in a
+    // box they did nothing; Alt+C toggles match case.
+    internal bool FindBarKey(VirtualKey key, bool shift, bool ctrl = false, bool alt = false)
     {
+        switch (key)
+        {
+            case VirtualKey.F3: DoFind(backwards: shift); return true;
+            case VirtualKey.Escape: HideFindBar(); return true;
+        }
         if (shift || _findBox == null) return false;
         if (alt && !ctrl && key == VirtualKey.C && _matchCase != null)
         {

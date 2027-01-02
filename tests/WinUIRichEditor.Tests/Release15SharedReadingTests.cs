@@ -32,8 +32,8 @@ public class Release15SharedReadingTests
     [InlineData("<pre style=\"font-family:'맑은 고딕'\"><code>x</code>y</pre>", "x=Courier New,y=맑은 고딕")]
     [InlineData("<div style=\"font-family:Arial\"><pre>a</pre></div>", "a=Courier New")]
     [InlineData("<ul><li style=\"font-family:Arial\">a<pre>b</pre></li></ul>", "a\\n=Arial,b=Courier New")]
-    [InlineData("<pre>a<div>b</div></pre>", "a=Courier New|b=-")]                                   // a block in it starts afresh, as in any
-    [InlineData("<pre style=\"font-family:Arial\">a<div>b</div></pre>", "a=Arial|b=-")]
+    [InlineData("<pre>a<div>b</div></pre>", "a=Courier New|b=Courier New")]
+    [InlineData("<pre style=\"font-family:Arial\">a<div>b</div></pre>", "a=Arial|b=Arial")]
     [InlineData("<p style=\"white-space:pre\">a</p><p><b>b</b></p>", "a=-|b=-")]                    // Control: nothing else gets a face
     public void Code_IsInAFixedWidthFace(string html, string faces) => Assert.Equal(faces, Faces(Html(html)));
 

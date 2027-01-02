@@ -987,7 +987,7 @@ public partial class RichEditor
         foreach (var bytes in pictures)
         {
             var document = Document;
-            InsertImageBlock(bytes, null, 0, 0, pushUndo: stepIn != document);
+            InsertImageBlock(ImageDecoder.Upright(bytes), null, 0, 0, pushUndo: stepIn != document);
             stepIn = document;
         }
     }
@@ -1311,14 +1311,8 @@ public partial class RichEditor
         return new TextRange(_selStart, _selEnd).DeletesNothing();
     }
 
-    // What ClearCellRange leaves in a cell, compared as the formats see it (an empty paragraph with a list marker
-    // or an alignment is not that: clearing resets it).
-    private bool IsClearedCell(TableCell cell)
-    {
-        if (cell.Blocks.Count != 1 || cell.Blocks[0] is not Paragraph p || GetParagraphLength(p) != 0) return false;
-        static string Json(Paragraph one) { var d = new FlowDocument(); d.Blocks.Add(one); return WinUIRichEditor.Formatters.DocumentSerializer.Serialize(d); }
-        return Json((Paragraph)p.Clone()) == Json(new Paragraph { Inlines = { new Run { Text = "" } } });
-    }
+    // What ClearCellRange leaves in a cell: one empty paragraph, of whatever format.
+    private bool IsClearedCell(TableCell cell) => cell.Blocks is [Paragraph p] && GetParagraphLength(p) == 0;
 
     private void DeleteSelectionCore()
     {
@@ -1353,18 +1347,17 @@ public partial class RichEditor
         CollapseSelectionToCaret();
     }
 
-    // Resets every logical cell whose anchor is inside the rectangle [r0..r1]×[c0..c1] — the same cells the
-    // renderer tints — to a single empty paragraph, and lands the caret in the first cleared cell. Matches
-    // the visual cell-block selection (unlike the linear TextRange.Delete).
+    // Empties every logical cell whose anchor is inside the rectangle [r0..r1]×[c0..c1] — the same cells the
+    // renderer tints — and lands the caret in the first of them. Matches the visual cell-block selection (unlike the
+    // linear TextRange.Delete). The cells keep their format, as a line emptied by the same key does: the alignment and
+    // the list went too, and what was typed next came out plain.
     private void ClearCellRange(TableBlock tb, int r0, int c0, int r1, int c1)
     {
         Paragraph? caretPara = null;
         foreach (var (r, c, cell) in tb.LogicalCells())
         {
             if (r < r0 || r > r1 || c < c0 || c > c1) continue;
-            var empty = new Paragraph { Inlines = { new Run { Text = "" } } };
-            cell.Blocks.Clear();
-            cell.Blocks.Add(empty);
+            var empty = SetCellTextKeepingFormat(cell, "");
             caretPara ??= empty;
         }
         if (Document != null) UpdateParents(Document);
@@ -1757,6 +1750,7 @@ public partial class RichEditor
     internal void PushUndo(string? coalesceKey = null)
     {
         if (Document == null) return;
+        CancelTableDraw(); // an edit goes on past the table: armed, it came with a click much later
         MarkTextChanged(); // a mutation is imminent; flushed as TextChanged from RaiseStatusChanged
         if (coalesceKey != null && coalesceKey == _coalesceKey) return;
         _undo.PushState(Document, _caret);
@@ -2763,7 +2757,8 @@ public partial class RichEditor
         float x = (float)(px + cx);
         // For the next blink, whether the caret is lit now or not. A paragraph that goes on over a page break is drawn on
         // each of its pages: only the page the caret's line is on counts.
-        if (_page != null ? ItemOnPage(oy + lineTop, oy + lineBottom) : oy + cy + ch / 2 is var middle && middle >= _drawTop && middle <= _drawBottom)
+        double line = CaretsLineAt(oy + cy, ch, oy + lineTop, oy + lineBottom);
+        if (_page != null ? ItemOnPage(line, line) : oy + cy + ch / 2 is var middle && middle >= _drawTop && middle <= _drawBottom)
             _caretDrawnAt = ControlRect(SessionToControlDips(ds, _originShift), new Rect(x - CaretThickness / 2, oy + cy, CaretThickness, ch));
         if (_caretOn) ds.DrawLine(x, (float)(oy + cy), x, (float)(oy + cy + ch), CaretColor, CaretThickness);
     }

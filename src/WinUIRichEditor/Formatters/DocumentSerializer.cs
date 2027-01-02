@@ -664,7 +664,10 @@ public static class DocumentSerializer
     {
         if (imageRef != null && pool.TryGetValue(imageRef, out var pooled)) return pooled;
         var bytes = TryFromBase64(inlineBase64);
-        return bytes != null ? (bytes, ImageMime.Safe(mimeType ?? "image/png", bytes)) : null;
+        if (bytes != null) return (bytes, ImageMime.Safe(mimeType ?? "image/png", bytes));
+        if (imageRef != null)
+            RichEditorDiagnostics.Report(new System.IO.InvalidDataException("A picture of the document is not in the file: its place stays empty, and saving writes it so."));
+        return null;
     }
 
     private static byte[]? TryFromBase64(string? value)

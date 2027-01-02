@@ -655,8 +655,8 @@ public class PageMarginPressTests
         Assert.True(t.ColumnWidths[0] < width - 10, $"{width} to {t.ColumnWidths[0]}");
     });
 
-    // What is taller than a page is on the next page too, from its top: it is there, and a press on a row of a table in it is
-    // on that row.
+    // What is taller than a page is on the next page too, from its top: it is there. A table in a line goes on with its next
+    // row, and a press is on the row that is there.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -677,7 +677,7 @@ public class PageMarginPressTests
             for (int page = 1; page < pages.Count; page++)
             {
                 double goesOn = pages.FootAt(page - 1, 40) - pages[page];
-                if (goesOn < 60) continue;
+                if (goesOn < (picture ? 60 : 0)) continue;
                 Call(ed, "ClearObjectSelection");
                 DrawPages(ed, page);
                 if (picture)
@@ -693,7 +693,7 @@ public class PageMarginPressTests
                     {
                         var (top, bottom) = LineOf(ed, new TextPointer(row, 0));
                         double y = (top + bottom) / 2 - pages[page];
-                        if (y < 1 || y > Math.Min(goesOn, ed.PaperContentHeight - 2)) continue;
+                        if (top < pages[page] - 1 || y > ed.PaperContentHeight - 2 || page + 1 < pages.Count && top >= pages[page + 1] - 1) continue;
                         seen++;
                         Assert.True(ReferenceEquals(row, Press(ed, page, 40, y).Paragraph), $"{size}: {y} down page {page}, where it goes on for {goesOn}: not on {((Run)row.Inlines[0]).Text}");
                     }
